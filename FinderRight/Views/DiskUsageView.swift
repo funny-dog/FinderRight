@@ -99,10 +99,10 @@ final class DiskUsageModel: ObservableObject {
         }
     }
 
-    func copyPath() {
+    func copyPath(to pasteboard: NSPasteboard = .general) {
         guard let path = targetURL?.path else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(path, forType: .string)
+        pasteboard.clearContents()
+        pasteboard.setString(path, forType: .string)
         withAnimation(.easeInOut(duration: 0.2)) {
             copiedFeedback = true
         }

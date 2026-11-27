@@ -813,5 +813,70 @@ enum DeveloperTests {
             try assertEqual(tableLines[5], "SUM:                          1            1            4            4")
             try assertTrue(tableLines[7].hasPrefix("Total lines: 9 | Time: "), "汇总尾行格式应正确")
         }
+
+        runTest("GitRepositoryScanner.readBranch 标准仓库、分离头指针与 worktree") {
+            let root = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: root) }
+
+            let standardRepo = root.appendingPathComponent("standard", isDirectory: true)
+            try FileManager.default.createDirectory(at: standardRepo.appendingPathComponent(".git"), withIntermediateDirectories: true)
+            try "ref: refs/heads/feature/test\n".write(
+                to: standardRepo.appendingPathComponent(".git/HEAD"),
+                atomically: true,
+                encoding: .utf8
+            )
+            try assertEqual(GitRepositoryScanner.readBranch(at: standardRepo), "feature/test")
+
+            let detachedRepo = root.appendingPathComponent("detached", isDirectory: true)
+            try FileManager.default.createDirectory(at: detachedRepo.appendingPathComponent(".git"), withIntermediateDirectories: true)
+            try "0123456789abcdef0123456789abcdef01234567\n".write(
+                to: detachedRepo.appendingPathComponent(".git/HEAD"),
+                atomically: true,
+                encoding: .utf8
+            )
+            try assertEqual(GitRepositoryScanner.readBranch(at: detachedRepo), "0123456")
+
+            let realGitDir = root.appendingPathComponent("real-gitdir", isDirectory: true)
+            let worktreeRepo = root.appendingPathComponent("worktree", isDirectory: true)
+            try FileManager.default.createDirectory(at: realGitDir, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: worktreeRepo, withIntermediateDirectories: true)
+            try "ref: refs/heads/worktree-branch\n".write(
+                to: realGitDir.appendingPathComponent("HEAD"),
+                atomically: true,
+                encoding: .utf8
+            )
+            try "gitdir: ../real-gitdir\n".write(
+                to: worktreeRepo.appendingPathComponent(".git"),
+                atomically: true,
+                encoding: .utf8
+            )
+            try assertEqual(GitRepositoryScanner.readBranch(at: worktreeRepo), "worktree-branch")
+
+            let nonRepo = root.appendingPathComponent("non-repo", isDirectory: true)
+            try FileManager.default.createDirectory(at: nonRepo, withIntermediateDirectories: true)
+            try assertEqual(GitRepositoryScanner.readBranch(at: nonRepo), "")
+        }
+
+        runTest("DiskUsageStamp.captureDirectory 目录快照与非目录拒绝") {
+            let root = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: root) }
+
+            let dir = root.appendingPathComponent("folder", isDirectory: true)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let first = DiskUsageStamp.captureDirectory(atPath: dir.path)
+            let second = DiskUsageStamp.captureDirectory(atPath: dir.path)
+            try assertTrue(first != nil, "真实目录应采出快照")
+            try assertEqual(first, second)
+
+            let file = root.appendingPathComponent("file.txt")
+            try Data("hello".utf8).write(to: file)
+            try assertNil(DiskUsageStamp.captureDirectory(atPath: file.path), "普通文件应返回 nil")
+
+            let link = root.appendingPathComponent("folder-link")
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: dir)
+            try assertNil(DiskUsageStamp.captureDirectory(atPath: link.path), "符号链接应返回 nil")
+
+            try assertNil(DiskUsageStamp.captureDirectory(atPath: root.appendingPathComponent("missing").path))
+        }
     }
 }

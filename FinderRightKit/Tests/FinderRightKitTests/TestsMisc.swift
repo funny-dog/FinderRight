@@ -1786,5 +1786,298 @@ enum MiscTests {
             }
             try assertTrue(rejected, "多帧动图应被明确拒绝并跳过")
         }
+
+        runTest("ScreenshotSnapshotGeometry 画笔绘制与裁剪合成") {
+            func pixelRGB(at point: CGPoint, in image: CGImage) -> (r: UInt8, g: UInt8, b: UInt8) {
+                var pixelData = [UInt8](repeating: 0, count: 4)
+                let space = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+                let ctx = CGContext(
+                    data: &pixelData,
+                    width: 1,
+                    height: 1,
+                    bitsPerComponent: 8,
+                    bytesPerRow: 4,
+                    space: space,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                )!
+                ctx.draw(image, in: CGRect(x: -Int(point.x), y: -Int(point.y), width: image.width, height: image.height))
+                return (pixelData[0], pixelData[1], pixelData[2])
+            }
+
+            let space = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+            let ctx = CGContext(
+                data: nil,
+                width: 40,
+                height: 40,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: space,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )!
+            ctx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+            ctx.fill(CGRect(x: 0, y: 0, width: 40, height: 40))
+
+            let redDot = ScreenshotBrushStroke(
+                points: [CGPoint(x: 10, y: 10)],
+                color: ScreenshotRGBA(red: 1, green: 0, blue: 0),
+                lineWidth: 6
+            )
+            let blueLine = ScreenshotBrushStroke(
+                points: [CGPoint(x: 20, y: 30), CGPoint(x: 35, y: 30)],
+                color: ScreenshotRGBA(red: 0, green: 0, blue: 1),
+                lineWidth: 4
+            )
+            let emptyStroke = ScreenshotBrushStroke(
+                points: [],
+                color: ScreenshotRGBA(red: 0, green: 1, blue: 0),
+                lineWidth: 4
+            )
+            ScreenshotSnapshotGeometry.drawStrokes([redDot, blueLine, emptyStroke], in: ctx)
+
+            let drawn = ctx.makeImage()!
+            let dotPixel = pixelRGB(at: CGPoint(x: 10, y: 10), in: drawn)
+            try assertTrue(dotPixel.r >= 240 && dotPixel.g <= 15 && dotPixel.b <= 15, "单点笔划应呈红色")
+            let linePixel = pixelRGB(at: CGPoint(x: 28, y: 30), in: drawn)
+            try assertTrue(linePixel.b >= 240 && linePixel.r <= 15 && linePixel.g <= 15, "线段笔划应呈蓝色")
+            let cornerPixel = pixelRGB(at: CGPoint(x: 2, y: 2), in: drawn)
+            try assertTrue(cornerPixel.r >= 240 && cornerPixel.g >= 240 && cornerPixel.b >= 240, "未绘制角落应保持白色")
+
+            // 验证裁剪合成：无笔划或无效视图尺寸时原样返回
+            let cropCtx = CGContext(
+                data: nil,
+                width: 60,
+                height: 60,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: space,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )!
+            cropCtx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+            cropCtx.fill(CGRect(x: 0, y: 0, width: 60, height: 60))
+            let croppedBase = cropCtx.makeImage()!
+
+            let cropRect = ScreenshotSnapshotGeometry.pixelCropRect(
+                selectionInView: CGRect(x: 5, y: 5, width: 30, height: 30),
+                viewSize: CGSize(width: 40, height: 40),
+                imageWidth: 80,
+                imageHeight: 80
+            )!
+            try assertEqual(cropRect, CGRect(x: 10, y: 10, width: 60, height: 60))
+
+            let unchanged = ScreenshotSnapshotGeometry.renderCroppedImage(
+                croppedBase,
+                strokes: [],
+                viewSize: CGSize(width: 40, height: 40),
+                imageWidth: 80,
+                imageHeight: 80,
+                cropRect: cropRect
+            )
+            try assertTrue(unchanged === croppedBase, "无笔划应直接复用裁剪图")
+
+            let invalidSize = ScreenshotSnapshotGeometry.renderCroppedImage(
+                croppedBase,
+                strokes: [redDot],
+                viewSize: .zero,
+                imageWidth: 80,
+                imageHeight: 80,
+                cropRect: cropRect
+            )
+            try assertTrue(invalidSize === croppedBase, "无效 viewSize 应直接复用裁剪图")
+
+            let composited = ScreenshotSnapshotGeometry.renderCroppedImage(
+                croppedBase,
+                strokes: [redDot],
+                viewSize: CGSize(width: 40, height: 40),
+                imageWidth: 80,
+                imageHeight: 80,
+                cropRect: cropRect
+            )
+            try assertEqual(composited.width, 60)
+            try assertEqual(composited.height, 60)
+            let mappedDot = pixelRGB(at: CGPoint(x: 10, y: 10), in: composited)
+            try assertTrue(mappedDot.r >= 240 && mappedDot.g <= 15 && mappedDot.b <= 15, "2x 合成后笔划应落在裁剪图对应位置")
+            let untouched = pixelRGB(at: CGPoint(x: 2, y: 2), in: composited)
+            try assertTrue(untouched.r >= 240 && untouched.g >= 240 && untouched.b >= 240, "裁剪图未涂抹区域应保持白色")
+        }
+
+        runTest("OperationHistoryPresentation 类型标题、图标与路径展示") {
+            for kind in OperationHistoryFilter.kinds {
+                try assertTrue(!OperationHistoryPresentation.actionTitle(kind).isEmpty, "\(kind.rawValue) 标题不应为空")
+                try assertTrue(!OperationHistoryPresentation.symbol(kind).isEmpty, "\(kind.rawValue) 图标不应为空")
+            }
+            let homeChild = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop/demo.txt")
+            try assertTrue(OperationHistoryPresentation.displayPath(homeChild).hasPrefix("~/"))
+            let nonHome = URL(fileURLWithPath: "/tmp/a.txt")
+            try assertEqual(OperationHistoryPresentation.displayPath(nonHome), "/tmp/a.txt")
+        }
+
+        runTest("ClipboardFileContent 图片尺寸校验与 EXIF 归一化 PNG") {
+            let (pngURL, pngDir) = makeTestPNG(width: 40, height: 30, fillColor: CGColor(red: 0, green: 1, blue: 0, alpha: 1))
+            defer { try? FileManager.default.removeItem(at: pngDir) }
+            let pngData = try Data(contentsOf: pngURL)
+            let dims = ClipboardFileContent.validatedImageDimensions(from: pngData)
+            try assertEqual(dims?.width, 40)
+            try assertEqual(dims?.height, 30)
+            let normalized = ClipboardFileContent.normalizedPNG(from: pngData)
+            try assertEqual(normalized?.width, 40)
+            try assertEqual(normalized?.height, 30)
+            try assertTrue((normalized?.data.isEmpty ?? true) == false)
+
+            let (jpegURL, jpegDir) = makeTestAsymmetricDualColorJPEG(width: 200, height: 100, orientation: 6)
+            defer { try? FileManager.default.removeItem(at: jpegDir) }
+            let jpegData = try Data(contentsOf: jpegURL)
+            let rotated = ClipboardFileContent.normalizedPNG(from: jpegData)
+            try assertEqual(rotated?.width, 100, "EXIF orientation 6 应旋转宽高")
+            try assertEqual(rotated?.height, 200)
+
+            let (gifURL, gifDir) = makeMultiFrameGIF()
+            defer { try? FileManager.default.removeItem(at: gifDir) }
+            let gifData = try Data(contentsOf: gifURL)
+            try assertNil(ClipboardFileContent.validatedImageDimensions(from: gifData))
+            try assertNil(ClipboardFileContent.normalizedPNG(from: gifData))
+
+            let broken = Data("not-an-image".utf8)
+            try assertNil(ClipboardFileContent.validatedImageDimensions(from: broken))
+            try assertNil(ClipboardFileContent.normalizedPNG(from: broken))
+        }
+
+        runTest("ExclusiveRename 原子改名避让冲突与悬空符号链接") {
+            let root = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let targetDir = root.appendingPathComponent("dest", isDirectory: true)
+            try FileManager.default.createDirectory(at: targetDir, withIntermediateDirectories: true)
+
+            let source = root.appendingPathComponent("src.txt")
+            try Data("new".utf8).write(to: source)
+            let existing = targetDir.appendingPathComponent("out.txt")
+            try Data("keep".utf8).write(to: existing)
+            let dangling = targetDir.appendingPathComponent("out 2.txt")
+            try FileManager.default.createSymbolicLink(at: dangling, withDestinationURL: root.appendingPathComponent("missing"))
+
+            let moved = try ExclusiveRename.move(source, into: targetDir) { n in
+                n == 0 ? "out.txt" : "out \(n + 1).txt"
+            }
+            try assertEqual(moved.lastPathComponent, "out 3.txt")
+            try assertEqual(try String(contentsOf: moved, encoding: .utf8), "new")
+            try assertEqual(try String(contentsOf: existing, encoding: .utf8), "keep")
+            try assertTrue((try? FileManager.default.destinationOfSymbolicLink(atPath: dangling.path)) != nil, "悬空符号链接不得被覆盖")
+            try assertTrue(!FileManager.default.fileExists(atPath: source.path))
+
+            var threwFailure = false
+            do {
+                _ = try ExclusiveRename.move(source, into: targetDir) { _ in "never.txt" }
+            } catch is ExclusiveRename.Failure {
+                threwFailure = true
+            }
+            try assertTrue(threwFailure, "源文件不存在时应抛出 ExclusiveRename.Failure")
+        }
+
+        runTest("PrivateStorage 日志追加、0600 权限与超限轮转") {
+            let root = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let logDir = root.appendingPathComponent("logs", isDirectory: true)
+            let logURL = logDir.appendingPathComponent("sync.log")
+
+            PrivateStorage.appendLogLine("line1\n", to: logURL, maxBytes: 20)
+            let dirPerms = (try FileManager.default.attributesOfItem(atPath: logDir.path)[.posixPermissions] as? NSNumber)?.intValue
+            let filePerms = (try FileManager.default.attributesOfItem(atPath: logURL.path)[.posixPermissions] as? NSNumber)?.intValue
+            try assertEqual(dirPerms, 0o700)
+            try assertEqual(filePerms, 0o600)
+            try assertEqual(try String(contentsOf: logURL, encoding: .utf8), "line1\n")
+
+            PrivateStorage.appendLogLine("12345678901234567890\n", to: logURL, maxBytes: 20)
+            PrivateStorage.appendLogLine("after-rotate\n", to: logURL, maxBytes: 20)
+
+            let rotatedURL = URL(fileURLWithPath: logURL.path + ".1")
+            try assertTrue(FileManager.default.fileExists(atPath: rotatedURL.path), "超限再次追加应生成 .1 轮转文件")
+            try assertEqual(try String(contentsOf: logURL, encoding: .utf8), "after-rotate\n")
+            let rotatedFilePerms = (try FileManager.default.attributesOfItem(atPath: logURL.path)[.posixPermissions] as? NSNumber)?.intValue
+            try assertEqual(rotatedFilePerms, 0o600)
+        }
+
+        runTest("RequestDrainGate 受理、空闲关闸与排空通知") {
+            let queue = DispatchQueue(label: "com.finderright.tests.drain-gate")
+            let gate = RequestDrainGate(queue: queue)
+            let entered = DispatchSemaphore(value: 0)
+            let release = DispatchSemaphore(value: 0)
+            let done = DispatchSemaphore(value: 0)
+
+            try assertTrue(gate.accept {
+                entered.signal()
+                release.wait()
+                done.signal()
+            })
+            entered.wait()
+            try assertTrue(!gate.closeIfIdle(), "存在在途任务时 closeIfIdle 应返回 false")
+            release.signal()
+            done.wait()
+
+            let emptyGate = RequestDrainGate(queue: queue)
+            try assertTrue(emptyGate.closeIfIdle(), "空闲时 closeIfIdle 应返回 true")
+            try assertTrue(!emptyGate.accept {}, "关闸后不应再受理新请求")
+
+            let gate2 = RequestDrainGate(queue: queue)
+            let started2 = DispatchSemaphore(value: 0)
+            let release2 = DispatchSemaphore(value: 0)
+            let drained = DispatchSemaphore(value: 0)
+            var events: [String] = []
+
+            try assertTrue(gate2.accept {
+                started2.signal()
+                release2.wait()
+                events.append("work")
+            })
+            started2.wait()
+            gate2.close {
+                events.append("drained")
+                drained.signal()
+            }
+            try assertTrue(!gate2.accept {}, "调用 close 后立即拒绝新请求")
+            release2.signal()
+            drained.wait()
+            try assertEqual(events, ["work", "drained"])
+        }
+
+        runTest("UpdatePackageCheck.trimmingLeadingV 去除前缀 v/V") {
+            try assertEqual(UpdatePackageCheck.trimmingLeadingV("v1.2.3"), "1.2.3")
+            try assertEqual(UpdatePackageCheck.trimmingLeadingV("V2.0.0"), "2.0.0")
+            try assertEqual(UpdatePackageCheck.trimmingLeadingV("1.2.3"), "1.2.3")
+            try assertEqual(UpdatePackageCheck.trimmingLeadingV(""), "")
+        }
+
+        runTest("UndoCenter.revalidate 修订与清空状态文件") {
+            let dir = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let center = UndoCenter(stateDirectory: dir)
+
+            try assertTrue(!center.revalidate { _ in nil }, "空记录调用 revalidate 应返回 false")
+
+            let record = UndoRecord(
+                kind: .copy,
+                name: "Dest",
+                items: [],
+                cutQueueBefore: nil,
+                finderSnapshot: nil,
+                displayCount: 2
+            )
+            center.register(record)
+            try assertTrue(!center.revalidate { $0 }, "记录未变化应返回 false")
+
+            let modified = UndoRecord(
+                kind: .copy,
+                name: "Dest2",
+                items: [],
+                cutQueueBefore: nil,
+                finderSnapshot: nil,
+                displayCount: 1
+            )
+            try assertTrue(center.revalidate { _ in modified })
+            let state = UndoMenuState.read(from: dir)
+            try assertEqual(state, UndoMenuState(kind: .copy, count: 1, name: "Dest2"))
+
+            try assertTrue(center.revalidate { _ in nil })
+            try assertNil(center.current)
+            try assertNil(UndoMenuState.read(from: dir))
+        }
     }
 }

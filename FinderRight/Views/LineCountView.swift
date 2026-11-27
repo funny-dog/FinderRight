@@ -57,10 +57,10 @@ final class LineCountModel: ObservableObject {
         isLoading = false
     }
 
-    func copyTable() {
+    func copyTable(to pasteboard: NSPasteboard = .general) {
         guard let result else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(result.formatTable(), forType: .string)
+        pasteboard.clearContents()
+        pasteboard.setString(result.formatTable(), forType: .string)
         copiedFeedback = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
             self?.copiedFeedback = false
