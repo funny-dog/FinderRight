@@ -1,0 +1,301 @@
+import AppKit
+import Foundation
+import FinderRightKit
+
+// MARK: - 无头测试 Stub（仅满足被测视图模型与诊断模块编译，不操作真实窗口或系统状态）
+
+struct FSEventChange {
+    let path: String
+    let includesDescendants: Bool
+    let requiresFullReset: Bool
+}
+
+final class SubtreeWatcher {
+    static var latest: SubtreeWatcher?
+    private let queue: DispatchQueue
+    private let onChanges: ([FSEventChange]) -> Void
+    private(set) var watchedDirectories: Set<String> = []
+    private(set) var stopCount = 0
+
+    init(queue: DispatchQueue, latency: CFTimeInterval = 0.5, onChanges: @escaping ([FSEventChange]) -> Void) {
+        self.queue = queue
+        self.onChanges = onChanges
+        Self.latest = self
+    }
+
+    func watch(_ directories: Set<String>) {
+        watchedDirectories = directories
+    }
+
+    func stop() {
+        stopCount += 1
+        watchedDirectories = []
+    }
+
+    func simulateChange(path: String) {
+        let change = FSEventChange(path: path, includesDescendants: true, requiresFullReset: false)
+        queue.async { [weak self] in
+            self?.onChanges([change])
+        }
+    }
+}
+
+final class FinderRightService {
+    static let jobs = BackgroundJobs()
+    static var diskUsageCacheRevision: UInt64 = 1
+    static var recordedBreakdowns = 0
+
+    static func currentDiskUsageCacheRevision() -> UInt64 {
+        diskUsageCacheRevision
+    }
+
+    static func recordDiskUsageBreakdown(
+        _ breakdown: DiskUsageBreakdown,
+        rootStamp: DiskUsageStamp?,
+        since startRevision: UInt64
+    ) {
+        recordedBreakdowns += 1
+    }
+
+    static func runGuarded(on queue: DispatchQueue, work: @escaping () -> Void) -> Bool {
+        jobs.run(on: queue, work)
+    }
+
+    static func reportExitInProgress() {}
+
+    func applyBatchRename(_ entries: [BatchRenameEntry], completion: @escaping (BatchRenameResult) -> Void) {
+        completion(BatchRenameResult())
+    }
+}
+
+final class UpdateChecker {
+    static let shared = UpdateChecker()
+    var currentAppVersion = "1.14.0"
+    var currentStatus: UpdateCheckStatus = .idle
+}
+
+enum AccessibilityChecker {
+    static var granted = true
+    static func check() -> Bool { granted }
+}
+
+enum FullDiskAccessChecker {
+    static var granted = false
+    static func check() -> Bool { granted }
+}
+
+enum FinderExtensionChecker {
+    static var enabled = true
+    static func check() -> Bool { enabled }
+}
+
+enum PreviewExtensionManager {
+    static let markdownIdentifier = "com.finderright.app.markdown"
+    static var conflicts: [String] = []
+    static func isEnabled(_ identifier: String = "com.finderright.app.preview") throws -> Bool { true }
+    static func markdownConflicts() -> [String] { conflicts }
+}
+
+// MARK: - 回归检查
+
+@main
+struct ToolViewChecks {
+    static func main() throws {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.prohibited)
+
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("FinderRight-tool-views-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        try testLineCountModel(root: root)
+        try testDiskUsageModel(root: root)
+        try testBatchRenameModel(root: root)
+        try testCommandExecution(root: root)
+        testDiagnosticsReport()
+
+        precondition(FinderRightService.jobs.waitUntilIdle(timeout: 2), "后台任务应完成清理")
+        print("✓ 工具窗口与诊断逻辑检查通过（LineCount / DiskUsage / BatchRename / CommandOutput / DiagnosticsReport）")
+    }
+
+    private static func testLineCountModel(root: URL) throws {
+        let dir = root.appendingPathComponent("line-count", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try "import Foundation\nlet x = 1\n".write(to: dir.appendingPathComponent("Main.swift"), atomically: true, encoding: .utf8)
+        try "# comment\nprint(1)\n".write(to: dir.appendingPathComponent("run.py"), atomically: true, encoding: .utf8)
+
+        let model = LineCountModel()
+        model.open(at: dir)
+        waitUntil(timeout: 5) { !model.isLoading }
+
+        precondition(model.errorMessage == nil, "有效目录不应报错误")
+        precondition(model.result?.totalFiles == 2, "应统计 2 个代码文件")
+        precondition(model.result?.languages.count == 2, "应识别 2 种语言")
+
+        let pb = NSPasteboard.withUniqueName()
+        defer { pb.releaseGlobally() }
+        model.copyTable(to: pb)
+        precondition(model.copiedFeedback, "复制表格后应触发反馈标记")
+        let copied = pb.string(forType: .string) ?? ""
+        precondition(copied.contains("Language") && copied.contains("Swift") && copied.contains("Python") && copied.contains("SUM:"),
+                     "剪贴板表格格式应完整")
+
+        let missing = root.appendingPathComponent("missing-line-count")
+        model.open(at: missing)
+        waitUntil(timeout: 5) { !model.isLoading }
+        precondition(model.errorMessage != nil && model.result == nil, "不存在路径应清除旧结果并报错")
+
+        model.cancel()
+        precondition(!model.isLoading)
+    }
+
+    private static func testDiskUsageModel(root: URL) throws {
+        let dir = root.appendingPathComponent("disk-usage", isDirectory: true)
+        let sub = dir.appendingPathComponent("sub", isDirectory: true)
+        try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+        try Data(repeating: 65, count: 4096).write(to: dir.appendingPathComponent("big.bin"))
+        try Data(repeating: 66, count: 512).write(to: sub.appendingPathComponent("small.bin"))
+
+        FinderRightService.recordedBreakdowns = 0
+        let model = DiskUsageModel()
+        model.open(at: dir)
+        waitUntil(timeout: 5) { !model.isLoading }
+
+        precondition(model.error == nil, "有效目录磁盘统计不应报错")
+        precondition(model.breakdown?.items.count == 2, "应包含 2 个直接子项")
+        precondition(model.volumeInfo != nil, "应读取到卷容量信息")
+        precondition(FinderRightService.recordedBreakdowns >= 1, "应回填磁盘缓存")
+
+        SubtreeWatcher.latest?.simulateChange(path: dir.path)
+        waitUntil(timeout: 2) { model.hasExternalChanges }
+        precondition(model.hasExternalChanges, "外部变更回调应标脏状态")
+
+        model.refresh()
+        waitUntil(timeout: 5) { !model.isLoading }
+        precondition(!model.hasExternalChanges, "刷新后应清除外部变更标记")
+
+        let pb = NSPasteboard.withUniqueName()
+        defer { pb.releaseGlobally() }
+        model.copyPath(to: pb)
+        precondition(pb.string(forType: .string) == dir.path, "复制路径应写入独立剪贴板")
+        precondition(model.copiedFeedback, "复制路径应触发反馈标记")
+
+        model.open(at: root.appendingPathComponent("missing-disk-usage"))
+        waitUntil(timeout: 5) { !model.isLoading }
+        precondition(model.error != nil, "不存在路径应报错")
+
+        let stopBefore = SubtreeWatcher.latest?.stopCount ?? 0
+        model.cancel()
+        precondition((SubtreeWatcher.latest?.stopCount ?? 0) > stopBefore, "cancel 应停止目录监听")
+        precondition(!model.hasExternalChanges)
+    }
+
+    private static func testBatchRenameModel(root: URL) throws {
+        let dir = root.appendingPathComponent("rename", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let alpha = dir.appendingPathComponent("Alpha_01.txt")
+        let beta = dir.appendingPathComponent("Beta_02.txt")
+        try Data().write(to: alpha)
+        try Data().write(to: beta)
+
+        precondition(BatchRenameModel.Mode.allCases.count == 5)
+        let model = BatchRenameModel()
+        model.items = [alpha, beta]
+
+        model.mode = .replace
+        model.find = "_"
+        model.replacement = "-"
+        model.isRegex = false
+        precondition(model.entries.map(\.newName) == ["Alpha-01.txt", "Beta-02.txt"])
+
+        model.isRegex = true
+        model.find = "[unclosed"
+        precondition(model.rule.isInvalid, "非法正则应触发无效提示")
+        model.find = "([A-Za-z]+)_(\\d+)"
+        model.replacement = "$1#$2"
+        precondition(!model.rule.isInvalid && model.entries.map(\.newName) == ["Alpha#01.txt", "Beta#02.txt"])
+
+        model.mode = .affix
+        model.prefix = "pre_"
+        model.suffix = "_suf"
+        precondition(model.entries.map(\.newName) == ["pre_Alpha_01_suf.txt", "pre_Beta_02_suf.txt"])
+
+        model.mode = .sequence
+        model.sequenceText = "doc-"
+        model.start = "5"
+        model.digits = "0"
+        precondition(model.entries.map(\.newName) == ["doc-5.txt", "doc-6.txt"], "位数下限应夹紧为 1")
+        model.digits = "99"
+        precondition(model.entries.map(\.newName) == ["doc-00000005.txt", "doc-00000006.txt"], "位数上限应夹紧为 8")
+
+        model.mode = .date
+        model.dateFormat = "yyyy"
+        model.dateAtStart = true
+        let startNames = model.entries.map(\.newName)
+        precondition(startNames[0].hasSuffix(" Alpha_01.txt"))
+        model.dateAtStart = false
+        let endNames = model.entries.map(\.newName)
+        precondition(endNames[0].hasPrefix("Alpha_01 ") && endNames[0].hasSuffix(".txt"))
+
+        model.mode = .letterCase
+        model.letterCase = .upper
+        precondition(model.entries.map(\.newName) == ["ALPHA_01.txt", "BETA_02.txt"])
+        model.letterCase = .lower
+        precondition(model.entries.map(\.newName) == ["alpha_01.txt", "beta_02.txt"])
+        model.letterCase = .capitalized
+        precondition(model.entries.map(\.newName) == ["Alpha_01.txt", "Beta_02.txt"])
+    }
+
+    private static func testCommandExecution(root: URL) throws {
+        let idleExec = CommandExecution()
+        precondition(idleExec.isRunning && !idleExec.isStopping)
+        idleExec.isRunning = false
+        idleExec.stop()
+        precondition(!idleExec.isStopping, "未运行状态下 stop 不应置位 isStopping")
+
+        let execution = CommandExecution()
+        var finishedResult: DeveloperCommandRunner.Result?
+        let done = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .userInitiated).async {
+            finishedResult = try? execution.runner.run(script: "sleep 5", items: [], directory: root)
+            done.signal()
+        }
+        Thread.sleep(forTimeInterval: 0.1)
+        execution.stop()
+        precondition(execution.isStopping, "运行中调用 stop 应置位 isStopping")
+        precondition(done.wait(timeout: .now() + 2) == .success, "停止自定义命令应在 2 秒内结束")
+        precondition(finishedResult?.cancelled == true, "已停止命令应返回 cancelled == true")
+    }
+
+    private static func testDiagnosticsReport() {
+        UpdateChecker.shared.currentAppVersion = "1.14.0"
+        UpdateChecker.shared.currentStatus = .failed("boom at /Users/tester/secret.zip\nsecond line")
+        PreviewExtensionManager.conflicts = ["QLMarkdown"]
+
+        let sections = DiagnosticsReport.sections()
+        precondition(sections.version.contains("FinderRight 1.14.0"))
+        precondition(sections.system.count >= 2 && sections.system.allSatisfy { !$0.isEmpty })
+        precondition(sections.state.contains { $0.contains("QLMarkdown") })
+        precondition(sections.failures.contains { line in
+            !line.contains("/Users/tester") && !line.contains("\n") && line.contains("~/secret.zip")
+        }, "诊断失败原因必须脱敏路径并压成单行")
+
+        let plain = DiagnosticsReport.text(sections)
+        precondition(!plain.isEmpty && plain.contains("FinderRight 1.14.0"))
+
+        let bugURL = DiagnosticsReport.bugReportURL(sections)
+        let featureURL = DiagnosticsReport.featureRequestURL()
+        precondition(bugURL.scheme == "https" && featureURL.scheme == "https")
+        let query = bugURL.query ?? ""
+        precondition(query.contains("template=") && query.contains("version=") && query.contains("logs="))
+    }
+
+    private static func waitUntil(timeout: TimeInterval, condition: () -> Bool) {
+        let deadline = Date(timeIntervalSinceNow: timeout)
+        while !condition() && Date() < deadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+        }
+        precondition(condition(), "异步状态未在超时时间内完成")
+    }
+}
