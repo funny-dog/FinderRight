@@ -32,3 +32,6 @@ website/dist/download/
 
 # Qoder Sites 本地发布副本（从 website/dist 生成，不提交）
 qoder-site/
+
+# Ruff
+.ruff_cache/
