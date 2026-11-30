@@ -221,7 +221,7 @@ struct DiskUsageView: View {
                                     .fill(FRTheme.segmentedTrack)
                                     .frame(height: 4)
                                 RoundedRectangle(cornerRadius: 2)
-                                    .fill(FRTheme.accentFill(for: colorScheme, startPoint: .leading, endPoint: .trailing))
+                                    .fill(FRTheme.accentFill(for: colorScheme))
                                     .frame(width: max(2, geo.size.width * CGFloat(ratio)), height: 4)
                             }
                         }
@@ -368,7 +368,7 @@ private struct DiskUsageRow: View {
                         RoundedRectangle(cornerRadius: 2)
                             .fill(FRTheme.segmentedTrack)
                         RoundedRectangle(cornerRadius: 2)
-                            .fill(FRTheme.accentFill(for: colorScheme, startPoint: .leading, endPoint: .trailing))
+                            .fill(FRTheme.accentFill(for: colorScheme))
                             .frame(width: max(1, geo.size.width * CGFloat(item.percentage)))
                     }
                 }

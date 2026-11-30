@@ -45,6 +45,16 @@ public enum ChangelogCatalog {
 
     public static let entries: [ChangelogRelease] = [
         ChangelogRelease(
+            version: "1.14.1",
+            date: "2026-11-30",
+            items: [
+                ChangelogEntry(type: .feature, textKey: "新增「极光」与「晚霞」两套渐变主题（共 9 套主题），为窗口背景、侧边栏、主按钮、开关与进度条提供柔和渐变质感"),
+                ChangelogEntry(type: .fix, textKey: "修复设置窗口与剪贴板等工具窗口同时打开时的联动关闭与焦点归还问题：关闭工具窗口不再带关设置窗，关闭设置窗后未关闭的工具窗留在最前，置顶剪贴板不再干扰其他窗口焦点归还"),
+                ChangelogEntry(type: .fix, textKey: "优化工具面板内的文件选择弹窗挂载与快照截图「保存到其他位置」的焦点恢复，并修复打开路径弹窗在确认跳转时闪烁后台设置窗口的问题"),
+                ChangelogEntry(type: .fix, textKey: "修复代码行数统计点击「复制表格」时因格式占位符错误导致的崩溃")
+            ]
+        ),
+        ChangelogRelease(
             version: "1.14.0",
             date: "2026-11-26",
             items: [

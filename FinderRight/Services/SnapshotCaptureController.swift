@@ -65,11 +65,11 @@ final class SnapshotCaptureController {
         app.activate(options: [.activateIgnoringOtherApps])
     }
 
-    func dismiss(restorePreviousApp: Bool = true) {
+    func dismiss() {
         let performDismiss = {
             let hadOverlay = self.overlayWindow != nil
             let previousApp = self.clearOverlaySession()
-            if hadOverlay, restorePreviousApp {
+            if hadOverlay {
                 Self.restorePreviousApplication(previousApp)
             }
         }
@@ -98,8 +98,8 @@ final class SnapshotCaptureController {
         let window = SnapshotOverlayWindow(
             screen: screen,
             image: image,
-            onDismiss: { [weak self] restorePreviousApp in
-                self?.dismiss(restorePreviousApp: restorePreviousApp)
+            onDismiss: { [weak self] in
+                self?.dismiss()
             }
         )
         overlayWindow = window

@@ -1122,6 +1122,12 @@
 "正在粘贴，请完成后再清空剪切队列" = "Paste is in progress. Please wait until it finishes before clearing the cut queue.";
 "清空剪切队列失败：%@" = "Failed to clear cut queue: %@";
 
+/* v1.14.1 更新日志 */
+"新增「极光」与「晚霞」两套渐变主题（共 9 套主题），为窗口背景、侧边栏、主按钮、开关与进度条提供柔和渐变质感" = "Added Aurora and Horizon gradient themes (9 themes total), bringing subtle gradients to window backgrounds, sidebars, primary buttons, switches, and progress bars";
+"修复设置窗口与剪贴板等工具窗口同时打开时的联动关闭与焦点归还问题：关闭工具窗口不再带关设置窗，关闭设置窗后未关闭的工具窗留在最前，置顶剪贴板不再干扰其他窗口焦点归还" = "Fixed window closing and focus restoration when Settings and tool panels are open together: closing a tool panel no longer closes Settings, remaining tool panels stay in front when Settings closes, and a pinned Clipboard window no longer interferes with focus restoration";
+"优化工具面板内的文件选择弹窗挂载与快照截图「保存到其他位置」的焦点恢复，并修复打开路径弹窗在确认跳转时闪烁后台设置窗口的问题" = "Attached file pickers in tool panels as window sheets, preserved focus restoration when saving snapshots to another location, and prevented background Settings from flashing when confirming Go to Path";
+"修复代码行数统计点击「复制表格」时因格式占位符错误导致的崩溃" = "Fixed a crash when clicking Copy Table in Line Count caused by an invalid format specifier";
+
 /* v1.14.0 更新日志 */
 "新增「暖陶」主题色并全面优化 7 套主题配色与对比度，升级输入框、图标块与按钮交互反馈" = "Added the Warm Terracotta theme, refined colors and contrast across all 7 themes, and upgraded hover and focus feedback for inputs, icon chips, and buttons";
 "优化右键菜单剪切队列交互：非空时收拢为「剪切队列」子菜单，已剪切项支持右键「移出剪切队列」，同目录内「粘贴」自动置灰" = "Improved the cut queue context menu: grouped queue actions into a Cut Queue submenu, added Remove from Cut Queue for queued items, and disabled Paste in the same folder";

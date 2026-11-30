@@ -205,10 +205,7 @@ struct GeneralTab: View {
         } else {
             // 用户关闭「显示程序坞图标」表示无标准窗口时在 Dock 隐藏。
             // 若当前设置窗口仍处于打开状态，保持 regular 直至窗口关闭，避免设置窗口在打开状态下图标突兀消失。
-            let hasVisibleStandardWindow = NSApp.windows.contains { window in
-                window.isVisible && !(window is NSPanel) && (window.canBecomeMain || window.canBecomeKey)
-            }
-            if !hasVisibleStandardWindow {
+            if !TransientWindowManager.hasVisibleStandardWindow() {
                 NSApp.setActivationPolicy(.accessory)
             }
         }

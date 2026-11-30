@@ -53,25 +53,22 @@ enum FRTheme {
     static let warnText = dynamic(FRColorPair(0x9A5200, 0xFFB84D))
     static let danger = dynamic(FRColorPair(0xC62828, 0xFF7A7A))
 
-    /// 指定主题的强调色，供主题色块预览使用（不受当前主题影响）
-    static func accent(of theme: FRThemeID) -> Color {
-        dynamic(theme.palette.accent)
-    }
-
     /// 强调色填充：渐变主题返回双色线性渐变，纯色主题回退纯色
     static func accentFill(
+        of theme: FRThemeID? = nil,
         for colorScheme: ColorScheme,
-        startPoint: UnitPoint = .topLeading,
-        endPoint: UnitPoint = .bottomTrailing
+        startPoint: UnitPoint = .leading,
+        endPoint: UnitPoint = .trailing
     ) -> AnyShapeStyle {
-        if let gradient = FRThemeID.current.palette.accentGradient {
+        let resolved = theme ?? .current
+        if let gradient = resolved.palette.accentGradient {
             return AnyShapeStyle(LinearGradient(
                 colors: [gradient.start.color(for: colorScheme), gradient.end.color(for: colorScheme)],
                 startPoint: startPoint,
                 endPoint: endPoint
             ))
         }
-        return AnyShapeStyle(accent)
+        return AnyShapeStyle(theme.map { dynamic($0.palette.accent) } ?? accent)
     }
 
     /// 选中底色填充：渐变主题返回低透明度双色渐变，纯色主题回退 selection
@@ -88,18 +85,6 @@ enum FRTheme {
             ))
         }
         return AnyShapeStyle(selection)
-    }
-
-    /// 指定主题在主题色块圆点上的填充（渐变主题呈 135° 双色渐变）
-    static func swatchFill(of theme: FRThemeID, for colorScheme: ColorScheme) -> AnyShapeStyle {
-        if let gradient = theme.palette.accentGradient {
-            return AnyShapeStyle(LinearGradient(
-                colors: [gradient.start.color(for: colorScheme), gradient.end.color(for: colorScheme)],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            ))
-        }
-        return AnyShapeStyle(accent(of: theme))
     }
 
     private static func themed(_ key: KeyPath<FRPalette, FRColorPair>) -> Color {
@@ -390,7 +375,7 @@ struct FRSwitch: View {
         } label: {
             ZStack(alignment: isOn ? .trailing : .leading) {
                 Capsule()
-                    .fill(isOn ? FRTheme.accentFill(for: colorScheme, startPoint: .leading, endPoint: .trailing) : AnyShapeStyle(FRTheme.switchOffTrack))
+                    .fill(isOn ? FRTheme.accentFill(for: colorScheme) : AnyShapeStyle(FRTheme.switchOffTrack))
                     .overlay(
                         Capsule()
                             .strokeBorder(activeHover ? FRTheme.accentText.opacity(0.4) : Color.clear, lineWidth: 1)
@@ -661,7 +646,7 @@ struct FRThemeSwatches: View {
             selection = theme
         } label: {
             Circle()
-                .fill(FRTheme.swatchFill(of: theme, for: colorScheme))
+                .fill(FRTheme.accentFill(of: theme, for: colorScheme, startPoint: .topLeading, endPoint: .bottomTrailing))
                 .overlay(Circle().strokeBorder(FRTheme.border, lineWidth: 1))
                 .frame(width: 18, height: 18)
                 .padding(3)
@@ -800,7 +785,7 @@ private struct FRButtonBody: View {
     private var fillStyle: AnyShapeStyle {
         switch kind {
         case .primary:
-            return FRTheme.accentFill(for: colorScheme, startPoint: .leading, endPoint: .trailing)
+            return FRTheme.accentFill(for: colorScheme)
         case .destructive:
             return AnyShapeStyle(activeHover ? FRTheme.dropdownHoverFill : (isCapsule ? FRTheme.dropdownFill : FRTheme.field))
         case .secondary:

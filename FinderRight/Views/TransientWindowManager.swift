@@ -115,6 +115,15 @@ enum WindowActivationPolicy {
 /// 同一 RunLoop 关闭多个窗口只处理一次，避免前一个窗口的恢复动作覆盖后一个窗口，
 /// 也避免旧窗口仍被 AppKit 视为可见时过早切回 accessory。
 final class TransientWindowManager {
+    static func hasVisibleStandardWindow(excluding closing: Set<ObjectIdentifier> = []) -> Bool {
+        NSApp.windows.contains { window in
+            guard !closing.contains(ObjectIdentifier(window)),
+                  window.isVisible,
+                  !(window is NSPanel) else { return false }
+            return window.canBecomeMain || window.canBecomeKey
+        }
+    }
+
     struct Environment {
         var frontmostApplication: () -> NSRunningApplication? = {
             NSWorkspace.shared.frontmostApplication
@@ -130,12 +139,7 @@ final class TransientWindowManager {
         }
         var isWindowVisible: (NSWindow) -> Bool = { $0.isVisible }
         var hasVisibleStandardWindow: (Set<ObjectIdentifier>) -> Bool = { closing in
-            NSApp.windows.contains { window in
-                guard !closing.contains(ObjectIdentifier(window)),
-                      window.isVisible,
-                      !(window is NSPanel) else { return false }
-                return window.canBecomeMain || window.canBecomeKey
-            }
+            TransientWindowManager.hasVisibleStandardWindow(excluding: closing)
         }
         var alwaysShowDockIcon: () -> Bool = {
             UserDefaults.standard.bool(forKey: "showDockIcon")

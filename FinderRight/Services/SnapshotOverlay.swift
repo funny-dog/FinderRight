@@ -6,7 +6,7 @@ import FinderRightKit
 final class SnapshotOverlayWindow: NSPanel {
     private var overlayView: SnapshotOverlayView?
 
-    init(screen: NSScreen, image: CGImage, onDismiss: @escaping (_ restorePreviousApp: Bool) -> Void) {
+    init(screen: NSScreen, image: CGImage, onDismiss: @escaping () -> Void) {
         super.init(
             contentRect: screen.frame,
             styleMask: [.borderless],
@@ -65,7 +65,7 @@ final class SnapshotOverlayView: NSView {
     }
 
     private var image: CGImage?
-    private let onDismiss: (_ restorePreviousApp: Bool) -> Void
+    private let onDismiss: () -> Void
     private var selectionRect: NSRect?
     private var dragMode: DragMode = .none
     private var toolbar: SnapshotToolbarView?
@@ -80,7 +80,7 @@ final class SnapshotOverlayView: NSView {
     private static let handleHitRadius: CGFloat = 7
     private static let handleDrawSize: CGFloat = 6
 
-    init(frame: NSRect, image: CGImage, onDismiss: @escaping (_ restorePreviousApp: Bool) -> Void) {
+    init(frame: NSRect, image: CGImage, onDismiss: @escaping () -> Void) {
         self.image = image
         self.onDismiss = onDismiss
         super.init(frame: frame)
@@ -355,7 +355,7 @@ final class SnapshotOverlayView: NSView {
             hideToolbar()
             needsDisplay = true
         } else {
-            onDismiss(true)
+            onDismiss()
         }
     }
 
@@ -363,7 +363,7 @@ final class SnapshotOverlayView: NSView {
 
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 53 { // ESC
-            onDismiss(true)
+            onDismiss()
             return
         }
         if event.keyCode == 36 || event.keyCode == 76 { // Return / Enter
@@ -420,7 +420,7 @@ final class SnapshotOverlayView: NSView {
             return
         }
         let ok = SnapshotCaptureController.copyImageToPasteboard(cropped)
-        onDismiss(true)
+        onDismiss()
         if ok {
             ClipboardToast.showCopied(message: NSLocalizedString("已复制截图到剪贴板", comment: "notification"))
         } else {
@@ -440,7 +440,7 @@ final class SnapshotOverlayView: NSView {
     private func performQuickSave(to directoryPath: String, displayName: String, isFavorite: Bool) {
         guard let cropped = cropSelectedCGImage(),
               let pngData = SnapshotCaptureController.pngData(from: cropped) else {
-            onDismiss(true)
+            onDismiss()
             NSSound.beep()
             ClipboardToast.showCopied(message: NSLocalizedString("保存截图失败", comment: "notification"), isWarning: true)
             return
@@ -456,13 +456,13 @@ final class SnapshotOverlayView: NSView {
             if isFavorite {
                 SharedConfig.shared.markFavoriteUsed(directoryPath)
             }
-            onDismiss(true)
+            onDismiss()
             ClipboardToast.showCopied(
                 message: String(format: NSLocalizedString("已保存到「%@」", comment: "notification"), displayName)
             )
         } catch {
             NSLog("[SnapshotCaptureController] 快速保存到常用目录失败: \(error.localizedDescription)")
-            onDismiss(true)
+            onDismiss()
             NSSound.beep()
             ClipboardToast.showCopied(message: NSLocalizedString("保存截图失败", comment: "notification"), isWarning: true)
         }
@@ -503,7 +503,7 @@ final class SnapshotOverlayView: NSView {
                 onCopy: { [weak self] in self?.performCopy() },
                 onSave: { [weak self] in self?.performSaveWithPanel() },
                 onSaveDropdown: { [weak self] anchor in self?.showFavoriteSaveMenu(anchoredTo: anchor) },
-                onCancel: { [weak self] in self?.onDismiss(true) }
+                onCancel: { [weak self] in self?.onDismiss() }
             )
             addSubview(created)
             toolbar = created

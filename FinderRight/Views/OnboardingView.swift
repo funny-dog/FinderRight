@@ -30,7 +30,7 @@ struct OnboardingView: View {
                 HStack(spacing: 6) {
                     ForEach(0..<totalSteps, id: \.self) { index in
                         Capsule()
-                            .fill(index <= currentStep ? FRTheme.accentFill(for: colorScheme, startPoint: .leading, endPoint: .trailing) : AnyShapeStyle(FRTheme.mute.opacity(0.25)))
+                            .fill(index <= currentStep ? FRTheme.accentFill(for: colorScheme) : AnyShapeStyle(FRTheme.mute.opacity(0.25)))
                             .frame(height: 4)
                     }
                 }
