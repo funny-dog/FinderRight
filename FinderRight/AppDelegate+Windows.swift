@@ -39,7 +39,7 @@ extension AppDelegate {
             self.settingsWindow?.makeKeyAndOrderFront(nil)
             self.settingsWindow?.orderFrontRegardless()
             if let window = self.settingsWindow {
-                TransientWindowManager.shared.recordPresentation(of: window, openedFromExternalApplication: false)
+                TransientWindowManager.shared.registerStandardWindow(window)
             }
             if NSApp.activationPolicy() != .regular {
                 NSApp.setActivationPolicy(.regular)
@@ -185,7 +185,7 @@ extension AppDelegate {
             self.onboardingWindow?.makeKeyAndOrderFront(nil)
             self.onboardingWindow?.orderFrontRegardless()
             if let window = self.onboardingWindow {
-                TransientWindowManager.shared.recordPresentation(of: window, openedFromExternalApplication: false)
+                TransientWindowManager.shared.registerStandardWindow(window)
             }
             if NSApp.activationPolicy() != .regular {
                 NSApp.setActivationPolicy(.regular)

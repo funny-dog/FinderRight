@@ -15,14 +15,23 @@ struct TransientWindowChecks {
         var previousApplicationIsRunning = true
         var alwaysShowDockIcon = true
         var visibleStandardWindows: Set<ObjectIdentifier> = []
+        var visibleTransientWindows: Set<ObjectIdentifier> = []
         var scheduled: [() -> Void] = []
         var activations: [pid_t] = []
+        var shownTransientWindows: [ObjectIdentifier] = []
         var accessoryReturns = 0
+        var frontmostChecks = 0
 
         var environment = TransientWindowManager.Environment()
-        environment.frontmostApplication = { frontmost }
-        environment.show = { _ in }
-        environment.isWindowVisible = { visibleStandardWindows.contains(ObjectIdentifier($0)) }
+        environment.frontmostApplication = {
+            frontmostChecks += 1
+            return frontmost
+        }
+        environment.show = { shownTransientWindows.append(ObjectIdentifier($0)) }
+        environment.isWindowVisible = {
+            visibleStandardWindows.contains(ObjectIdentifier($0))
+                || visibleTransientWindows.contains(ObjectIdentifier($0))
+        }
         environment.hasVisibleStandardWindow = { closing in
             !visibleStandardWindows.subtracting(closing).isEmpty
         }
@@ -32,6 +41,7 @@ struct TransientWindowChecks {
         environment.returnToAccessory = { accessoryReturns += 1 }
         // 测试不进入真实 RunLoop，也不显示窗口，只在模拟 AppKit 完成关闭后执行回调。
         environment.schedule = { scheduled.append($0) }
+        environment.afterReturnToAccessory = { scheduled.append($0) }
         let manager = TransientWindowManager(environment: environment)
 
         func makeWindow() -> NSWindow {
@@ -40,28 +50,35 @@ struct TransientWindowChecks {
         }
         func present(
             _ window: NSWindow,
-            transient: Bool = true,
-            openedFromExternalApplication: Bool = true
+            openedFromExternalApplication: Bool = true,
+            countsAsStandardWindow: Bool = true
         ) {
-            if transient {
-                manager.present(window, openedFromExternalApplication: openedFromExternalApplication)
+            manager.present(window, openedFromExternalApplication: openedFromExternalApplication)
+            if countsAsStandardWindow {
+                visibleStandardWindows.insert(ObjectIdentifier(window))
             } else {
-                manager.recordPresentation(
-                    of: window, openedFromExternalApplication: openedFromExternalApplication)
+                visibleTransientWindows.insert(ObjectIdentifier(window))
             }
-            visibleStandardWindows.insert(ObjectIdentifier(window))
             frontmost = current // 模拟产品的 NSApp.activate，测试本身不激活任何应用
+        }
+        func presentStandard(_ window: NSWindow) {
+            manager.registerStandardWindow(window)
+            visibleStandardWindows.insert(ObjectIdentifier(window))
+            frontmost = current
         }
         func close(_ window: NSWindow) {
             manager.windowWillClose(window)
             visibleStandardWindows.remove(ObjectIdentifier(window))
+            visibleTransientWindows.remove(ObjectIdentifier(window))
         }
         func drain() {
             while !scheduled.isEmpty { scheduled.removeFirst()() }
         }
         func reset() {
             activations.removeAll()
+            shownTransientWindows.removeAll()
             accessoryReturns = 0
+            frontmostChecks = 0
             frontmost = current
             previousApplicationIsRunning = true
             alwaysShowDockIcon = true
@@ -81,7 +98,7 @@ struct TransientWindowChecks {
         reset()
         let backgroundSettings = makeWindow()
         frontmost = finder
-        present(backgroundSettings, transient: false)
+        presentStandard(backgroundSettings)
         // 设置窗口保持打开，但用户已经切回访达，再从访达打开剪切队列。
         frontmost = finder
         present(queue)
@@ -95,8 +112,14 @@ struct TransientWindowChecks {
         print("✓ 后台其他窗口不妨碍外部唤起窗口交还焦点")
 
         reset()
+        // 先由外部面板建立最近一次外部前台来源（标准窗口不再记录外部来源）。
         frontmost = finder
-        present(backgroundSettings, transient: false)
+        present(queue)
+        close(queue)
+        drain()
+        activations.removeAll()
+        frontmost = finder
+        presentStandard(backgroundSettings)
         // 外部 URL/IPC 先把 App 激活，present 看到的已经是 FinderRight。
         frontmost = current
         present(queue)
@@ -121,7 +144,19 @@ struct TransientWindowChecks {
         reset()
         let settings = makeWindow()
         frontmost = finder
-        present(settings, transient: false)
+        presentStandard(settings)
+        alwaysShowDockIcon = false
+        frontmostChecks = 0
+        close(settings)
+        drain()
+        precondition(activations.isEmpty && accessoryReturns == 1,
+                     "单独关闭设置窗口只切回 accessory，不拉回旧应用")
+        precondition(frontmostChecks == 0, "纯标准窗口单独关闭时不应无意义检查前台应用")
+        print("✓ 单独关闭设置窗口不查前台且不拉回旧应用")
+
+        reset()
+        frontmost = finder
+        presentStandard(settings)
         present(queue, openedFromExternalApplication: false) // 从已在前台的设置页内部打开
         alwaysShowDockIcon = false
         close(queue)
@@ -130,8 +165,8 @@ struct TransientWindowChecks {
                      "设置仍可见时不能交还焦点或隐藏窗口")
         close(settings)
         drain()
-        precondition(activations == [finder.processIdentifier] && accessoryReturns == 1,
-                     "关闭最后的设置窗口应使用它自己的来源记录")
+        precondition(activations.isEmpty && accessoryReturns == 1,
+                     "设置页内部工具关闭后再关设置窗口，不再拉回打开设置前的旧访达")
         print("✓ 设置窗口保持打开时不受临时窗口关闭影响")
 
         reset()
@@ -208,8 +243,8 @@ struct TransientWindowChecks {
 
         reset()
         frontmost = finder
-        present(settings, transient: false)
-        close(settings)
+        present(queue)
+        close(queue)
         drain()
         activations.removeAll()
         // IPC 或系统可能先把 FinderRight 激活，显示窗口时 frontmost 已经是自己。
@@ -231,6 +266,149 @@ struct TransientWindowChecks {
         precondition(accessoryReturns == 0 && activations.isEmpty,
                      "未受管窗口（如状态栏菜单）关闭时不能误切回 accessory 或抢交焦点")
         print("✓ 未受管系统内部窗口（如菜单弹窗）关闭被安全忽略")
+
+        // 1. 后台已有多个可见临时面板（不计入标准窗口），打开并关闭设置窗口时全部按顺序留在最前
+        reset()
+        let diskUsagePanel = makeWindow()
+        let extraPanel = makeWindow()
+        frontmost = finder
+        present(diskUsagePanel, countsAsStandardWindow: false)
+        present(extraPanel, countsAsStandardWindow: false)
+        frontmost = finder
+        presentStandard(settings)
+        alwaysShowDockIcon = false
+        frontmost = current
+        shownTransientWindows.removeAll()
+        close(settings)
+        drain()
+        precondition(activations.isEmpty, "仍有未关闭的临时面板时，关闭设置窗口不应激活来源应用将其盖住")
+        precondition(accessoryReturns == 1, "关闭最后一个标准窗口时仍应切回 accessory")
+        precondition(
+            shownTransientWindows == [
+                ObjectIdentifier(diskUsagePanel), ObjectIdentifier(extraPanel),
+                ObjectIdentifier(diskUsagePanel), ObjectIdentifier(extraPanel)
+            ],
+            "切回 accessory 前后应把所有未关闭的临时面板按展示顺序留在最前")
+        close(extraPanel)
+        close(diskUsagePanel)
+        drain()
+        print("✓ 存在多个未关闭临时面板时关闭设置窗口，全部面板按顺序留在最前")
+
+        // 2. 同场景但用户已主动切换到其他应用，不应把残留临时面板弹到其他应用前面
+        reset()
+        frontmost = finder
+        present(diskUsagePanel, countsAsStandardWindow: false)
+        frontmost = finder
+        presentStandard(settings)
+        alwaysShowDockIcon = false
+        frontmost = otherApp
+        shownTransientWindows.removeAll()
+        close(settings)
+        drain()
+        precondition(activations.isEmpty, "用户已切到其他应用时不应激活来源应用")
+        precondition(accessoryReturns == 1, "仍应切回 accessory")
+        precondition(shownTransientWindows.isEmpty, "用户已切到其他应用时不应把临时面板弹到其他应用前面")
+        close(diskUsagePanel)
+        drain()
+        print("✓ 用户已切走应用时关闭设置窗口，不把后台临时面板强行弹到最前")
+
+        // 3. afterReturnToAccessory 触发前部分或全部临时面板已关闭，或设置窗口已重开
+        reset()
+        frontmost = finder
+        present(diskUsagePanel, countsAsStandardWindow: false)
+        present(extraPanel, countsAsStandardWindow: false)
+        presentStandard(settings)
+        alwaysShowDockIcon = false
+        frontmost = current
+        shownTransientWindows.removeAll()
+        close(settings)
+        precondition(scheduled.count == 1)
+        scheduled.removeFirst()() // processClosedWindows
+        precondition(shownTransientWindows == [ObjectIdentifier(diskUsagePanel), ObjectIdentifier(extraPanel)])
+        precondition(scheduled.count == 1)
+        close(extraPanel) // 在延迟回调触发前关掉其中一个
+        scheduled.removeFirst()() // 触发 afterReturnToAccessory 回调
+        precondition(
+            shownTransientWindows == [
+                ObjectIdentifier(diskUsagePanel), ObjectIdentifier(extraPanel),
+                ObjectIdentifier(diskUsagePanel)
+            ],
+            "延迟回调前关闭了其中一个临时面板时，仅把仍可见的面板置前")
+        close(diskUsagePanel)
+        drain()
+
+        reset()
+        frontmost = finder
+        present(diskUsagePanel, countsAsStandardWindow: false)
+        presentStandard(settings)
+        alwaysShowDockIcon = false
+        frontmost = current
+        shownTransientWindows.removeAll()
+        close(settings)
+        precondition(scheduled.count == 1)
+        scheduled.removeFirst()() // processClosedWindows
+        precondition(shownTransientWindows == [ObjectIdentifier(diskUsagePanel)])
+        precondition(scheduled.count == 1)
+        close(diskUsagePanel) // 全部关掉
+        scheduled.removeFirst()()
+        precondition(shownTransientWindows == [ObjectIdentifier(diskUsagePanel)],
+                     "延迟回调前临时面板已全部关闭时不得再次 show")
+        drain()
+
+        reset()
+        frontmost = finder
+        present(diskUsagePanel, countsAsStandardWindow: false)
+        presentStandard(settings)
+        alwaysShowDockIcon = false
+        frontmost = current
+        shownTransientWindows.removeAll()
+        close(settings)
+        precondition(scheduled.count == 1)
+        scheduled.removeFirst()() // processClosedWindows
+        precondition(shownTransientWindows == [ObjectIdentifier(diskUsagePanel)])
+        precondition(scheduled.count == 1)
+        presentStandard(settings) // 在延迟回调触发前重开设置窗口
+        scheduled.removeFirst()()
+        precondition(shownTransientWindows == [ObjectIdentifier(diskUsagePanel)],
+                     "延迟回调前设置窗口已重新打开时不得把临时面板盖回最前")
+        close(settings)
+        close(diskUsagePanel)
+        drain()
+        print("✓ 延迟补置前前移条件变化（部分关闭、全关、设置重开）时处理正确")
+
+        // 4. 同时打开两个真实临时面板（都不计入标准窗口），关闭其中一个时保留另一个在最前；全关后恢复来源
+        reset()
+        let secondPanel = makeWindow()
+        frontmost = finder
+        present(diskUsagePanel, countsAsStandardWindow: false)
+        present(secondPanel, countsAsStandardWindow: false)
+        alwaysShowDockIcon = false
+        shownTransientWindows.removeAll()
+        close(secondPanel)
+        drain()
+        precondition(activations.isEmpty, "还有另一个可见临时面板时不应激活来源应用")
+        precondition(shownTransientWindows == [ObjectIdentifier(diskUsagePanel), ObjectIdentifier(diskUsagePanel)],
+                     "关闭一个临时面板后应把另一个临时面板保持在最前")
+        close(diskUsagePanel)
+        drain()
+        precondition(activations == [finder.processIdentifier] && accessoryReturns == 2,
+                     "关闭最后一个临时面板后应正常恢复来源应用")
+        print("✓ 多临时面板场景按展示顺序保留在前并在全关后恢复来源")
+
+        // 5. 纯决策兜底：有可见临时面板且无标准窗口时，不恢复来源应用且保留临时面板在最前
+        let keepTransientDecision = WindowActivationPolicy.decision(
+            currentApplicationPID: current.processIdentifier,
+            previousApplicationPID: finder.processIdentifier,
+            frontmostApplicationPID: current.processIdentifier,
+            hasVisibleStandardWindow: false,
+            hasVisibleTransientWindow: true,
+            openedFromExternalApplication: false,
+            previousApplicationIsRunning: true,
+            alwaysShowDockIcon: false)
+        precondition(keepTransientDecision.restoreApplicationPID == nil
+                     && keepTransientDecision.shouldReturnToAccessory
+                     && keepTransientDecision.shouldKeepTransientWindowsFront)
+        print("✓ WindowActivationPolicy.decision 正确决策保留可见临时面板在最前")
 
         // 纯决策兜底：没有可靠的前台应用信息时，即便 App 自报 active 也不能随便激活来源。
         let decision = WindowActivationPolicy.decision(
@@ -254,7 +432,7 @@ struct TransientWindowChecks {
         precondition(panel.minSize.width >= 300 && panel.minSize.height >= 200, "最小尺寸计算必须正确")
         print("✓ FRTransientPanel 样式与生命周期配置检查通过")
 
-        precondition(visibleStandardWindows.isEmpty && scheduled.isEmpty)
+        precondition(visibleStandardWindows.isEmpty && visibleTransientWindows.isEmpty && scheduled.isEmpty)
         print("PASS: 临时窗口激活与关闭时序检查通过")
     }
 }

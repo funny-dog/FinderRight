@@ -48,6 +48,7 @@ class FRTransientPanel: NSPanel {
 struct WindowActivationDecision: Equatable {
     let restoreApplicationPID: pid_t?
     let shouldReturnToAccessory: Bool
+    let shouldKeepTransientWindowsFront: Bool
 }
 
 enum WindowActivationPolicy {
@@ -56,6 +57,7 @@ enum WindowActivationPolicy {
         previousApplicationPID: pid_t?,
         frontmostApplicationPID: pid_t?,
         hasVisibleStandardWindow: Bool,
+        hasVisibleTransientWindow: Bool = false,
         openedFromExternalApplication: Bool,
         previousApplicationIsRunning: Bool,
         alwaysShowDockIcon: Bool
@@ -64,18 +66,22 @@ enum WindowActivationPolicy {
         // 外部唤起时即使使用非激活面板（frontmost 仍是来源应用），在关闭后也应重新激活来源应用以恢复其窗口焦点
         let owningAppIsFrontmost = frontmostApplicationPID == currentApplicationPID
             || (openedFromExternalApplication && frontmostApplicationPID == previousApplicationPID)
-        guard let previousApplicationPID,
+        let shouldKeepTransientWindowsFront = hasVisibleTransientWindow && !hasVisibleStandardWindow && owningAppIsFrontmost
+        guard openedFromExternalApplication,
+              let previousApplicationPID,
               previousApplicationPID != currentApplicationPID,
               previousApplicationIsRunning,
-              !hasVisibleStandardWindow || openedFromExternalApplication,
+              !hasVisibleTransientWindow,
               owningAppIsFrontmost else {
             return WindowActivationDecision(
                 restoreApplicationPID: nil,
-                shouldReturnToAccessory: shouldReturnToAccessory)
+                shouldReturnToAccessory: shouldReturnToAccessory,
+                shouldKeepTransientWindowsFront: shouldKeepTransientWindowsFront)
         }
         return WindowActivationDecision(
             restoreApplicationPID: previousApplicationPID,
-            shouldReturnToAccessory: shouldReturnToAccessory)
+            shouldReturnToAccessory: shouldReturnToAccessory,
+            shouldKeepTransientWindowsFront: false)
     }
 }
 
@@ -115,7 +121,37 @@ final class TransientWindowManager {
             app.activate(options: [.activateIgnoringOtherApps])
         }
         var returnToAccessory: () -> Void = {
-            NSApp.setActivationPolicy(.accessory)
+            if NSApp.activationPolicy() != .accessory {
+                NSApp.setActivationPolicy(.accessory)
+            }
+        }
+        /// 切回 accessory 后等系统完成失活交接再回调，避免下层常规应用异步抢回最前。
+        var afterReturnToAccessory: (@escaping () -> Void) -> Void = { work in
+            guard NSApp.isActive else {
+                DispatchQueue.main.async(execute: work)
+                return
+            }
+            var completed = false
+            var observer: NSObjectProtocol?
+            let finish = {
+                guard !completed else { return }
+                completed = true
+                if let token = observer {
+                    NotificationCenter.default.removeObserver(token)
+                    observer = nil
+                }
+                DispatchQueue.main.async(execute: work)
+            }
+            observer = NotificationCenter.default.addObserver(
+                forName: NSApplication.didResignActiveNotification,
+                object: NSApp,
+                queue: .main
+            ) { _ in
+                finish()
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                finish()
+            }
         }
         /// 测试可直接执行，产品代码延后一拍让 AppKit 完成窗口关闭和焦点交接。
         var schedule: (@escaping () -> Void) -> Void = { work in
@@ -140,7 +176,9 @@ final class TransientWindowManager {
     private let environment: Environment
     private var lastExternalApplication: NSRunningApplication?
     private var presentations: [ObjectIdentifier: Presentation] = [:]
+    private var standardWindows: Set<ObjectIdentifier> = []
     private var transientWindows: [ObjectIdentifier: NSWindow] = [:]
+    private var transientOrder: [ObjectIdentifier] = []
     private var closedWindows: [ObjectIdentifier: ClosedWindow] = [:]
     private var closeOrder: [ObjectIdentifier] = []
     private var closeIsScheduled = false
@@ -167,13 +205,24 @@ final class TransientWindowManager {
     /// 显示临时窗口。窗口仍打开时再次显示，不覆盖原来的前台来源；
     /// 如果用户已从另一个应用重新唤起，则更新为那个应用。
     func present(_ window: NSWindow, openedFromExternalApplication: Bool = true) {
-        transientWindows[ObjectIdentifier(window)] = window
+        let key = ObjectIdentifier(window)
+        transientWindows[key] = window
+        transientOrder.removeAll { $0 == key }
+        transientOrder.append(key)
         recordPresentation(of: window, openedFromExternalApplication: openedFromExternalApplication)
         if openedFromExternalApplication {
             environment.show(window)
         } else {
             environment.showInternal(window)
         }
+    }
+
+    /// 登记标准窗口（设置、引导）：只追踪关闭时切回 accessory，不记录来源也不在关闭后拉回旧应用。
+    func registerStandardWindow(_ window: NSWindow) {
+        let key = ObjectIdentifier(window)
+        standardWindows.insert(key)
+        closedWindows.removeValue(forKey: key)
+        closeOrder.removeAll { $0 == key }
     }
 
     /// 分离记录与真正激活，便于不创建可见窗口的回归检查。
@@ -184,6 +233,7 @@ final class TransientWindowManager {
             ?? lastExternalApplication ?? presentations.values.first?.application
         closedWindows.removeValue(forKey: key)
         closeOrder.removeAll { $0 == key }
+        guard openedFromExternalApplication else { return }
 
         guard let frontmost = environment.frontmostApplication(),
               frontmost.processIdentifier != NSRunningApplication.current.processIdentifier else {
@@ -191,14 +241,14 @@ final class TransientWindowManager {
             if presentations[key] == nil, let inheritedSource {
                 presentations[key] = Presentation(
                     application: inheritedSource,
-                    openedFromExternalApplication: openedFromExternalApplication)
+                    openedFromExternalApplication: true)
             }
             return
         }
         lastExternalApplication = frontmost
         presentations[key] = Presentation(
             application: frontmost,
-            openedFromExternalApplication: openedFromExternalApplication)
+            openedFromExternalApplication: true)
     }
 
     /// 由窗口 delegate 和 AppDelegate 的全局关闭监听共同调用；同一窗口只登记一次。
@@ -206,9 +256,11 @@ final class TransientWindowManager {
         let key = ObjectIdentifier(window)
         // 仅处理由管理器登记过的受管窗口（临时窗口、设置窗口、引导窗口等），
         // 忽略未受管的系统内部窗口（如 NSPopupMenuWindow 状态栏菜单关闭），避免误将应用切回 accessory。
-        guard transientWindows[key] != nil || presentations[key] != nil else { return }
+        guard transientWindows[key] != nil || standardWindows.contains(key) || presentations[key] != nil else { return }
         guard closedWindows[key] == nil else { return }
+        standardWindows.remove(key)
         transientWindows.removeValue(forKey: key)
+        transientOrder.removeAll { $0 == key }
         let presentation = presentations.removeValue(forKey: key)
         closedWindows[key] = ClosedWindow(
             window: window,
@@ -222,6 +274,10 @@ final class TransientWindowManager {
         }
     }
 
+    private func visibleTransientWindowsInOrder() -> [NSWindow] {
+        transientOrder.compactMap { transientWindows[$0] }.filter { environment.isWindowVisible($0) }
+    }
+
     private func processClosedWindows() {
         closeIsScheduled = false
         let records = closeOrder.compactMap { closedWindows[$0] }
@@ -232,14 +288,19 @@ final class TransientWindowManager {
         let closing = Set(records.map { ObjectIdentifier($0.window) })
         let previousRecord = records.last(where: { $0.presentation != nil })
         let previous = previousRecord?.presentation?.application
-        let hasVisibleTransientWindow = transientWindows.values.contains { environment.isWindowVisible($0) }
+        let remainingTransients = visibleTransientWindowsInOrder()
+        let hasVisibleTransientWindow = !remainingTransients.isEmpty
+        // 只有存在外部来源记录或未关闭的工具面板时才查询前台应用，纯标准窗口关闭无需打扰。
+        let frontmostPID = (previousRecord != nil || hasVisibleTransientWindow)
+            ? environment.frontmostApplication()?.processIdentifier
+            : nil
         let decision = WindowActivationPolicy.decision(
             currentApplicationPID: NSRunningApplication.current.processIdentifier,
             previousApplicationPID: previous?.processIdentifier,
-            frontmostApplicationPID: environment.frontmostApplication()?.processIdentifier,
+            frontmostApplicationPID: frontmostPID,
             hasVisibleStandardWindow: environment.hasVisibleStandardWindow(closing),
-            openedFromExternalApplication: (previousRecord?.presentation?.openedFromExternalApplication ?? false)
-                && !hasVisibleTransientWindow,
+            hasVisibleTransientWindow: hasVisibleTransientWindow,
+            openedFromExternalApplication: previousRecord?.presentation?.openedFromExternalApplication ?? false,
             previousApplicationIsRunning: previous.map(environment.previousApplicationIsRunning) ?? false,
             alwaysShowDockIcon: environment.alwaysShowDockIcon())
 
@@ -248,6 +309,19 @@ final class TransientWindowManager {
         }
         if decision.shouldReturnToAccessory {
             environment.returnToAccessory()
+        }
+        if decision.shouldKeepTransientWindowsFront {
+            for panel in remainingTransients {
+                environment.show(panel)
+            }
+            if decision.shouldReturnToAccessory {
+                environment.afterReturnToAccessory { [weak self] in
+                    guard let self, !self.environment.hasVisibleStandardWindow([]) else { return }
+                    for panel in self.visibleTransientWindowsInOrder() {
+                        self.environment.show(panel)
+                    }
+                }
+            }
         }
         onClosed?()
     }
