@@ -3,7 +3,7 @@ import FinderRightKit
 
 // MARK: - 全屏定格窗口
 
-final class SnapshotOverlayWindow: NSWindow {
+final class SnapshotOverlayWindow: NSPanel {
     private var overlayView: SnapshotOverlayView?
 
     init(screen: NSScreen, image: CGImage, onDismiss: @escaping (_ restorePreviousApp: Bool) -> Void) {
@@ -14,6 +14,7 @@ final class SnapshotOverlayWindow: NSWindow {
             defer: false
         )
         setFrame(screen.frame, display: true)
+        isFloatingPanel = false
         // 高于菜单栏与状态栏（24/25）以全屏定格，同时低于 NSMenu（101）避免遮挡常用目录下拉框
         level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue - 1)
         isOpaque = true
@@ -30,7 +31,7 @@ final class SnapshotOverlayWindow: NSWindow {
     }
 
     override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { true }
+    override var canBecomeMain: Bool { false }
 
     func tearDown() {
         overlayView?.clearResources()
@@ -433,10 +434,7 @@ final class SnapshotOverlayView: NSView {
             NSSound.beep()
             return
         }
-        onDismiss(false)
-        DispatchQueue.main.async {
-            SnapshotCaptureController.presentSavePanel(for: cropped)
-        }
+        SnapshotCaptureController.shared.dismissAndPresentSavePanel(for: cropped)
     }
 
     private func performQuickSave(to directoryPath: String, displayName: String, isFavorite: Bool) {

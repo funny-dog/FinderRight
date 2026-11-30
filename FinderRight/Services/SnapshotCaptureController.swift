@@ -48,23 +48,49 @@ final class SnapshotCaptureController {
         }
     }
 
+    private func clearOverlaySession() -> NSRunningApplication? {
+        isCapturing = false
+        let previousApp = previousApplication
+        previousApplication = nil
+        if let window = overlayWindow {
+            overlayWindow = nil
+            window.tearDown()
+        }
+        NSCursor.arrow.set()
+        return previousApp
+    }
+
+    private static func restorePreviousApplication(_ app: NSRunningApplication?) {
+        guard let app, !app.isTerminated else { return }
+        app.activate(options: [.activateIgnoringOtherApps])
+    }
+
     func dismiss(restorePreviousApp: Bool = true) {
         let performDismiss = {
-            self.isCapturing = false
-            let previousApp = self.previousApplication
-            self.previousApplication = nil
-            guard let window = self.overlayWindow else { return }
-            self.overlayWindow = nil
-            window.tearDown()
-            NSCursor.arrow.set()
-            if restorePreviousApp, let previousApp, !previousApp.isTerminated {
-                previousApp.activate(options: [])
+            let hadOverlay = self.overlayWindow != nil
+            let previousApp = self.clearOverlaySession()
+            if hadOverlay, restorePreviousApp {
+                Self.restorePreviousApplication(previousApp)
             }
         }
         if Thread.isMainThread {
             performDismiss()
         } else {
             DispatchQueue.main.async(execute: performDismiss)
+        }
+    }
+
+    func dismissAndPresentSavePanel(for cgImage: CGImage) {
+        let perform = {
+            let previousApp = self.clearOverlaySession()
+            DispatchQueue.main.async {
+                Self.presentSavePanel(for: cgImage, restoring: previousApp)
+            }
+        }
+        if Thread.isMainThread {
+            perform()
+        } else {
+            DispatchQueue.main.async(execute: perform)
         }
     }
 
@@ -176,7 +202,8 @@ final class SnapshotCaptureController {
         return pasteboard.writeObjects([item])
     }
 
-    static func presentSavePanel(for cgImage: CGImage) {
+    static func presentSavePanel(for cgImage: CGImage, restoring previousApp: NSRunningApplication? = nil) {
+        defer { restorePreviousApplication(previousApp) }
         guard let pngData = pngData(from: cgImage) else {
             NSSound.beep()
             ClipboardToast.showCopied(message: NSLocalizedString("保存截图失败", comment: "notification"), isWarning: true)

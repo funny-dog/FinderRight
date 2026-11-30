@@ -127,7 +127,7 @@ struct SettingsView: View {
             }
             // 主题色变化时整棵视图重建，让所有动态颜色按新主题重新取值
             .id(themeRaw)
-            .background(FRTheme.window)
+            .frWindowBackground()
             .ignoresSafeArea()
     }
 
@@ -142,7 +142,7 @@ struct SettingsView: View {
             page
                 .padding(.top, 28)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(FRTheme.window)
+                .frWindowBackground()
         }
     }
 
@@ -231,7 +231,7 @@ private struct SettingsSidebar: View {
         }
         .frame(width: 200)
         .frame(maxHeight: .infinity)
-        .background(FRTheme.sidebar)
+        .frSidebarBackground()
     }
 }
 
@@ -241,6 +241,7 @@ private struct SidebarItem: View {
     let action: () -> Void
     @FRState private var isHovering = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         Button(action: action) {
@@ -258,7 +259,7 @@ private struct SidebarItem: View {
             .padding(.vertical, 8)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(isSelected ? FRTheme.selection : (isHovering ? FRTheme.hover : Color.clear))
+                    .fill(isSelected ? FRTheme.selectionFill(for: colorScheme) : AnyShapeStyle(isHovering ? FRTheme.hover : Color.clear))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)

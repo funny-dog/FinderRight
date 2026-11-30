@@ -108,7 +108,7 @@ struct BatchRenameView: View {
         .padding(18)
         .frame(minWidth: 520, minHeight: 440)
         .foregroundColor(FRTheme.text)
-        .background(FRTheme.window)
+        .frWindowBackground()
         .id(themeRaw)
     }
 
@@ -221,7 +221,10 @@ final class BatchRenameController: NSObject, NSWindowDelegate {
         TransientWindowManager.shared.present(window, openedFromExternalApplication: true)
     }
 
-    func windowWillClose(_ notification: Notification) { window = nil }
+    func windowWillClose(_ notification: Notification) {
+        guard (notification.object as? NSWindow) === window else { return }
+        window = nil
+    }
 }
 
 private struct BatchRenameTogglePill: View {

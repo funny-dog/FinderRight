@@ -19,7 +19,7 @@ struct CutQueueView: View {
             footerBar
         }
         .frame(minWidth: 440, minHeight: 280)
-        .background(FRTheme.window)
+        .frWindowBackground()
         .id(themeRaw)
         .onAppear { refresh() }
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name(CutQueueChangeNotifier.name))) { _ in

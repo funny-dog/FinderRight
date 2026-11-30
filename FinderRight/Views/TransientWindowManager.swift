@@ -39,6 +39,25 @@ class FRTransientPanel: NSPanel {
         result.origin.y = max(screen.visibleFrame.minY, min(result.minY, screen.visibleFrame.maxY - result.height))
         return result
     }
+
+    /// 优先作为工具面板的 sheet 打开文件选择框，避免后台模式下弹窗被访达遮挡或选完后失焦。
+    static func presentOpenPanel(_ panel: NSOpenPanel, over hostWindow: NSWindow?, completion: @escaping (URL) -> Void) {
+        if let hostWindow, hostWindow.isVisible {
+            guard hostWindow.attachedSheet == nil else { return }
+            panel.beginSheetModal(for: hostWindow) { response in
+                hostWindow.makeKeyAndOrderFront(nil)
+                hostWindow.orderFrontRegardless()
+                if response == .OK, let url = panel.url {
+                    completion(url)
+                }
+            }
+            return
+        }
+        panel.level = .floating
+        if panel.runModal() == .OK, let url = panel.url {
+            completion(url)
+        }
+    }
 }
 
 /// 临时窗口关闭后的激活决策。
@@ -67,12 +86,17 @@ enum WindowActivationPolicy {
         let owningAppIsFrontmost = frontmostApplicationPID == currentApplicationPID
             || (openedFromExternalApplication && frontmostApplicationPID == previousApplicationPID)
         let shouldKeepTransientWindowsFront = hasVisibleTransientWindow && !hasVisibleStandardWindow && owningAppIsFrontmost
+        // 有可见标准窗口（如设置）且本应用自身就在前台时，关闭工具面板应留在设置窗口，
+        // 不得把先前的外部应用拉回来盖住设置；仅当来源应用仍在前台（设置原本在后台）时才归还键盘焦点。
+        let canRestorePrevious = hasVisibleStandardWindow
+            ? (frontmostApplicationPID == previousApplicationPID)
+            : owningAppIsFrontmost
         guard openedFromExternalApplication,
               let previousApplicationPID,
               previousApplicationPID != currentApplicationPID,
               previousApplicationIsRunning,
               !hasVisibleTransientWindow,
-              owningAppIsFrontmost else {
+              canRestorePrevious else {
             return WindowActivationDecision(
                 restoreApplicationPID: nil,
                 shouldReturnToAccessory: shouldReturnToAccessory,
@@ -261,6 +285,12 @@ final class TransientWindowManager {
         standardWindows.remove(key)
         transientWindows.removeValue(forKey: key)
         transientOrder.removeAll { $0 == key }
+        if window is FRTransientPanel, !window.frameAutosaveName.isEmpty {
+            // 关闭后 AppKit 与 closedWindows 会暂持旧面板，立即释放保存名供同 key 重建恢复。
+            let name = window.frameAutosaveName
+            window.saveFrame(usingName: name)
+            window.setFrameAutosaveName("")
+        }
         let presentation = presentations.removeValue(forKey: key)
         closedWindows[key] = ClosedWindow(
             window: window,
@@ -275,7 +305,10 @@ final class TransientWindowManager {
     }
 
     private func visibleTransientWindowsInOrder() -> [NSWindow] {
-        transientOrder.compactMap { transientWindows[$0] }.filter { environment.isWindowVisible($0) }
+        // 置顶（floating 及以上）常驻角落的面板不参与普通工具窗的归还/置前抢焦。
+        transientOrder.compactMap { transientWindows[$0] }.filter {
+            environment.isWindowVisible($0) && $0.level.rawValue < NSWindow.Level.floating.rawValue
+        }
     }
 
     private func processClosedWindows() {

@@ -30,7 +30,7 @@ struct CompactSettingsView: View {
         }
         .padding(.top, 50)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(FRTheme.window)
+        .frWindowBackground()
         .onAppear(perform: refreshState)
         .onChange(of: isActive) { active in
             if active { refreshState() }

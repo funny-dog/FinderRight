@@ -4,13 +4,15 @@ import AppKit
 
 /// 用户可选的主题色，存于 UserDefaults 的 `appTheme` 与 SharedConfig，默认午夜薄荷
 public enum FRThemeID: String, CaseIterable, Identifiable {
-    case terracotta
     case midnight
     case sky
     case lavender
     case sunset
     case sakura
     case graphite
+    case terracotta
+    case aurora
+    case horizon
 
     public static let storageKey = "appTheme"
 
@@ -25,7 +27,13 @@ public enum FRThemeID: String, CaseIterable, Identifiable {
         case .sunset: return "落日橙"
         case .sakura: return "樱花粉"
         case .graphite: return "石墨"
+        case .aurora: return "极光"
+        case .horizon: return "晚霞"
         }
+    }
+
+    public var isGradient: Bool {
+        palette.accentGradient != nil
     }
 
     /// 当前生效的主题。动态颜色在每次绘制时读取它，切换后让视图重绘即可生效
@@ -56,6 +64,8 @@ public enum FRThemeID: String, CaseIterable, Identifiable {
         case .sunset: return .sunset
         case .sakura: return .sakura
         case .graphite: return .graphite
+        case .aurora: return .aurora
+        case .horizon: return .horizon
         }
     }
 }
@@ -112,6 +122,28 @@ public struct FRColorPair: Equatable {
     }
 }
 
+/// 一组浅色 / 深色外观下的双色渐变
+public struct FRGradientPair: Equatable {
+    public let start: FRColorPair
+    public let end: FRColorPair
+
+    public init(start: FRColorPair, end: FRColorPair) {
+        self.start = start
+        self.end = end
+    }
+
+    public init(lightStart: UInt32, lightEnd: UInt32, darkStart: UInt32, darkEnd: UInt32) {
+        self.init(
+            start: FRColorPair(lightStart, darkStart),
+            end: FRColorPair(lightEnd, darkEnd)
+        )
+    }
+
+    public func resolved(for appearance: NSAppearance?) -> (start: NSColor, end: NSColor) {
+        (start.resolved(for: appearance), end.resolved(for: appearance))
+    }
+}
+
 /// 一套主题的全部界面色。描边、悬停、输入框等中性色由主文字色统一推导，各主题只需给出差异部分
 public struct FRPalette: Equatable {
     public let window, sidebar, card, border, text, mute: FRColorPair
@@ -119,11 +151,17 @@ public struct FRPalette: Equatable {
     public let switchOffTrack, switchOffKnob: FRColorPair
     public let segmentedTrack, segmentedTrackBorder, segmentedThumb, segmentedThumbBorder: FRColorPair
     public let dropdownFill, dropdownHoverFill, cardShadow: FRColorPair
+    public let accentGradient: FRGradientPair?
+    public let windowGradient: FRGradientPair?
+    public let sidebarGradient: FRGradientPair?
 
     public init(
         window: FRColorPair, sidebar: FRColorPair, card: FRColorPair, text: FRColorPair, mute: FRColorPair,
         accent: FRColorPair, accentText: FRColorPair, onAccent: FRColorPair,
-        selectionAlpha: (light: CGFloat, dark: CGFloat)
+        selectionAlpha: (light: CGFloat, dark: CGFloat),
+        accentGradient: FRGradientPair? = nil,
+        windowGradient: FRGradientPair? = nil,
+        sidebarGradient: FRGradientPair? = nil
     ) {
         self.window = window
         self.sidebar = sidebar
@@ -133,6 +171,9 @@ public struct FRPalette: Equatable {
         self.accent = accent
         self.accentText = accentText
         self.onAccent = onAccent
+        self.accentGradient = accentGradient
+        self.windowGradient = windowGradient
+        self.sidebarGradient = sidebarGradient
         selection = FRColorPair(accent.light.withAlphaComponent(selectionAlpha.light),
                                 accent.dark.withAlphaComponent(selectionAlpha.dark))
         let ink = text.light
@@ -207,6 +248,28 @@ public struct FRPalette: Equatable {
         text: .init(0x18181B, 0xEDEDF0), mute: .init(0x66666E, 0xA1A1AA),
         accent: .init(0x2A2A2E, 0xE4E4E8), accentText: .init(0x18181B, 0xF4F4F5), onAccent: .init(0xFFFFFF, 0x18181B),
         selectionAlpha: (0.08, 0.10)
+    )
+
+    /// 极光：微氛围冰蓝紫底面 + 青蓝到靛紫双色强调渐变
+    public static let aurora = FRPalette(
+        window: .init(0xE4EAFF, 0x111722), sidebar: .init(0xDCE3FA, 0x0D121B), card: .init(0xFFFFFF, 0x1D2230),
+        text: .init(0x101624, 0xECF1F8), mute: .init(0x4B556C, 0x9AA5BA),
+        accent: .init(0x2B6BD6, 0x6AA8FA), accentText: .init(0x1D4EB8, 0x7DD3FC), onAccent: .init(0xFFFFFF, 0x091324),
+        selectionAlpha: (0.12, 0.17),
+        accentGradient: .init(lightStart: 0x0376B8, lightEnd: 0x4F46E5, darkStart: 0x38BDF8, darkEnd: 0xA78BFA),
+        windowGradient: .init(lightStart: 0xD8EEFF, lightEnd: 0xEDE0FF, darkStart: 0x111722, darkEnd: 0x1B1528),
+        sidebarGradient: .init(lightStart: 0xCEE8FF, lightEnd: 0xE4D6FF, darkStart: 0x0D121B, darkEnd: 0x151021)
+    )
+
+    /// 晚霞：微氛围暖杏粉底面 + 珊瑚橘到玫瑰紫双色强调渐变
+    public static let horizon = FRPalette(
+        window: .init(0xFCE0E2, 0x1D1518), sidebar: .init(0xF6D5DB, 0x151013), card: .init(0xFFFFFF, 0x272026),
+        text: .init(0x1F151A, 0xF5EEF2), mute: .init(0x5F4F58, 0xB09EA8),
+        accent: .init(0xC93758, 0xF78579), accentText: .init(0xA3291E, 0xFDBA74), onAccent: .init(0xFFFFFF, 0x240C14),
+        selectionAlpha: (0.12, 0.17),
+        accentGradient: .init(lightStart: 0xC84D12, lightEnd: 0xBD246A, darkStart: 0xFB923C, darkEnd: 0xF472B6),
+        windowGradient: .init(lightStart: 0xFFE5D0, lightEnd: 0xF9D9EC, darkStart: 0x1D1518, darkEnd: 0x1D1323),
+        sidebarGradient: .init(lightStart: 0xFCDAC2, lightEnd: 0xF4CEE6, darkStart: 0x151013, darkEnd: 0x160E1C)
     )
 }
 

@@ -397,7 +397,14 @@ struct GitStatusView: View {
             newBranchSheet
         }
         .frame(minWidth: 520, minHeight: 380)
-        .foregroundColor(FRTheme.text).background(isTargeted ? FRTheme.selection : FRTheme.window)
+        .foregroundColor(FRTheme.text)
+        .background {
+            if isTargeted {
+                FRTheme.selection
+            } else {
+                FRWindowBackground()
+            }
+        }
         .id(themeRaw)
         .dropDestination(for: URL.self) { urls, _ in
             guard !model.isPerforming, urls.count == 1, let url = urls.first, url.isFileURL else { return false }
@@ -623,7 +630,7 @@ struct GitStatusView: View {
             }
         }
         .padding(20).frame(width: 380)
-        .foregroundColor(FRTheme.text).background(FRTheme.window)
+        .foregroundColor(FRTheme.text).frWindowBackground()
         .interactiveDismissDisabled(model.isPerforming)
         .onAppear { DispatchQueue.main.async { branchNameFocused = true } }
     }
@@ -775,7 +782,9 @@ struct GitStatusView: View {
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
-        if panel.runModal() == .OK, let url = panel.url { model.open(at: url) }
+        FRTransientPanel.presentOpenPanel(panel, over: GitStatusController.shared.activeWindow) {
+            model.open(at: $0)
+        }
     }
 }
 

@@ -79,7 +79,7 @@ struct FeedbackSheet: View {
         }
         .padding(22)
         .frame(width: 480)
-        .background(FRTheme.window)
+        .frWindowBackground()
         .onAppear {
             sections = DiagnosticsReport.sections()
         }

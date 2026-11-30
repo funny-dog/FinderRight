@@ -68,7 +68,7 @@ struct CommandOutputView: View {
         .padding(18)
         .frame(minWidth: 520, minHeight: 300)
         .foregroundColor(FRTheme.text)
-        .background(FRTheme.window)
+        .frWindowBackground()
         .id(themeRaw)
     }
 }

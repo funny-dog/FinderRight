@@ -128,7 +128,7 @@ struct FileComparisonView: View {
         .frame(minWidth: FileComparisonLayout.minimumContentSize.width,
                minHeight: FileComparisonLayout.minimumContentSize.height)
         .foregroundColor(FRTheme.text)
-        .background(FRTheme.window)
+        .frWindowBackground()
         .id(themeRaw)
     }
 
@@ -241,7 +241,9 @@ struct FileComparisonView: View {
         panel.canChooseFiles = true
         panel.allowsMultipleSelection = false
         panel.prompt = NSLocalizedString("选择", comment: "")
-        if panel.runModal() == .OK, let url = panel.url { model.setFile(url, onLeft: onLeft) }
+        FRTransientPanel.presentOpenPanel(panel, over: FileComparisonController.shared.activeWindow) {
+            model.setFile($0, onLeft: onLeft)
+        }
     }
 
 }
@@ -312,6 +314,7 @@ final class FileComparisonController: NSObject, NSWindowDelegate {
     static let shared = FileComparisonController()
     private var window: NSWindow?
     private var model: FileComparisonModel?
+    var activeWindow: NSWindow? { window }
 
     func show(files: [URL] = [], openedFromExternalApplication: Bool = true) {
         if window == nil {

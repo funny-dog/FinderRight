@@ -93,14 +93,31 @@ extension AppDelegate {
                 return error.localizedDescription
             }
         }
+        let currentPID = NSRunningApplication.current.processIdentifier
+        let previousApp: NSRunningApplication? = {
+            guard let frontmost = NSWorkspace.shared.frontmostApplication,
+                  frontmost.processIdentifier != currentPID else { return nil }
+            return frontmost
+        }()
         directoryDialog = dialog
         // 后台应用的模态面板会触发 Dock 持续提醒，路径输入使用既有非模态接口。
         dialog.show { [weak self, weak dialog] response in
             guard let self, let dialog else { return }
             self.directoryDialog = nil
 
+            let restorePreviousIfNeeded = {
+                guard let previousApp, !previousApp.isTerminated else { return }
+                let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+                if frontPID == currentPID || frontPID == previousApp.processIdentifier {
+                    previousApp.activate(options: [.activateIgnoringOtherApps])
+                }
+            }
+
             guard response == 0 || response == 1,
-                  let target = try? DirectoryPath.resolve(dialog.text, home: home) else { return }
+                  let target = try? DirectoryPath.resolve(dialog.text, home: home) else {
+                restorePreviousIfNeeded()
+                return
+            }
             let enteredPath = dialog.text
             let reopenOnFailure: (Error?) -> Void = { [weak self] error in
                 guard let error else { return }
@@ -110,14 +127,21 @@ extension AppDelegate {
             }
             // 面板关闭时会恢复原应用焦点，等关闭事件处理完后再交接前台。
             DispatchQueue.main.async {
-                NSApp.activate(ignoringOtherApps: true)
+                let hasVisibleStandardWindow = self.settingsWindow?.isVisible == true
+                    || self.onboardingWindow?.isVisible == true
+                if !hasVisibleStandardWindow {
+                    NSApp.activate(ignoringOtherApps: true)
+                }
                 switch target {
                 case .file(let file) where response == 0:
                     NSWorkspace.shared.activateFileViewerSelecting([file])
-                    NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first?.activate()
+                    NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder")
+                        .first?.activate(options: [.activateIgnoringOtherApps])
                 case .file(let file):
                     // 与在访达中双击相同：交给该文件的默认 App
-                    NSWorkspace.shared.open(file, configuration: NSWorkspace.OpenConfiguration()) { _, error in
+                    let config = NSWorkspace.OpenConfiguration()
+                    config.activates = true
+                    NSWorkspace.shared.open(file, configuration: config) { _, error in
                         reopenOnFailure(error)
                     }
                 case .directory(let directory):
@@ -125,10 +149,14 @@ extension AppDelegate {
                         self.openGoToDirectory(initialPath: enteredPath, failure: self.L("无法打开目录，请检查访问权限"))
                         return
                     }
-                    NSWorkspace.shared.open([directory], withApplicationAt: finder, configuration: NSWorkspace.OpenConfiguration()) { app, error in
+                    let config = NSWorkspace.OpenConfiguration()
+                    config.activates = true
+                    NSWorkspace.shared.open([directory], withApplicationAt: finder, configuration: config) { app, error in
                         reopenOnFailure(error)
                         if error == nil {
-                            DispatchQueue.main.async { app?.activate() }
+                            DispatchQueue.main.async {
+                                app?.activate(options: [.activateIgnoringOtherApps])
+                            }
                         }
                     }
                 }
@@ -200,6 +228,7 @@ extension AppDelegate {
     @objc func windowWillClose(_ note: Notification) {
         guard let closing = note.object as? NSWindow else { return }
         if closing === settingsWindow {
+            SettingsPresentation.shared.detach(from: closing)
             // 关闭后 AppKit 可能仍持有窗口，释放保存名称供下次创建恢复。
             closing.setFrameAutosaveName("")
             settingsWindow = nil

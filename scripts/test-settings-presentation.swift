@@ -110,6 +110,27 @@ enum SettingsPresentationTests {
         precondition(hostedWindow.contentMinSize == SettingsWindowLayout.minimumFullSize)
         hostedWindow.close()
 
+        // 模式切换动画中途关窗并 detach 后，动画完成回调不得对已关闭窗口回写 saveFrame 或重新设置 autosaveName
+        let detachSuite = "FinderRight.SettingsPresentationDetachTests.\(UUID().uuidString)"
+        let detachDefaults = UserDefaults(suiteName: detachSuite)!
+        defer { detachDefaults.removePersistentDomain(forName: detachSuite) }
+        let detachWindow = StubRestoredSettingsWindow(restoredFrame: full)
+        let detachPresentation = SettingsPresentation(defaults: detachDefaults)
+        detachPresentation.attach(to: detachWindow)
+        detachPresentation.toggle(reduceMotion: false)
+        precondition(detachPresentation.isTransitioning)
+        detachPresentation.detach(from: detachWindow)
+        _ = detachWindow.setFrameAutosaveName("")
+        let saveCountAtDetach = detachWindow.saveFrameCount
+        let namesCountAtDetach = detachWindow.autosaveNamesAssigned.count
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.35))
+        precondition(!detachPresentation.isTransitioning, "关闭解绑后不应继续保持过渡状态")
+        precondition(detachWindow.saveFrameCount == saveCountAtDetach,
+                     "动画中途关窗解绑后不得再次调用 saveFrame")
+        precondition(detachWindow.autosaveNamesAssigned.count == namesCountAtDetach,
+                     "动画中途关窗解绑后不得重新挂回 frameAutosaveName")
+        detachWindow.close()
+
         window.close()
         print("PASS: 简洁模式固定尺寸、可移动、旧尺寸恢复、完整模式缩放、屏幕边界与模式持久化")
     }
@@ -118,6 +139,8 @@ enum SettingsPresentationTests {
 /// 模拟旧窗口尺寸缓存，避免测试读写用户的真实窗口位置。
 private final class StubRestoredSettingsWindow: NSWindow {
     private let restoredFrame: NSRect
+    var autosaveNamesAssigned: [String] = []
+    var saveFrameCount = 0
 
     init(restoredFrame: NSRect) {
         self.restoredFrame = restoredFrame
@@ -131,6 +154,11 @@ private final class StubRestoredSettingsWindow: NSWindow {
         return true
     }
 
-    override func setFrameAutosaveName(_ name: NSWindow.FrameAutosaveName) -> Bool { true }
-    override func saveFrame(usingName name: NSWindow.FrameAutosaveName) {}
+    override func setFrameAutosaveName(_ name: NSWindow.FrameAutosaveName) -> Bool {
+        autosaveNamesAssigned.append(name)
+        return true
+    }
+    override func saveFrame(usingName name: NSWindow.FrameAutosaveName) {
+        saveFrameCount += 1
+    }
 }

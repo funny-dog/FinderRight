@@ -86,7 +86,7 @@ struct LineCountView: View {
             }
         }
         .frame(minWidth: 520, minHeight: 380)
-        .background(FRTheme.window)
+        .frWindowBackground()
         .id(themeRaw)
         .overlay(
             RoundedRectangle(cornerRadius: 6)
@@ -326,8 +326,8 @@ struct LineCountView: View {
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
         panel.prompt = NSLocalizedString("选择", comment: "")
-        if panel.runModal() == .OK, let url = panel.url {
-            model.open(at: url)
+        FRTransientPanel.presentOpenPanel(panel, over: LineCountController.shared.activeWindow) {
+            model.open(at: $0)
         }
     }
 
@@ -358,6 +358,7 @@ final class LineCountController: NSObject, NSWindowDelegate {
     static let shared = LineCountController()
     private var window: NSWindow?
     private var model: LineCountModel?
+    var activeWindow: NSWindow? { window }
 
     private static let defaultSize = CGSize(width: 580, height: 440)
     private static let minimumSize = CGSize(width: 500, height: 360)

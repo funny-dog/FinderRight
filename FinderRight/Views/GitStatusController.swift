@@ -6,6 +6,7 @@ final class GitStatusController: NSObject, NSWindowDelegate {
     static let shared = GitStatusController()
     private var window: NSWindow?
     private var model: GitStatusModel?
+    var activeWindow: NSWindow? { window }
     var isPerforming: Bool { model?.isPerforming == true }
 
     func show(at url: URL? = nil, openedFromExternalApplication: Bool = true) {
@@ -129,7 +130,7 @@ struct GitCommitSheet: View {
             }
         }
         .padding(20).frame(width: 440)
-        .foregroundColor(FRTheme.text).background(FRTheme.window)
+        .foregroundColor(FRTheme.text).frWindowBackground()
         .interactiveDismissDisabled(model.isPerforming)
         .onAppear { DispatchQueue.main.async { messageFocused = true } }
     }

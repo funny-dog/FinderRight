@@ -29,7 +29,7 @@ struct ClipboardHistoryView: View {
             contentArea
         }
         .frame(minWidth: service.showDetails ? 560 : 240, minHeight: service.showDetails ? 340 : 240)
-        .background(FRTheme.window)
+        .frWindowBackground()
         .overlay {
             if dropState.isTargeted {
                 ZStack {

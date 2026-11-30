@@ -129,6 +129,7 @@ final class DiskUsageModel: ObservableObject {
 struct DiskUsageView: View {
     @ObservedObject var model: DiskUsageModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
     @AppStorage(FRThemeID.storageKey) private var themeRaw = FRThemeID.midnight.rawValue
 
     var body: some View {
@@ -140,7 +141,7 @@ struct DiskUsageView: View {
             footerBar
         }
         .frame(minWidth: 480, minHeight: 340)
-        .background(FRTheme.window)
+        .frWindowBackground()
         .id(themeRaw)
     }
 
@@ -220,7 +221,7 @@ struct DiskUsageView: View {
                                     .fill(FRTheme.segmentedTrack)
                                     .frame(height: 4)
                                 RoundedRectangle(cornerRadius: 2)
-                                    .fill(FRTheme.accent)
+                                    .fill(FRTheme.accentFill(for: colorScheme, startPoint: .leading, endPoint: .trailing))
                                     .frame(width: max(2, geo.size.width * CGFloat(ratio)), height: 4)
                             }
                         }
@@ -343,6 +344,7 @@ private struct DiskUsageRow: View {
     let item: DiskUsageItem
     @FRState private var isHovered = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         HStack(spacing: 10) {
@@ -366,7 +368,7 @@ private struct DiskUsageRow: View {
                         RoundedRectangle(cornerRadius: 2)
                             .fill(FRTheme.segmentedTrack)
                         RoundedRectangle(cornerRadius: 2)
-                            .fill(FRTheme.accent)
+                            .fill(FRTheme.accentFill(for: colorScheme, startPoint: .leading, endPoint: .trailing))
                             .frame(width: max(1, geo.size.width * CGFloat(item.percentage)))
                     }
                 }

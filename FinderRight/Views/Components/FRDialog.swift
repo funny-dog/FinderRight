@@ -64,6 +64,7 @@ final class FRDialog: NSObject, NSWindowDelegate {
     private var completion: ((Int?) -> Void)?
     private weak var sheetParent: NSWindow?
     private var isModal = false
+    private var focusRetryTimer: Timer?
     /// 非模态显示期间持有自己，结束时释放
     private static var presented: Set<FRDialog> = []
 
@@ -158,6 +159,8 @@ final class FRDialog: NSObject, NSWindowDelegate {
             NSApp.activate(ignoringOtherApps: true)
             self.panel.makeKeyAndOrderFront(nil)
         }
+        focusRetryTimer?.invalidate()
+        focusRetryTimer = retry
         RunLoop.main.add(retry, forMode: .common)
     }
 
@@ -175,6 +178,8 @@ final class FRDialog: NSObject, NSWindowDelegate {
     private func finish(_ index: Int?) {
         guard let completion else { return }
         self.completion = nil
+        focusRetryTimer?.invalidate()
+        focusRetryTimer = nil
         if let sheetParent {
             sheetParent.endSheet(panel)
         } else {
@@ -334,7 +339,7 @@ private struct FRDialogView: View {
         .padding(.bottom, 16)
         .frame(width: 440, alignment: .leading)
         .foregroundColor(FRTheme.text)
-        .background(FRTheme.window)
+        .frWindowBackground()
         .id(themeRaw)
         .onAppear {
             // 等面板成为 key 后再聚焦输入框

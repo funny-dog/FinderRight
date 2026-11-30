@@ -87,7 +87,7 @@
 <p align="center">
   <img src="docs/images/settings-demo.gif" alt="FinderRight 设置页多主题与界面演示" width="720" />
   <br />
-  <sub>设置界面：7 套主题色、深浅色模式与功能页演示</sub>
+  <sub>设置界面：9 套主题色（含 2 套渐变主题）、深浅色模式与功能页演示</sub>
 </p>
 
 ### 📥 安装
@@ -301,7 +301,7 @@ bash scripts/build.sh          # 产出 .app 与 DMG / ZIP
 <p align="center">
   <img src="docs/images/settings-demo.gif" alt="FinderRight Settings — themes and pages walkthrough" width="720" />
   <br />
-  <sub>Settings: 7 themes, Light/Dark mode, and preference tabs</sub>
+  <sub>Settings: 9 themes (including 2 gradient themes), Light/Dark mode, and preference tabs</sub>
 </p>
 
 > The screenshots show the Chinese interface; FinderRight is also fully available in English.

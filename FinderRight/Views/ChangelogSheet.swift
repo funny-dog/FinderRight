@@ -57,7 +57,7 @@ struct ChangelogSheet: View {
         }
         .padding(22)
         .frame(width: 520)
-        .background(FRTheme.window)
+        .frWindowBackground()
     }
 
     private func releaseCard(for release: ChangelogRelease) -> some View {

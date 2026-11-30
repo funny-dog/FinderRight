@@ -60,7 +60,9 @@ final class ClipboardHistoryController: NSObject, NSWindowDelegate {
         }
         updateWindowLevel(pinned: ClipboardHistoryService.shared.isPinned)
         if let window {
-            TransientWindowManager.shared.present(window)
+            let openedFromExternal = NSWorkspace.shared.frontmostApplication?.processIdentifier
+                != NSRunningApplication.current.processIdentifier
+            TransientWindowManager.shared.present(window, openedFromExternalApplication: openedFromExternal)
         }
     }
 

@@ -69,6 +69,13 @@ final class SettingsPresentation: ObservableObject {
         window.setFrameAutosaveName(frameName)
     }
 
+    func detach(from closingWindow: NSWindow) {
+        guard window === closingWindow else { return }
+        transitionID = UUID()
+        isTransitioning = false
+        window = nil
+    }
+
     func toggle(reduceMotion: Bool) {
         setCompact(!isCompact, reduceMotion: reduceMotion)
     }

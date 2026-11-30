@@ -99,20 +99,21 @@ struct TransientWindowChecks {
         let backgroundSettings = makeWindow()
         frontmost = finder
         presentStandard(backgroundSettings)
-        // 设置窗口保持打开，但用户已经切回访达，再从访达打开剪切队列。
+        // 设置窗口保持打开，但用户已经切回访达，再从访达打开 FRTransientPanel（不激活宿主 App，前台仍是访达）。
         frontmost = finder
         present(queue)
+        frontmost = finder
         close(queue)
         drain()
         precondition(activations == [finder.processIdentifier],
-                     "后台仍有设置窗口时，外部唤起的剪切队列关闭后也应交还焦点")
+                     "后台仍有设置窗口且访达在前台时，外部唤起的工具面板关闭后应归还访达焦点")
         precondition(accessoryReturns == 0, "设置窗口仍可见时不能切回 accessory")
         close(backgroundSettings)
         drain()
-        print("✓ 后台其他窗口不妨碍外部唤起窗口交还焦点")
+        print("✓ 后台仍有设置窗口时，从访达唤起的工具面板关闭后归还访达焦点")
 
         reset()
-        // 先由外部面板建立最近一次外部前台来源（标准窗口不再记录外部来源）。
+        // 场景 A：先由外部面板建立 lastExternalApplication，再打开设置（前台为本应用），随后即使误以外部入口打开面板再关闭，也不得把访达拉到设置前面。
         frontmost = finder
         present(queue)
         close(queue)
@@ -120,16 +121,32 @@ struct TransientWindowChecks {
         activations.removeAll()
         frontmost = finder
         presentStandard(backgroundSettings)
-        // 外部 URL/IPC 先把 App 激活，present 看到的已经是 FinderRight。
         frontmost = current
-        present(queue)
+        present(queue) // 此时 hasVisibleStandardWindow == true 且 frontmost == current
+        alwaysShowDockIcon = false
         close(queue)
         drain()
-        precondition(activations == [finder.processIdentifier],
-                     "提前激活且后台仍有设置窗口时，外部窗口关闭后也应交还焦点")
+        precondition(activations.isEmpty && accessoryReturns == 0,
+                     "设置窗口在前台时关闭工具面板不得把外部应用拉回来盖住设置")
         close(backgroundSettings)
         drain()
-        print("✓ 提前激活不会把外部窗口误记为内部打开")
+        print("✓ 设置窗口在前台时打开并关闭工具面板，不拉回外部应用盖住设置")
+
+        reset()
+        // 场景 B：先从访达打开剪贴板，再打开设置窗口，随后关闭剪贴板，设置窗口应继续留在前台。
+        frontmost = finder
+        present(queue, countsAsStandardWindow: false)
+        frontmost = finder
+        presentStandard(backgroundSettings)
+        alwaysShowDockIcon = false
+        frontmost = current
+        close(queue)
+        drain()
+        precondition(activations.isEmpty && accessoryReturns == 0,
+                     "先开剪贴板再开设置后关闭剪贴板，设置窗口应继续留在前台")
+        close(backgroundSettings)
+        drain()
+        print("✓ 先开剪贴板再开设置后关闭剪贴板，设置窗口保持前台不消失")
 
         reset()
         frontmost = finder
@@ -410,6 +427,56 @@ struct TransientWindowChecks {
                      && keepTransientDecision.shouldKeepTransientWindowsFront)
         print("✓ WindowActivationPolicy.decision 正确决策保留可见临时面板在最前")
 
+        // 6. 置顶浮动面板（如置顶剪贴板）常驻可见时，不阻断其他工具窗口归还访达焦点，也不在关闭设置时抢焦
+        reset()
+        let pinnedClipboard = makeWindow()
+        pinnedClipboard.level = .floating
+        frontmost = finder
+        present(pinnedClipboard, countsAsStandardWindow: false)
+        frontmost = finder
+        present(diskUsagePanel, countsAsStandardWindow: false)
+        frontmost = finder
+        alwaysShowDockIcon = false
+        shownTransientWindows.removeAll()
+        close(diskUsagePanel)
+        drain()
+        precondition(activations == [finder.processIdentifier],
+                     "置顶剪贴板常驻可见时，关闭其他工具窗口仍应把焦点还给访达")
+        precondition(shownTransientWindows.isEmpty, "不得把焦点抢给置顶剪贴板")
+
+        activations.removeAll()
+        accessoryReturns = 0
+        frontmost = finder
+        presentStandard(settings)
+        alwaysShowDockIcon = false
+        frontmost = current
+        shownTransientWindows.removeAll()
+        close(settings)
+        drain()
+        precondition(activations.isEmpty && accessoryReturns == 1,
+                     "仅置顶剪贴板存在时关闭设置应切回 accessory 且不拉回旧应用")
+        precondition(shownTransientWindows.isEmpty, "仅置顶剪贴板存在时不得强行将其置前抢焦")
+
+        activations.removeAll()
+        accessoryReturns = 0
+        frontmost = finder
+        present(diskUsagePanel, countsAsStandardWindow: false)
+        frontmost = finder
+        presentStandard(settings)
+        alwaysShowDockIcon = false
+        frontmost = current
+        shownTransientWindows.removeAll()
+        close(settings)
+        drain()
+        precondition(activations.isEmpty && accessoryReturns == 1,
+                     "同时存在置顶剪贴板与普通工具窗口时关闭设置不应拉回来源应用")
+        precondition(shownTransientWindows == [ObjectIdentifier(diskUsagePanel), ObjectIdentifier(diskUsagePanel)],
+                     "仅应置前普通层级工具窗口，不把置顶剪贴板拉进焦序")
+        close(diskUsagePanel)
+        close(pinnedClipboard)
+        drain()
+        print("✓ 置顶浮动面板（如置顶剪贴板）不阻塞焦点归还也不抢占设置关闭焦序")
+
         // 纯决策兜底：没有可靠的前台应用信息时，即便 App 自报 active 也不能随便激活来源。
         let decision = WindowActivationPolicy.decision(
             currentApplicationPID: current.processIdentifier,
@@ -431,6 +498,37 @@ struct TransientWindowChecks {
         precondition(!panel.isFloatingPanel, "临时面板不应死死置顶所有应用")
         precondition(panel.minSize.width >= 300 && panel.minSize.height >= 200, "最小尺寸计算必须正确")
         print("✓ FRTransientPanel 样式与生命周期配置检查通过")
+
+        // 7. FRTransientPanel 关闭进入延迟结算缓存期间应立即释放 frameAutosaveName，避免同拍重建冲突
+        let autosaveKey = "testPanel-\(UUID().uuidString)"
+        let fullAutosaveName = "FRTransientPanel.\(autosaveKey)"
+        let defaultsFrameKey = "NSWindow Frame \(fullAutosaveName)"
+        defer { UserDefaults.standard.removeObject(forKey: defaultsFrameKey) }
+
+        let firstPanel = FRTransientPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 420, height: 320),
+            minSize: CGSize(width: 300, height: 200),
+            autosaveKey: autosaveKey)
+        precondition(firstPanel.frameAutosaveName == fullAutosaveName)
+        firstPanel.setFrameOrigin(NSPoint(x: 180, y: 180))
+        reset()
+        frontmost = finder
+        present(firstPanel, countsAsStandardWindow: false)
+        close(firstPanel)
+        precondition(firstPanel.frameAutosaveName.isEmpty,
+                     "FRTransientPanel 关闭进入延迟结算时应立即释放 frameAutosaveName")
+
+        let recreatedPanel = FRTransientPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 420, height: 320),
+            minSize: CGSize(width: 300, height: 200),
+            autosaveKey: autosaveKey)
+        precondition(recreatedPanel.frameAutosaveName == fullAutosaveName,
+                     "同拍重建同名面板应能立即重新占用 frameAutosaveName")
+        present(recreatedPanel, countsAsStandardWindow: false)
+        close(recreatedPanel)
+        drain()
+        precondition(recreatedPanel.frameAutosaveName.isEmpty)
+        print("✓ FRTransientPanel 关闭立即释放保存名，同拍重建不丢失位置记忆")
 
         precondition(visibleStandardWindows.isEmpty && visibleTransientWindows.isEmpty && scheduled.isEmpty)
         print("PASS: 临时窗口激活与关闭时序检查通过")

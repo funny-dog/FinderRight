@@ -8,6 +8,7 @@ struct OnboardingView: View {
     @FRState private var currentStep: Int
     @AppStorage(FRThemeID.storageKey) private var themeRaw = FRThemeID.midnight.rawValue
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
 
     private let totalSteps = 5
 
@@ -21,7 +22,7 @@ struct OnboardingView: View {
 
     var body: some View {
         ZStack {
-            FRTheme.window
+            FRWindowBackground()
                 .ignoresSafeArea()
 
             VStack(spacing: 0) {
@@ -29,7 +30,7 @@ struct OnboardingView: View {
                 HStack(spacing: 6) {
                     ForEach(0..<totalSteps, id: \.self) { index in
                         Capsule()
-                            .fill(index <= currentStep ? FRTheme.accent : FRTheme.mute.opacity(0.25))
+                            .fill(index <= currentStep ? FRTheme.accentFill(for: colorScheme, startPoint: .leading, endPoint: .trailing) : AnyShapeStyle(FRTheme.mute.opacity(0.25)))
                             .frame(height: 4)
                     }
                 }

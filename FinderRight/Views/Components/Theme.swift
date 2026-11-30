@@ -58,6 +58,50 @@ enum FRTheme {
         dynamic(theme.palette.accent)
     }
 
+    /// 强调色填充：渐变主题返回双色线性渐变，纯色主题回退纯色
+    static func accentFill(
+        for colorScheme: ColorScheme,
+        startPoint: UnitPoint = .topLeading,
+        endPoint: UnitPoint = .bottomTrailing
+    ) -> AnyShapeStyle {
+        if let gradient = FRThemeID.current.palette.accentGradient {
+            return AnyShapeStyle(LinearGradient(
+                colors: [gradient.start.color(for: colorScheme), gradient.end.color(for: colorScheme)],
+                startPoint: startPoint,
+                endPoint: endPoint
+            ))
+        }
+        return AnyShapeStyle(accent)
+    }
+
+    /// 选中底色填充：渐变主题返回低透明度双色渐变，纯色主题回退 selection
+    static func selectionFill(for colorScheme: ColorScheme) -> AnyShapeStyle {
+        if let gradient = FRThemeID.current.palette.accentGradient {
+            let alpha = colorScheme == .dark ? 0.19 : 0.13
+            return AnyShapeStyle(LinearGradient(
+                colors: [
+                    gradient.start.color(for: colorScheme).opacity(alpha),
+                    gradient.end.color(for: colorScheme).opacity(alpha),
+                ],
+                startPoint: .leading,
+                endPoint: .trailing
+            ))
+        }
+        return AnyShapeStyle(selection)
+    }
+
+    /// 指定主题在主题色块圆点上的填充（渐变主题呈 135° 双色渐变）
+    static func swatchFill(of theme: FRThemeID, for colorScheme: ColorScheme) -> AnyShapeStyle {
+        if let gradient = theme.palette.accentGradient {
+            return AnyShapeStyle(LinearGradient(
+                colors: [gradient.start.color(for: colorScheme), gradient.end.color(for: colorScheme)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            ))
+        }
+        return AnyShapeStyle(accent(of: theme))
+    }
+
     private static func themed(_ key: KeyPath<FRPalette, FRColorPair>) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in
             resolve(FRThemeID.current.palette[keyPath: key], for: appearance)
@@ -72,6 +116,103 @@ enum FRTheme {
 
     private static func resolve(_ pair: FRColorPair, for appearance: NSAppearance) -> NSColor {
         pair.resolved(for: appearance)
+    }
+}
+
+private extension FRColorPair {
+    func color(for colorScheme: ColorScheme) -> Color {
+        Color(nsColor: colorScheme == .dark ? dark : light)
+    }
+}
+
+/// 共享静态微氛围渐变底面：浅色使用高明度发光色光晕增强层次，深色维持柔和暗调微光
+private struct FRAmbientGradientSurface: View {
+    let baseGradient: FRGradientPair
+    let accentGradient: FRGradientPair?
+    let startPoint: UnitPoint
+    let endPoint: UnitPoint
+    let lightGlow: (topOpacity: Double, topRadius: CGFloat, bottomOpacity: Double, bottomRadius: CGFloat)
+    let darkGlow: (topOpacity: Double, topRadius: CGFloat, bottomOpacity: Double, bottomRadius: CGFloat)
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let isDark = colorScheme == .dark
+        let glow = isDark ? darkGlow : lightGlow
+        ZStack {
+            LinearGradient(
+                colors: [baseGradient.start.color(for: colorScheme), baseGradient.end.color(for: colorScheme)],
+                startPoint: startPoint,
+                endPoint: endPoint
+            )
+            if let accentGradient {
+                // 浅色底面直接叠加高明度发光色（dark 段），避免深色强调色把浅色底压灰
+                let glowStart = Color(nsColor: accentGradient.start.dark)
+                let glowEnd = Color(nsColor: accentGradient.end.dark)
+                RadialGradient(
+                    colors: [glowStart.opacity(glow.topOpacity), .clear],
+                    center: .topLeading,
+                    startRadius: 0,
+                    endRadius: glow.topRadius
+                )
+                RadialGradient(
+                    colors: [glowEnd.opacity(glow.bottomOpacity), .clear],
+                    center: .bottomTrailing,
+                    startRadius: 0,
+                    endRadius: glow.bottomRadius
+                )
+            }
+        }
+    }
+}
+
+/// 窗口内容区背景：纯色主题为纯色，渐变主题叠静态双色底面与对角微光
+struct FRWindowBackground: View {
+    var body: some View {
+        let palette = FRThemeID.current.palette
+        if let windowGradient = palette.windowGradient {
+            FRAmbientGradientSurface(
+                baseGradient: windowGradient,
+                accentGradient: palette.accentGradient,
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing,
+                lightGlow: (topOpacity: 0.24, topRadius: 540, bottomOpacity: 0.22, bottomRadius: 560),
+                darkGlow: (topOpacity: 0.14, topRadius: 420, bottomOpacity: 0.13, bottomRadius: 440)
+            )
+        } else {
+            FRTheme.window
+        }
+    }
+}
+
+/// 侧边栏背景：纯色主题为纯色，渐变主题叠温和纵向底色与边缘微光
+struct FRSidebarBackground: View {
+    var body: some View {
+        let palette = FRThemeID.current.palette
+        if let sidebarGradient = palette.sidebarGradient {
+            FRAmbientGradientSurface(
+                baseGradient: sidebarGradient,
+                accentGradient: palette.accentGradient,
+                startPoint: .top,
+                endPoint: .bottom,
+                lightGlow: (topOpacity: 0.18, topRadius: 320, bottomOpacity: 0.16, bottomRadius: 300),
+                darkGlow: (topOpacity: 0.10, topRadius: 260, bottomOpacity: 0.09, bottomRadius: 240)
+            )
+        } else {
+            FRTheme.sidebar
+        }
+    }
+}
+
+extension View {
+    /// 统一窗口背景（自适应当前主题的纯色或微氛围渐变）
+    func frWindowBackground() -> some View {
+        background(FRWindowBackground())
+    }
+
+    /// 统一侧边栏背景（自适应当前主题的纯色或微氛围渐变）
+    func frSidebarBackground() -> some View {
+        background(FRSidebarBackground())
     }
 }
 
@@ -232,6 +373,7 @@ struct FRSwitch: View {
     @FRState private var isHovering = false
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
 
     private let width: CGFloat = 38
     private let height: CGFloat = 22
@@ -248,7 +390,7 @@ struct FRSwitch: View {
         } label: {
             ZStack(alignment: isOn ? .trailing : .leading) {
                 Capsule()
-                    .fill(isOn ? FRTheme.accent : FRTheme.switchOffTrack)
+                    .fill(isOn ? FRTheme.accentFill(for: colorScheme, startPoint: .leading, endPoint: .trailing) : AnyShapeStyle(FRTheme.switchOffTrack))
                     .overlay(
                         Capsule()
                             .strokeBorder(activeHover ? FRTheme.accentText.opacity(0.4) : Color.clear, lineWidth: 1)
@@ -479,47 +621,70 @@ struct FRPicker<Selection: Hashable, Content: View>: View {
     }
 }
 
-/// 主题色选择：一排可直接点选的色块，选中项外加一圈描边
+/// 主题色选择：一排可直接点选的色块（纯色与渐变主题之间以细竖线分隔），选中项外加一圈描边
 struct FRThemeSwatches: View {
     @Binding var selection: FRThemeID
     @FRState private var hovered: FRThemeID?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var solidThemes: [FRThemeID] {
+        FRThemeID.allCases.filter { !$0.isGradient }
+    }
+
+    private var gradientThemes: [FRThemeID] {
+        FRThemeID.allCases.filter { $0.isGradient }
+    }
 
     var body: some View {
         HStack(spacing: 6) {
-            ForEach(FRThemeID.allCases) { theme in
-                let isSelected = selection == theme
-                let isHovered = hovered == theme
-                Button {
-                    selection = theme
-                } label: {
-                    Circle()
-                        .fill(FRTheme.accent(of: theme))
-                        .overlay(Circle().strokeBorder(FRTheme.border, lineWidth: 1))
-                        .frame(width: 18, height: 18)
-                        .padding(3)
-                        .overlay(
-                            Circle().strokeBorder(
-                                isSelected ? FRTheme.text.opacity(0.6) : (isHovered ? FRTheme.text.opacity(0.28) : Color.clear),
-                                lineWidth: 1.5
-                            )
-                        )
-                        .contentShape(Circle())
+            ForEach(solidThemes) { theme in
+                swatchButton(theme)
+            }
+            if !gradientThemes.isEmpty {
+                Rectangle()
+                    .fill(FRTheme.border)
+                    .frame(width: 1, height: 14)
+                    .padding(.horizontal, 2)
+                ForEach(gradientThemes) { theme in
+                    swatchButton(theme)
                 }
-                .buttonStyle(.plain)
-                .onHover { inside in
-                    if inside {
-                        hovered = theme
-                    } else if hovered == theme {
-                        hovered = nil
-                    }
-                }
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: hovered)
-                .help(Text(LocalizedStringKey(theme.titleKey)))
-                .accessibilityLabel(Text(LocalizedStringKey(theme.titleKey)))
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
+    }
+
+    @ViewBuilder
+    private func swatchButton(_ theme: FRThemeID) -> some View {
+        let isSelected = selection == theme
+        let isHovered = hovered == theme
+        Button {
+            selection = theme
+        } label: {
+            Circle()
+                .fill(FRTheme.swatchFill(of: theme, for: colorScheme))
+                .overlay(Circle().strokeBorder(FRTheme.border, lineWidth: 1))
+                .frame(width: 18, height: 18)
+                .padding(3)
+                .overlay(
+                    Circle().strokeBorder(
+                        isSelected ? FRTheme.text.opacity(0.6) : (isHovered ? FRTheme.text.opacity(0.28) : Color.clear),
+                        lineWidth: 1.5
+                    )
+                )
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            if inside {
+                hovered = theme
+            } else if hovered == theme {
+                hovered = nil
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: hovered)
+        .help(Text(LocalizedStringKey(theme.titleKey)))
+        .accessibilityLabel(Text(LocalizedStringKey(theme.titleKey)))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
@@ -615,6 +780,7 @@ private struct FRButtonBody: View {
     @FRState private var isHovering = false
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
 
     private var activeHover: Bool { isHovering && isEnabled }
 
@@ -631,11 +797,14 @@ private struct FRButtonBody: View {
         }
     }
 
-    private var fillColor: Color {
+    private var fillStyle: AnyShapeStyle {
         switch kind {
-        case .primary: return FRTheme.accent
-        case .destructive: return activeHover ? FRTheme.dropdownHoverFill : (isCapsule ? FRTheme.dropdownFill : FRTheme.field)
-        case .secondary: return activeHover ? FRTheme.dropdownHoverFill : FRTheme.field
+        case .primary:
+            return FRTheme.accentFill(for: colorScheme, startPoint: .leading, endPoint: .trailing)
+        case .destructive:
+            return AnyShapeStyle(activeHover ? FRTheme.dropdownHoverFill : (isCapsule ? FRTheme.dropdownFill : FRTheme.field))
+        case .secondary:
+            return AnyShapeStyle(activeHover ? FRTheme.dropdownHoverFill : FRTheme.field)
         }
     }
 
@@ -664,7 +833,7 @@ private struct FRButtonBody: View {
             .padding(.vertical, isCapsule ? 0 : 5)
             .frame(height: isCapsule ? 28 : nil)
             .background(
-                shape.fill(fillColor)
+                shape.fill(fillStyle)
                     .overlay(shape.fill(primary && activeHover ? Color.white.opacity(0.10) : Color.clear))
             )
             .overlay(shape.strokeBorder(borderColor, lineWidth: 1))

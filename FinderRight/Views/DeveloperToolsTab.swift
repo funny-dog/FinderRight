@@ -201,7 +201,7 @@ private struct EditDeveloperCommandSheet: View {
         .padding(22)
         .frame(width: 500)
         .foregroundColor(FRTheme.text)
-        .background(FRTheme.window)
+        .frWindowBackground()
         .onAppear { name = command.name; script = command.script }
     }
 }

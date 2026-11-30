@@ -60,7 +60,7 @@ struct WebsiteSheet: View {
         }
         .padding(22)
         .frame(width: 480)
-        .background(FRTheme.window)
+        .frWindowBackground()
     }
 
     private func siteRow(_ site: Site) -> some View {

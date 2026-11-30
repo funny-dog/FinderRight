@@ -694,6 +694,12 @@ enum MenuTests {
 
             let reloaded = SharedConfig(fileURL: url)
             try assertEqual(reloaded.appTheme, .sunset, "重载后应保持落日橙主题")
+
+            config.appTheme = .aurora
+            try assertEqual(SharedConfig(fileURL: url).appTheme, .aurora, "重载后应保持极光渐变主题")
+
+            config.appTheme = .horizon
+            try assertEqual(SharedConfig(fileURL: url).appTheme, .horizon, "重载后应保持晚霞渐变主题")
         }
 
         runTest("AppLanguage 切换重启判定") {
@@ -814,7 +820,12 @@ enum MenuTests {
                 "暖陶主题浅色与深色 accent 应有区分"
             )
 
-            // 所有预置主题均应具备有效的标题与色块
+            // 所有预置主题均应保持约定排列顺序，并具备有效的标题与色块
+            try assertEqual(
+                FRThemeID.allCases,
+                [.midnight, .sky, .lavender, .sunset, .sakura, .graphite, .terracotta, .aurora, .horizon],
+                "主题列表顺序应将暖陶置于石墨之后、渐变主题在末尾"
+            )
             for theme in FRThemeID.allCases {
                 try assertTrue(!theme.titleKey.isEmpty)
                 try assertTrue(theme.palette.accent.light.alphaComponent > 0)
@@ -822,6 +833,70 @@ enum MenuTests {
                 try assertTrue(theme.palette.switchOffTrack.light.alphaComponent > 0)
                 try assertTrue(theme.palette.segmentedTrack.light.alphaComponent > 0)
                 try assertTrue(theme.palette.dropdownFill.light.alphaComponent > 0)
+            }
+
+            func srgbLuminance(_ color: NSColor) -> Double {
+                let srgb = color.usingColorSpace(.sRGB) ?? color
+                func linear(_ c: CGFloat) -> Double {
+                    let v = Double(c)
+                    return v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+                }
+                return 0.2126 * linear(srgb.redComponent)
+                    + 0.7152 * linear(srgb.greenComponent)
+                    + 0.0722 * linear(srgb.blueComponent)
+            }
+
+            func contrastRatio(_ a: NSColor, _ b: NSColor) -> Double {
+                let la = srgbLuminance(a)
+                let lb = srgbLuminance(b)
+                return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+            }
+
+            for theme in FRThemeID.allCases {
+                let palette = theme.palette
+                if theme == .aurora || theme == .horizon {
+                    try assertTrue(theme.isGradient, "\(theme.rawValue) 应标记为渐变主题")
+                    try assertTrue(palette.accentGradient != nil, "\(theme.rawValue) 应提供 accentGradient")
+                    try assertTrue(palette.windowGradient != nil, "\(theme.rawValue) 应提供 windowGradient")
+                    try assertTrue(palette.sidebarGradient != nil, "\(theme.rawValue) 应提供 sidebarGradient")
+                } else {
+                    try assertTrue(!theme.isGradient, "\(theme.rawValue) 不应标记为渐变主题")
+                    try assertNil(palette.accentGradient, "\(theme.rawValue) 不应有 accentGradient")
+                    try assertNil(palette.windowGradient, "\(theme.rawValue) 不应有 windowGradient")
+                    try assertNil(palette.sidebarGradient, "\(theme.rawValue) 不应有 sidebarGradient")
+                }
+            }
+
+            for theme in [FRThemeID.aurora, FRThemeID.horizon] {
+                let p = theme.palette
+                guard let ag = p.accentGradient, let wg = p.windowGradient, let sg = p.sidebarGradient else {
+                    throw TestFailure(message: "渐变主题 \(theme.rawValue) 缺少渐变色组")
+                }
+                for appearance in [lightAppearance, darkAppearance] {
+                    let resolvedAccent = ag.resolved(for: appearance)
+                    let resolvedWindow = wg.resolved(for: appearance)
+                    let resolvedSidebar = sg.resolved(for: appearance)
+                    try assertTrue(resolvedAccent.start != resolvedAccent.end, "\(theme.rawValue) accentGradient 起止色应有区分")
+                    try assertTrue(resolvedWindow.start != resolvedWindow.end, "\(theme.rawValue) windowGradient 起止色应有区分")
+                    try assertTrue(resolvedSidebar.start != resolvedSidebar.end, "\(theme.rawValue) sidebarGradient 起止色应有区分")
+
+                    let text = p.text.resolved(for: appearance)
+                    let mute = p.mute.resolved(for: appearance)
+                    let accentText = p.accentText.resolved(for: appearance)
+                    let onAccent = p.onAccent.resolved(for: appearance)
+                    let accent = p.accent.resolved(for: appearance)
+                    let window = p.window.resolved(for: appearance)
+                    let card = p.card.resolved(for: appearance)
+
+                    for bg in [window, resolvedWindow.start, resolvedWindow.end, card] {
+                        try assertTrue(contrastRatio(text, bg) >= 7.0, "\(theme.rawValue) text 对比度应 >= 7.0")
+                        try assertTrue(contrastRatio(mute, bg) >= 4.5, "\(theme.rawValue) mute 对比度应 >= 4.5")
+                        try assertTrue(contrastRatio(accentText, bg) >= 4.5, "\(theme.rawValue) accentText 对比度应 >= 4.5")
+                    }
+                    for fill in [accent, resolvedAccent.start, resolvedAccent.end] {
+                        try assertTrue(contrastRatio(onAccent, fill) >= 4.5, "\(theme.rawValue) onAccent 对比度应 >= 4.5")
+                    }
+                }
             }
         }
 

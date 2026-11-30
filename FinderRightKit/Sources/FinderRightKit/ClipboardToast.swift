@@ -7,6 +7,7 @@ public final class ClipboardToast {
     private let panel: NSPanel
     private let background: NSVisualEffectView
     private let tintView: NSView
+    private let gradientLayer = CAGradientLayer()
     private let iconView: NSImageView
     private let label: NSTextField
     private var dismissTimer: Timer?
@@ -36,6 +37,12 @@ public final class ClipboardToast {
         tintView.wantsLayer = true
         tintView.layer?.cornerRadius = 14
         tintView.layer?.masksToBounds = true
+
+        gradientLayer.startPoint = CGPoint(x: 0, y: 0.5)
+        gradientLayer.endPoint = CGPoint(x: 1, y: 0.5)
+        gradientLayer.cornerRadius = 14
+        gradientLayer.isHidden = true
+        tintView.layer?.insertSublayer(gradientLayer, at: 0)
 
         background.addSubview(tintView)
         background.addSubview(iconView)
@@ -85,10 +92,12 @@ public final class ClipboardToast {
 
         let appearance = panel.effectiveAppearance
         let accent: NSColor, onAccent: NSColor, iconSymbol: String
+        var accentGradientColors: (start: NSColor, end: NSColor)?
         switch look {
         case .copied:
             accent = palette.accent.resolved(for: appearance)
             onAccent = palette.onAccent.resolved(for: appearance)
+            accentGradientColors = palette.accentGradient?.resolved(for: appearance)
             iconSymbol = "checkmark"
         case .warning:
             accent = FRColorPair(0xB05E09, 0xE59B3C).resolved(for: appearance)
@@ -130,6 +139,16 @@ public final class ClipboardToast {
         background.frame = NSRect(origin: .zero, size: panelSize)
         tintView.frame = NSRect(origin: .zero, size: panelSize)
         tintView.layer?.backgroundColor = accent.cgColor
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        gradientLayer.frame = tintView.bounds
+        if let gradient = accentGradientColors {
+            gradientLayer.colors = [gradient.start.cgColor, gradient.end.cgColor]
+            gradientLayer.isHidden = false
+        } else {
+            gradientLayer.isHidden = true
+        }
+        CATransaction.commit()
         tintView.layer?.borderColor = onAccent.withAlphaComponent(0.18).cgColor
         tintView.layer?.borderWidth = 1
 
