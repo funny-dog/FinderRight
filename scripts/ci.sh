@@ -179,6 +179,10 @@ mf_text = (kit / "MenuFeature.swift").read_text(encoding="utf-8")
 for m in re.finditer(r'(?:nameKey|descriptionKey):\s*"((?:[^"\\]|\\.)*)"', mf_text):
     if has_chinese(m.group(1)):
         app_literals.add(m.group(1))
+dc_text = (kit / "DeveloperCommand.swift").read_text(encoding="utf-8")
+for m in re.finditer(r'nameKey:\s*"((?:[^"\\]|\\.)*)"', dc_text):
+    if has_chinese(m.group(1)):
+        app_literals.add(m.group(1))
 
 # 扩展侧需要本地化的菜单文案与提示
 sync_literals = set()

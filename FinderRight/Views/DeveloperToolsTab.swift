@@ -243,9 +243,46 @@ private struct EditDeveloperCommandSheet: View {
                          symbol: symbol, color: color, isSilent: isSilent)
     }
 
+    private func applyPreset(_ preset: DeveloperCommandPreset) {
+        name = NSLocalizedString(preset.nameKey, comment: "")
+        script = preset.script
+        symbol = preset.symbol == DeveloperCommand.defaultSymbol ? nil : preset.symbol
+        isSilent = preset.isSilent
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("自定义命令").font(.system(size: 19, weight: .bold))
+            HStack {
+                Text("自定义命令").font(.system(size: 19, weight: .bold))
+                Spacer()
+                Menu {
+                    ForEach(DeveloperCommand.presets) { preset in
+                        Button {
+                            applyPreset(preset)
+                        } label: {
+                            Label(LocalizedStringKey(preset.nameKey), systemImage: preset.symbol)
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundColor(FRTheme.accentText)
+                        Text("预设模板")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundColor(FRTheme.text)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundColor(FRTheme.mute)
+                    }
+                    .padding(.horizontal, 10)
+                    .frame(height: 26)
+                    .background(Capsule().fill(FRTheme.dropdownFill))
+                    .overlay(Capsule().strokeBorder(FRTheme.fieldBorder, lineWidth: 1))
+                }
+                .menuIndicator(.hidden)
+                .buttonStyle(.plain)
+            }
             VStack(alignment: .leading, spacing: 6) {
                 Text("名称").font(.system(size: 12, weight: .medium))
                 HStack(spacing: 8) {

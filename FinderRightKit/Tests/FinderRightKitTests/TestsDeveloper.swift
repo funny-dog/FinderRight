@@ -637,6 +637,36 @@ enum DeveloperTests {
             for theme in FRThemeID.allCases {
                 try assertEqual(DeveloperCommand.normalizedColor(theme.rawValue), theme.rawValue)
             }
+
+            try assertTrue(!DeveloperCommand.presets.isEmpty)
+            for preset in DeveloperCommand.presets {
+                try assertTrue(DeveloperCommand.presetSymbols.contains(preset.symbol), "预设模板图标应在预设图标列表中：\(preset.symbol)")
+                let cmd = DeveloperCommand(name: preset.nameKey, script: preset.script, symbol: preset.symbol, isSilent: preset.isSilent)
+                try assertTrue(cmd.isValid, "预设模板应合法：\(preset.id)")
+            }
+
+            let presetRoot = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: presetRoot) }
+            let scriptFile = presetRoot.appendingPathComponent("run.sh")
+            try "#!/bin/sh\necho hi\n".write(to: scriptFile, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: scriptFile.path)
+            let chmodPreset = DeveloperCommand.presets.first { $0.id == "chmod_x" }!
+            let chmodRes = try DeveloperCommandRunner().run(script: chmodPreset.script, items: [scriptFile], directory: presetRoot)
+            try assertEqual(chmodRes.status, 0)
+            let perms = (try FileManager.default.attributesOfItem(atPath: scriptFile.path)[.posixPermissions] as? NSNumber)?.intValue ?? 0
+            try assertTrue((perms & 0o111) != 0, "chmod_x 预设应赋予可执行权限")
+
+            let dsFolder = presetRoot.appendingPathComponent("folder", isDirectory: true)
+            try FileManager.default.createDirectory(at: dsFolder, withIntermediateDirectories: true)
+            let nestedDS = dsFolder.appendingPathComponent(".DS_Store")
+            let directDS = presetRoot.appendingPathComponent(".DS_Store")
+            try Data([1]).write(to: nestedDS)
+            try Data([2]).write(to: directDS)
+            let cleanPreset = DeveloperCommand.presets.first { $0.id == "clean_ds_store" }!
+            let cleanRes = try DeveloperCommandRunner().run(script: cleanPreset.script, items: [dsFolder, directDS], directory: presetRoot)
+            try assertEqual(cleanRes.status, 0)
+            try assertTrue(!FileManager.default.fileExists(atPath: nestedDS.path), "应删除子目录内的 .DS_Store")
+            try assertTrue(!FileManager.default.fileExists(atPath: directDS.path), "应删除直接选中的 .DS_Store")
         }
 
         func compareTextFixtures(_ left: String, _ right: String) throws -> FileComparisonResult {

@@ -1905,6 +1905,11 @@ enum MiscTests {
             try assertTrue(mappedDot.r >= 240 && mappedDot.g <= 15 && mappedDot.b <= 15, "2x 合成后笔划应落在裁剪图对应位置")
             let untouched = pixelRGB(at: CGPoint(x: 2, y: 2), in: composited)
             try assertTrue(untouched.r >= 240 && untouched.g >= 240 && untouched.b >= 240, "裁剪图未涂抹区域应保持白色")
+
+            let movedStrokes = ScreenshotSnapshotGeometry.translateStrokes([redDot, blueLine], dx: 12, dy: -8)
+            try assertEqual(movedStrokes[0].points, [CGPoint(x: 22, y: 2)])
+            try assertEqual(movedStrokes[1].points, [CGPoint(x: 32, y: 22), CGPoint(x: 47, y: 22)])
+            try assertEqual(ScreenshotSnapshotGeometry.translateStrokes([redDot], dx: 0, dy: 0), [redDot])
         }
 
         runTest("OperationHistoryPresentation 类型标题、图标与路径展示") {

@@ -47,7 +47,7 @@ final class SnapshotOverlayView: NSView {
     private enum DragMode {
         case none
         case create(origin: NSPoint)
-        case move(startMouse: NSPoint, startRect: NSRect)
+        case move(startMouse: NSPoint, startRect: NSRect, startStrokes: [ScreenshotBrushStroke])
         case resize(handle: ResizeHandle, oppositeCorner: NSPoint, originalRect: NSRect)
         case draw
     }
@@ -141,6 +141,8 @@ final class SnapshotOverlayView: NSView {
                     handle.cursor.set()
                     return
                 }
+                NSCursor.arrow.set()
+                return
             } else {
                 if let handle = hitHandle(at: point, in: rect) {
                     handle.cursor.set()
@@ -281,7 +283,11 @@ final class SnapshotOverlayView: NSView {
                 return
             }
             if rect.contains(point) {
-                dragMode = .move(startMouse: point, startRect: rect)
+                if event.clickCount >= 2 {
+                    performCopy()
+                    return
+                }
+                dragMode = .move(startMouse: point, startRect: rect, startStrokes: strokes)
                 NSCursor.closedHand.set()
                 needsDisplay = true
                 return
@@ -306,12 +312,17 @@ final class SnapshotOverlayView: NSView {
                 width: abs(point.x - origin.x),
                 height: abs(point.y - origin.y)
             )
-        case .move(let startMouse, let startRect):
+        case .move(let startMouse, let startRect, let startStrokes):
             let dx = point.x - startMouse.x
             let dy = point.y - startMouse.y
             let clampedX = min(max(bounds.minX, startRect.minX + dx), bounds.maxX - startRect.width)
             let clampedY = min(max(bounds.minY, startRect.minY + dy), bounds.maxY - startRect.height)
             selectionRect = NSRect(x: clampedX, y: clampedY, width: startRect.width, height: startRect.height)
+            strokes = ScreenshotSnapshotGeometry.translateStrokes(
+                startStrokes,
+                dx: clampedX - startRect.minX,
+                dy: clampedY - startRect.minY
+            )
         case .resize(let handle, let opposite, let original):
             selectionRect = resizedRect(handle: handle, point: point, opposite: opposite, original: original)
         case .draw:

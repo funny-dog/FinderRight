@@ -148,6 +148,15 @@ public enum ScreenshotSnapshotGeometry {
         drawStrokes(strokes, in: context)
         return context.makeImage() ?? croppedImage
     }
+
+    public static func translateStrokes(_ strokes: [ScreenshotBrushStroke], dx: CGFloat, dy: CGFloat) -> [ScreenshotBrushStroke] {
+        guard !strokes.isEmpty, dx != 0 || dy != 0 else { return strokes }
+        return strokes.map { stroke in
+            var moved = stroke
+            moved.points = stroke.points.map { CGPoint(x: $0.x + dx, y: $0.y + dy) }
+            return moved
+        }
+    }
 }
 
 public struct ScreenshotRGBA: Equatable {

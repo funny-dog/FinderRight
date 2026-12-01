@@ -2,13 +2,68 @@ import Foundation
 import AppKit
 import Darwin
 
+public struct DeveloperCommandPreset: Identifiable, Equatable {
+    public let id: String
+    public let nameKey: String
+    public let script: String
+    public let symbol: String
+    public let isSilent: Bool
+
+    public init(id: String, nameKey: String, script: String, symbol: String, isSilent: Bool) {
+        self.id = id
+        self.nameKey = nameKey
+        self.script = script
+        self.symbol = symbol
+        self.isSilent = isSilent
+    }
+}
+
 public struct DeveloperCommand: Codable, Equatable, Identifiable {
     public static let defaultSymbol = "terminal"
     public static let presetSymbols: [String] = [
         "terminal", "bolt", "play", "hammer", "wrench.and.screwdriver",
         "gearshape", "icloud.and.arrow.up", "arrow.up.doc", "paperplane", "bell",
         "doc.text", "folder", "archivebox", "photo", "link",
-        "magnifyingglass", "sparkles", "tag", "wand.and.stars", "trash",
+        "magnifyingglass", "sparkles", "tag", "checkmark.shield", "trash",
+    ]
+
+    public static let presets: [DeveloperCommandPreset] = [
+        DeveloperCommandPreset(
+            id: "unquarantine",
+            nameKey: "移除隔离属性",
+            script: "xattr -dr com.apple.quarantine \"$@\"",
+            symbol: "checkmark.shield",
+            isSilent: true
+        ),
+        DeveloperCommandPreset(
+            id: "chmod_x",
+            nameKey: "赋予可执行权限",
+            script: "chmod +x \"$@\"",
+            symbol: "bolt",
+            isSilent: true
+        ),
+        DeveloperCommandPreset(
+            id: "file_info",
+            nameKey: "查看文件类型与编码",
+            script: "file -- \"$@\"",
+            symbol: "magnifyingglass",
+            isSilent: false
+        ),
+        DeveloperCommandPreset(
+            id: "clean_ds_store",
+            nameKey: "清理 .DS_Store",
+            script: """
+            for target in "$@"; do
+              if [ -d "$target" ]; then
+                find "$target" -name '.DS_Store' -type f -delete
+              elif [ "$(basename "$target")" = ".DS_Store" ]; then
+                rm -f "$target"
+              fi
+            done
+            """,
+            symbol: "trash",
+            isSilent: true
+        ),
     ]
 
     public var id: String

@@ -1341,3 +1341,8 @@
 "清空剪贴板" = "Clear Clipboard";
 "返回上一级 (⌘[)" = "Back to Parent Folder (⌘[)";
 "交换左右文件" = "Swap Files";
+"预设模板" = "Presets";
+"移除隔离属性" = "Remove Quarantine Attribute";
+"赋予可执行权限" = "Make Executable (chmod +x)";
+"查看文件类型与编码" = "Inspect File Type & Encoding";
+"清理 .DS_Store" = "Clean .DS_Store";
