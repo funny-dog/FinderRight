@@ -129,6 +129,9 @@ extension FinderSync {
             "bundleId": .string(bundleId)
         ]) { r in
             logToFile("openEditorWith ipc result: success=\(r.success) msg=\(r.message ?? "")")
+            if !r.success {
+                ClipboardToast.show(message: r.message ?? NSLocalizedString("无法打开编辑器", comment: ""), style: .failure)
+            }
         }
     }
 }

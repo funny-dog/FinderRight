@@ -10,6 +10,9 @@ extension FinderSync {
         guard let directory = currentContext().directory else { return }
         IPCClient.shared.callAsync(action: "createFileFromClipboard", payload: ["directory": .string(directory.path)]) { r in
             logToFile("newFileFromClipboard ipc result: success=\(r.success)")
+            if !r.success {
+                ClipboardToast.show(message: r.message ?? NSLocalizedString("新建文件失败", comment: ""), style: .failure)
+            }
         }
     }
 
@@ -30,6 +33,9 @@ extension FinderSync {
                 "template": .string(item.fileExtension)
             ]) { r in
                 logToFile("newFile ipc result: success=\(r.success) msg=\(r.message ?? "")")
+                if !r.success {
+                    ClipboardToast.show(message: r.message ?? NSLocalizedString("新建文件失败", comment: ""), style: .failure)
+                }
             }
             return
         }
@@ -42,6 +48,9 @@ extension FinderSync {
             "content": .string(item.content)
         ]) { r in
             logToFile("newFile ipc result: success=\(r.success) msg=\(r.message ?? "")")
+            if !r.success {
+                ClipboardToast.show(message: r.message ?? NSLocalizedString("新建文件失败", comment: ""), style: .failure)
+            }
         }
     }
 
@@ -201,6 +210,9 @@ extension FinderSync {
             "bundleId": .string(bundleId)
         ]) { r in
             logToFile("openTerminal ipc result: success=\(r.success) msg=\(r.message ?? "")")
+            if !r.success {
+                ClipboardToast.show(message: r.message ?? NSLocalizedString("无法打开终端", comment: ""), style: .failure)
+            }
         }
     }
 
@@ -246,6 +258,7 @@ extension FinderSync {
                         FIFinderSyncController.default().setBadgeIdentifier("", for: url.standardizedFileURL)
                     }
                 }
+                ClipboardToast.show(message: r.message ?? NSLocalizedString("剪切失败", comment: ""), style: .failure)
                 return
             }
 
@@ -307,6 +320,11 @@ extension FinderSync {
         }
         IPCClient.shared.callAsync(action: "cancelCut", payload: [:]) { r in
             logToFile("cancelCut ipc result: success=\(r.success) msg=\(r.message ?? "")")
+            guard !r.success else { return }
+            DispatchQueue.main.async {
+                reconcileCutBadgesWithQueue()
+            }
+            ClipboardToast.show(message: r.message ?? NSLocalizedString("取消剪切失败", comment: ""), style: .failure)
         }
     }
 
@@ -341,6 +359,11 @@ extension FinderSync {
             "destination": .string(destDir.path)
         ]) { r in
             logToFile("pasteFiles ipc result: success=\(r.success) msg=\(r.message ?? "")")
+            guard !r.success else { return }
+            DispatchQueue.main.async {
+                reconcileCutBadgesWithQueue()
+            }
+            ClipboardToast.show(message: r.message ?? NSLocalizedString("粘贴失败", comment: ""), style: .failure)
         }
     }
 
@@ -369,6 +392,9 @@ extension FinderSync {
             "mode": .string(mode.rawValue)
         ]) { r in
             logToFile("transferItems ipc result: success=\(r.success) msg=\(r.message ?? "")")
+            if !r.success {
+                ClipboardToast.show(message: r.message ?? NSLocalizedString("文件操作失败", comment: ""), style: .failure)
+            }
         }
     }
 
@@ -407,6 +433,9 @@ extension FinderSync {
         case 0:
             IPCClient.shared.callAsync(action: "compressZip", payload: ["items": .stringArray(paths)], timeout: 30) { r in
                 logToFile("compressZip ipc result: success=\(r.success) msg=\(r.message ?? "")")
+                if !r.success {
+                    ClipboardToast.show(message: r.message ?? NSLocalizedString("压缩失败", comment: ""), style: .failure)
+                }
             }
         case 2:
             DispatchQueue.global(qos: .userInitiated).async {
@@ -418,6 +447,9 @@ extension FinderSync {
                     if !one.success, firstErr == nil { firstErr = one.message }
                 }
                 logToFile("decompress ipc result: success=\(firstErr == nil) msg=\(firstErr ?? "")")
+                if let firstErr {
+                    ClipboardToast.show(message: firstErr, style: .failure)
+                }
             }
         default:
             return
@@ -444,6 +476,9 @@ extension FinderSync {
             "format": .string(targetFormat)
         ]) { r in
             logToFile("convertImage ipc result: success=\(r.success) msg=\(r.message ?? "")")
+            if !r.success {
+                ClipboardToast.show(message: r.message ?? NSLocalizedString("图片处理失败", comment: ""), style: .failure)
+            }
         }
     }
 
@@ -458,6 +493,9 @@ extension FinderSync {
             "maxPixel": .int(maxPixel)
         ]) { r in
             logToFile("scaleImage ipc result: success=\(r.success) msg=\(r.message ?? "")")
+            if !r.success {
+                ClipboardToast.show(message: r.message ?? NSLocalizedString("图片处理失败", comment: ""), style: .failure)
+            }
         }
     }
 
@@ -475,6 +513,9 @@ extension FinderSync {
         logToFile("lineCount ipc (async) → target=\(target.path)")
         IPCClient.shared.callAsync(action: "showLineCount", payload: ["path": .string(target.path)]) { r in
             logToFile("lineCount ipc result: success=\(r.success) msg=\(r.message ?? "")")
+            if !r.success {
+                ClipboardToast.show(message: r.message ?? NSLocalizedString("无法打开代码行数统计", comment: ""), style: .failure)
+            }
         }
     }
 }

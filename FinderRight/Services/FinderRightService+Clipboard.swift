@@ -101,6 +101,9 @@ extension FinderRightService {
             }
             return Thread.isMainThread ? write() : DispatchQueue.main.sync(execute: write)
         case .notRegularFile:
+            DispatchQueue.main.async {
+                ClipboardToast.showCopied(message: L("无法读取：不是普通文件"), isWarning: true)
+            }
             return IPCResponse(id: req.id, success: false, message: L("无法读取：不是普通文件"))
         case .fileTooLarge:
             DispatchQueue.main.async {

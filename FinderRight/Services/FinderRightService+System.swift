@@ -60,7 +60,7 @@ extension FinderRightService {
             launchIdentifiers: nil
         )
         return IPCResponse(id: req.id, success: success,
-                           message: success ? nil : "NSWorkspace.open 返回 false")
+                           message: success ? nil : L("无法打开所选终端"))
     }
 
     /// 终端冷启动时用来指定工作目录的命令行参数；不需要的终端返回 nil（走通用目录 URL 路径）。
@@ -98,7 +98,7 @@ extension FinderRightService {
         // 注：不接收 IPC 传入的可执行路径回退（历史 cliFallbackPaths 已移除）——
         // 该参数从未被扩展使用，且可被执行任意二进制的伪造请求利用。
         return IPCResponse(id: req.id, success: ok,
-                           message: ok ? nil : "无法通过 \(bundleId) 打开")
+                           message: ok ? nil : L("无法通过所选编辑器打开"))
     }
 
     func toggleHiddenFiles(_ req: IPCRequest) -> IPCResponse {

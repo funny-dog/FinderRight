@@ -27,15 +27,6 @@ extension FinderRightService {
             serviceLog("目标不在常用目录列表中，已拒绝: \(destination)")
             return IPCResponse(id: req.id, success: false, message: L("目标不是常用目录"))
         }
-        var isDir: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: destination, isDirectory: &isDir), isDir.boolValue else {
-            let subject = Self.subject(forPaths: items)
-            RecentOperations.shared.record(OperationRecord(
-                kind: mode == .move ? .move : .copy, subject: subject,
-                failure: String(format: L("常用目录不存在：%@"), destination), location: URL(fileURLWithPath: destination)))
-            return IPCResponse(id: req.id, success: false, message: L("常用目录不存在"))
-        }
-
         // 受理即算一次使用：右键菜单、服务菜单与设置页按最近使用排序时据此排在前面
         SharedConfig.shared.markFavoriteUsed(destination)
         guard Self.runGuarded(on: Self.transferQueue, work: { [weak self] in
@@ -48,10 +39,21 @@ extension FinderRightService {
 
     private func performTransfer(sourcePaths: [String], destDir: URL, mode: FileTransferCheck.Mode) {
         let fileManager = FileManager.default
+        let subject = Self.subject(forPaths: sourcePaths)
+        let kind: OperationRecord.Kind = mode == .move ? .move : .copy
+        var isDir: ObjCBool = false
+        guard fileManager.fileExists(atPath: destDir.path, isDirectory: &isDir), isDir.boolValue else {
+            RecentOperations.shared.record(OperationRecord(
+                kind: kind, subject: subject,
+                failure: String(format: L("常用目录不存在：%@"), destDir.path), location: destDir))
+            return
+        }
+
         let destPath = destDir.resolvingSymlinksInPath().path
         var done: [URL] = []
         var transferred: [(current: URL, original: URL?)] = []
         var failed = 0
+        var alreadyInDestination = 0
         var firstError: String?
 
         for sourcePath in sourcePaths {
@@ -60,6 +62,7 @@ extension FinderRightService {
             switch FileTransferCheck.check(source: sourceURL.resolvingSymlinksInPath().path,
                                            destinationDirectory: destPath, mode: mode) {
             case .alreadyInDestination:
+                alreadyInDestination += 1
                 continue
             case .destinationInsideSource:
                 failed += 1
@@ -91,8 +94,6 @@ extension FinderRightService {
             registerUndo(mode == .move ? .move : .copy, name: destDir.lastPathComponent, items: transferred)
         }
 
-        let subject = Self.subject(forPaths: sourcePaths)
-        let kind: OperationRecord.Kind = mode == .move ? .move : .copy
         if let firstError {
             let format = mode == .move ? L("%d 项未能移动：%@") : L("%d 项未能复制：%@")
             serviceLog("transferItems(\(mode.rawValue)) completed with \(failed) failure(s): \(firstError)")
@@ -101,6 +102,9 @@ extension FinderRightService {
         } else if !done.isEmpty {
             serviceLog("transferItems(\(mode.rawValue)) succeeded: \(done.count) item(s) to \(destDir.path)")
             RecentOperations.shared.record(OperationRecord(kind: kind, subject: subject, results: done, location: destDir))
+        } else {
+            let notice = alreadyInDestination > 0 ? L("所选项目已在目标文件夹中") : L("选中的文件均不存在")
+            ClipboardToast.showCopied(message: notice, isWarning: true)
         }
     }
 }

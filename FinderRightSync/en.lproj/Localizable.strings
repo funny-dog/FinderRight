@@ -110,3 +110,13 @@
 "代码行数统计…" = "Count Lines of Code…";
 "批量重命名…" = "Batch Rename…";
 "无法打开批量重命名" = "Could not open Batch Rename";
+"新建文件失败" = "Failed to create file";
+"无法打开终端" = "Unable to open terminal";
+"无法打开编辑器" = "Unable to open editor";
+"剪切失败" = "Cut failed";
+"取消剪切失败" = "Failed to cancel cut";
+"粘贴失败" = "Paste failed";
+"文件操作失败" = "File operation failed";
+"压缩失败" = "Compression failed";
+"图片处理失败" = "Image processing failed";
+"无法打开代码行数统计" = "Unable to open Count Lines of Code";

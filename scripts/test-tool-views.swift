@@ -61,9 +61,15 @@ final class FinderRightService {
         jobs.run(on: queue, work)
     }
 
+    static var simulatedExit = false
+
     static func reportExitInProgress() {}
 
-    func applyBatchRename(_ entries: [BatchRenameEntry], completion: @escaping (BatchRenameResult) -> Void) {
+    func applyBatchRename(_ entries: [BatchRenameEntry], completion: @escaping (BatchRenameResult?) -> Void) {
+        if Self.simulatedExit {
+            completion(nil)
+            return
+        }
         completion(BatchRenameResult())
     }
 }
@@ -245,6 +251,13 @@ struct ToolViewChecks {
         precondition(model.entries.map(\.newName) == ["alpha_01.txt", "beta_02.txt"])
         model.letterCase = .capitalized
         precondition(model.entries.map(\.newName) == ["Alpha_01.txt", "Beta_02.txt"])
+
+        let service = FinderRightService()
+        FinderRightService.simulatedExit = true
+        var exitResult: BatchRenameResult? = BatchRenameResult()
+        service.applyBatchRename(model.entries) { exitResult = $0 }
+        precondition(exitResult == nil, "退出拦截时应回调 nil 以免误关重命名窗口")
+        FinderRightService.simulatedExit = false
     }
 
     private static func testCommandExecution(root: URL) throws {

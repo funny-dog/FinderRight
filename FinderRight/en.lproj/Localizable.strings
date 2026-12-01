@@ -1334,3 +1334,6 @@
 "批量" = "Batch";
 "打开路径全局快捷键" = "Global Go to Path Shortcut";
 "自动解决剪切角标冲突" = "Resolve Cut Badge Conflicts Automatically";
+"所选项目已在目标文件夹中" = "Selected items are already in the destination folder";
+"无法打开所选终端" = "Unable to open the selected terminal";
+"无法通过所选编辑器打开" = "Unable to open with the selected editor";

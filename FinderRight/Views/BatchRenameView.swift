@@ -214,7 +214,13 @@ final class BatchRenameController: NSObject, NSWindowDelegate {
             model: model,
             onApply: { [weak self] entries in
                 model.isApplying = true
-                service.applyBatchRename(entries) { _ in self?.window?.close() }
+                service.applyBatchRename(entries) { result in
+                    guard result != nil else {
+                        model.isApplying = false
+                        return
+                    }
+                    self?.window?.close()
+                }
             },
             onCancel: { [weak self] in self?.window?.close() }))
         self.window = window

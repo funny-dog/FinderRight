@@ -8,8 +8,8 @@ private func L(_ key: String) -> String { NSLocalizedString(key, comment: "batch
 
 extension FinderRightService {
 
-    /// 执行批量重命名：登记撤销与操作历史并给出反馈。文件操作在 transferQueue 上进行，`completion` 在主线程回调
-    func applyBatchRename(_ entries: [BatchRenameEntry], completion: @escaping (BatchRenameResult) -> Void) {
+    /// 执行批量重命名：登记撤销与操作历史并给出反馈。文件操作在 transferQueue 上进行，`completion` 在主线程回调（退出拦截时返回 nil）
+    func applyBatchRename(_ entries: [BatchRenameEntry], completion: @escaping (BatchRenameResult?) -> Void) {
         let ready = entries.filter(\.isReady)
         guard Self.runGuarded(on: Self.transferQueue, work: { [weak self] in
             var allowed: [BatchRenameEntry] = []
@@ -28,7 +28,8 @@ extension FinderRightService {
             self?.finishBatchRename(result, total: ready.count)
             DispatchQueue.main.async { completion(result) }
         }) else {
-            completion(BatchRenameResult())
+            Self.reportExitInProgress()
+            completion(nil)
             return
         }
     }
