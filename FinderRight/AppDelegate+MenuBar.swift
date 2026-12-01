@@ -187,7 +187,7 @@ extension AppDelegate {
             return
         }
         guard !record.succeeded, !record.cancelled,
-              ![OperationRecord.Kind.undo, .createFile, .cut].contains(record.kind) else { return }
+              ![OperationRecord.Kind.undo, .createFile, .cut, .rename, .customCommand].contains(record.kind) else { return }
         // 撤销与同步的新建、剪切已有结果反馈，避免重复。
         let message = String(format: L("%@未完成：%@。%@"),
                              OperationHistoryPresentation.actionTitle(record.kind),

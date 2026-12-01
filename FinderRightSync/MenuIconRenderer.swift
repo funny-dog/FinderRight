@@ -30,11 +30,11 @@ enum MenuIconRenderer {
     /// 菜单项的文字颜色由 Finder 决定（它复制菜单时丢弃 attributedTitle 的颜色），
     /// 所以「用主题色显示」只能落在图标上：这里把主题 accent 色画进图标。
     static func image(symbol: String, color: NSColor, style: MenuIconStyle) -> NSImage? {
-        // 颜色本身进缓存键：主题色与预设配色可能并存，不能互相覆盖
-        let key = "custom|" + color.accessibilityName + color.description
+        let appearance = NSApplication.shared.effectiveAppearance
+        let dark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        // 颜色与外观一起进缓存键：主题色与预设配色可能并存，不能互相覆盖
+        let key = "custom|\(style.rawValue)|\(symbol)|\(dark ? "dark" : "light")|" + color.accessibilityName + color.description
         return cached(key: key) {
-            let appearance = NSApplication.shared.effectiveAppearance
-            let dark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
             var rendered: NSImage?
             appearance.performAsCurrentDrawingAppearance {
                 rendered = render(symbol: symbol, glyphColor: color, style: style, dark: dark)
@@ -56,13 +56,28 @@ enum MenuIconRenderer {
         }
     }
 
+    /// 渲染带自定义主题色（纯色或渐变）的图标：在单色模式下也保持彩色线条，仅在「无图标」下隐藏。
+    static func image(symbol: String, theme: FRThemeID, style: MenuIconStyle) -> NSImage? {
+        let resolvedStyle: MenuIconStyle = style == .tile ? .tile : .tinted
+        let appearance = NSApplication.shared.effectiveAppearance
+        let dark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        let key = "\(resolvedStyle.rawValue)|\(symbol)|theme:\(theme.rawValue)|\(dark ? "dark" : "light")"
+        return cached(key: key) {
+            var rendered: NSImage?
+            appearance.performAsCurrentDrawingAppearance {
+                rendered = render(symbol: symbol, style: resolvedStyle, dark: dark, explicitGlyph: nil, theme: theme)
+            }
+            return rendered
+        }
+    }
+
     /// 按指定字形颜色渲染（主题色路径）
     private static func render(symbol: String, glyphColor: NSColor, style: MenuIconStyle, dark: Bool) -> NSImage? {
         render(symbol: symbol, style: style, dark: dark, explicitGlyph: glyphColor)
     }
 
     private static func render(symbol: String, style: MenuIconStyle, dark: Bool,
-                               explicitGlyph: NSColor?, tint: MenuTint? = nil) -> NSImage? {
+                               explicitGlyph: NSColor?, tint: MenuTint? = nil, theme: FRThemeID? = nil) -> NSImage? {
         guard let base = NSImage(systemSymbolName: symbol, accessibilityDescription: nil),
               let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(side * 2), pixelsHigh: Int(side * 2),
                                          bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
@@ -78,17 +93,40 @@ enum MenuIconRenderer {
         let glyphColor: NSColor
         let box: NSRect
         let config: NSImage.SymbolConfiguration
-        let asTile = style == .tile && tint != nil
-        if asTile, let tint {
+        let asTile = style == .tile && (tint != nil || theme != nil)
+        if asTile, let theme {
+            let rounded = NSBezierPath(roundedRect: NSRect(x: 0, y: 0, width: side, height: side), xRadius: 4, yRadius: 4)
+            if let gradient = theme.palette.accentGradient {
+                let start = dark ? gradient.start.dark : gradient.start.light
+                let end = dark ? gradient.end.dark : gradient.end.light
+                NSGraphicsContext.saveGraphicsState()
+                rounded.addClip()
+                NSGradient(starting: start, ending: end)?.draw(in: NSRect(x: 0, y: 0, width: side, height: side), angle: -45)
+                NSGraphicsContext.restoreGraphicsState()
+            } else {
+                (dark ? theme.palette.accent.dark : theme.palette.accent.light).setFill()
+                rounded.fill()
+            }
+            glyphColor = dark ? theme.palette.onAccent.dark : theme.palette.onAccent.light
+            box = NSRect(x: 2, y: 2, width: 12, height: 12)
+            config = NSImage.SymbolConfiguration(pointSize: 10.5, weight: .semibold)
+        } else if asTile, let tint {
             srgb(dark ? tint.tile.dark : tint.tile.light).setFill()
             NSBezierPath(roundedRect: NSRect(x: 0, y: 0, width: side, height: side), xRadius: 4, yRadius: 4).fill()
             glyphColor = tint.darkGlyph ? srgb(0x2B2200) : .white
             box = NSRect(x: 2, y: 2, width: 12, height: 12)
             config = NSImage.SymbolConfiguration(pointSize: 10.5, weight: .semibold)
         } else {
-            // 主题色路径：直接用传入的颜色；预设配色路径沿用原有逻辑
-            // 主题色路径优先：显式给了颜色就用它，否则按原有风格取色
-            glyphColor = explicitGlyph ?? (style == .modern ? .labelColor : srgb(dark ? tint!.line.dark : tint!.line.light))
+            // 主题色路径优先：显式给了颜色或主题色就用它，否则按原有风格取色
+            if let explicitGlyph {
+                glyphColor = explicitGlyph
+            } else if style == .modern {
+                glyphColor = .labelColor
+            } else if let theme {
+                glyphColor = dark ? theme.palette.accent.dark : theme.palette.accent.light
+            } else {
+                glyphColor = srgb(dark ? tint!.line.dark : tint!.line.light)
+            }
             box = NSRect(x: 0, y: 0, width: side, height: side)
             config = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
         }
@@ -104,6 +142,13 @@ enum MenuIconRenderer {
             let source = asTile ? tileSymbol(for: symbol).flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) } ?? base : base
             let glyph = source.withSymbolConfiguration(config.applying(.init(paletteColors: [glyphColor]))) ?? source
             glyph.draw(in: fitted(glyph.size, in: box))
+            if !asTile, let gradient = theme?.palette.accentGradient {
+                let start = dark ? gradient.start.dark : gradient.start.light
+                let end = dark ? gradient.end.dark : gradient.end.light
+                context.compositingOperation = .sourceAtop
+                NSGradient(starting: start, ending: end)?.draw(in: NSRect(x: 0, y: 0, width: side, height: side), angle: 0)
+                context.compositingOperation = .sourceOver
+            }
         }
 
         context.flushGraphics()

@@ -1185,6 +1185,13 @@ enum MiscTests {
         let before = memoryStore.records
         _ = OperationHistoryFilter(searchText: "不存在的文件", kind: .move, status: .failed).apply(to: before)
         precondition(memoryStore.records == before, "搜索和筛选不得删除或修改历史")
+        precondition(OperationHistoryFilter.kinds.contains(.customCommand))
+        precondition(OperationHistoryPresentation.actionTitle(.customCommand) == "自定义命令")
+        precondition(OperationHistoryPresentation.symbol(.customCommand) == "terminal")
+        let cmdFailed = OperationRecord(kind: .customCommand, subject: "上传", failure: "退出码 2\nnetwork timeout")
+        precondition(OperationHistoryPresentation.failureSummary(cmdFailed) == "退出码 2\nnetwork timeout")
+        let cmdBlankFailed = OperationRecord(kind: .customCommand, subject: "上传", failure: "")
+        precondition(OperationHistoryPresentation.failureSummary(cmdBlankFailed).contains("命令执行失败"))
         print("✓ 搜索覆盖名称、操作、结果文件、位置、失败说明；组合筛选与空结果检查通过")
 
         }

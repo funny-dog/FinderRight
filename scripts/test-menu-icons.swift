@@ -45,7 +45,21 @@ struct MenuIconCheck {
                 let colored = MenuIconRenderer.image(symbol: "doc.on.clipboard", tint: .blue, style: style)!
                 assert(!colored.isTemplate, "彩色图标不应被系统改为单色")
             }
+            // 自定义命令主题色图标：单色模式下也保持彩色（!isTemplate），且纯色与渐变主题输出互异
+            for style in [MenuIconStyle.modern, .tinted, .tile] {
+                let mintTheme = MenuIconRenderer.image(symbol: "bolt", theme: .midnight, style: style)!
+                let sunsetTheme = MenuIconRenderer.image(symbol: "bolt", theme: .sunset, style: style)!
+                let auroraTheme = MenuIconRenderer.image(symbol: "bolt", theme: .aurora, style: style)!
+                assert(!mintTheme.isTemplate && !sunsetTheme.isTemplate && !auroraTheme.isTemplate,
+                       "自定义命令图标在单色模式下也不应退回模板单色")
+                assert(mintTheme.tiffRepresentation != sunsetTheme.tiffRepresentation)
+                assert(mintTheme.tiffRepresentation != auroraTheme.tiffRepresentation)
+                assert(sunsetTheme.tiffRepresentation != auroraTheme.tiffRepresentation)
+            }
+            let customBolt = MenuIconRenderer.image(symbol: "bolt", color: .systemBlue, style: .tinted)!
+            let customFolder = MenuIconRenderer.image(symbol: "folder", color: .systemBlue, style: .tinted)!
+            assert(customBolt.tiffRepresentation != customFolder.tiffRepresentation, "指定颜色缓存键必须区分图标符号")
         }
-        print("PASS: 单色图标随文字色切换、外观缓存、2x 透明位图、序列化与模板标记、彩色风格隔离")
+        print("PASS: 单色图标随文字色切换、外观缓存、2x 透明位图、序列化与模板标记、彩色与主题色隔离")
     }
 }

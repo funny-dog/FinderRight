@@ -114,6 +114,21 @@ struct DeveloperMenuChecks {
         assert(commandMenu.map(\.id) == [MenuFeatureCatalog.copyPath, command.menuId, tree, relative])
         guard case .action(let action, _) = commandMenu[1].kind else { fatalError("自定义命令必须直接显示") }
         assert(action == "runCustomCommand")
+        assert(commandMenu[1].systemImage == DeveloperCommand.defaultSymbol)
+        assert(commandMenu[1].themeColor == FRThemeID.current)
+        assert(!commandMenu[1].isExplicitTheme)
+
+        let boltCommand = DeveloperCommand(name: "闪电执行", script: "pwd", symbol: "bolt", color: "sunset")
+        let auroraCommand = DeveloperCommand(name: "极光执行", script: "pwd", symbol: "sparkles", color: "aurora")
+        let fallbackCommand = DeveloperCommand(name: "回退执行", script: "pwd", symbol: "not.a.real.symbol.xyz", color: "unknown")
+        let iconMenu = MenuTreeBuilder.buildMenuTree(input: MenuBuildInput(
+            location: .items, selection: .singleFolder, enabledFeatureIds: [],
+            developerMenuOrder: [boltCommand.menuId, auroraCommand.menuId, fallbackCommand.menuId],
+            developerCommands: [boltCommand, auroraCommand, fallbackCommand]))
+        assert(iconMenu.map(\.systemImage) == ["bolt", "sparkles", DeveloperCommand.defaultSymbol])
+        assert(iconMenu.map(\.themeColor) == [.sunset, .aurora, FRThemeID.current])
+        assert(iconMenu.map(\.isExplicitTheme) == [true, true, false])
+
         let hiddenCommandMenu = MenuTreeBuilder.buildMenuTree(input: MenuBuildInput(
             location: .items, selection: .singleFolder, enabledFeatureIds: [], developerCommands: [hiddenCommand]))
         assert(hiddenCommandMenu.isEmpty)

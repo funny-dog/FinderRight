@@ -1,8 +1,12 @@
 import AppKit
 
+private final class ToastActionButton: NSButton {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 /// 两种复制入口共用的短提示，不激活应用或占用鼠标。
 /// 背景颜色与 App 主题色动态关联，自动适配浅色 / 深色模式。
-public final class ClipboardToast {
+public final class ClipboardToast: NSObject {
     private static let shared = ClipboardToast()
     private let panel: NSPanel
     private let background: NSVisualEffectView
@@ -10,11 +14,14 @@ public final class ClipboardToast {
     private let gradientLayer = CAGradientLayer()
     private let iconView: NSImageView
     private let label: NSTextField
+    private let actionButton: ToastActionButton
+    private var actionHandler: (() -> Void)?
     private var dismissTimer: Timer?
 
-    private init() {
+    private override init() {
         label = NSTextField(labelWithString: NSLocalizedString("已复制到剪贴板", comment: "clipboard feedback"))
         label.font = .systemFont(ofSize: 14, weight: .medium)
+        label.lineBreakMode = .byTruncatingTail
         label.isBezeled = false
         label.drawsBackground = false
         label.isEditable = false
@@ -24,6 +31,13 @@ public final class ClipboardToast {
         iconView = NSImageView()
         iconView.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)?
             .withSymbolConfiguration(iconConfig)
+
+        actionButton = ToastActionButton(title: "", target: nil, action: nil)
+        actionButton.isBordered = false
+        actionButton.wantsLayer = true
+        actionButton.layer?.cornerRadius = 8
+        actionButton.layer?.borderWidth = 1
+        actionButton.isHidden = true
 
         background = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: 160, height: 42))
         background.material = .popover
@@ -47,6 +61,7 @@ public final class ClipboardToast {
         background.addSubview(tintView)
         background.addSubview(iconView)
         background.addSubview(label)
+        background.addSubview(actionButton)
 
         panel = NSPanel(
             contentRect: background.frame,
@@ -63,6 +78,10 @@ public final class ClipboardToast {
         panel.hidesOnDeactivate = false
         panel.ignoresMouseEvents = true
         panel.isReleasedWhenClosed = false
+
+        super.init()
+        actionButton.target = self
+        actionButton.action = #selector(handleAction)
     }
 
     /// 撤销结果的提示样式：全部撤销 / 部分撤销 / 一项未撤销
@@ -79,13 +98,34 @@ public final class ClipboardToast {
         DispatchQueue.main.async { shared.show(message: message, look: isWarning ? .warning : .copied) }
     }
 
-    /// 撤销结果提示：文字较长，停留时间比复制提示更久
-    public static func show(message: String, style: Style) {
-        DispatchQueue.main.async { shared.show(message: message, look: .result(style)) }
+    /// 结果提示：支持可选操作按钮；无按钮时 3 秒自动消失，有按钮时停留 5 秒并允许点击。
+    public static func show(
+        message: String,
+        style: Style,
+        actionTitle: String? = nil,
+        action: (() -> Void)? = nil
+    ) {
+        DispatchQueue.main.async {
+            shared.show(message: message, look: .result(style), actionTitle: actionTitle, action: action)
+        }
+    }
+
+    @objc private func handleAction() {
+        let handler = actionHandler
+        dismiss()
+        handler?()
+    }
+
+    private func dismiss() {
+        dismissTimer?.invalidate()
+        dismissTimer = nil
+        actionHandler = nil
+        panel.ignoresMouseEvents = true
+        panel.orderOut(nil)
     }
 
     /// 根据当前主题色与外观动态更新背景与文字颜色及尺寸
-    private func updateAppearanceAndLayout(message: String?, look: Look) {
+    private func updateAppearanceAndLayout(message: String?, look: Look, actionTitle: String?) {
         SharedConfig.shared.reload()
         let theme = FRThemeID.current
         let palette = theme.palette
@@ -130,11 +170,36 @@ public final class ClipboardToast {
         let leadingPadding: CGFloat = 18
         let iconSize: CGFloat = hasIcon ? 14 : 0
         let iconGap: CGFloat = hasIcon ? 8 : 0
-        let trailingPadding: CGFloat = 18
         let height: CGFloat = 42
 
-        let contentWidth = leadingPadding + iconSize + iconGap + label.frame.width + trailingPadding
-        let panelSize = NSSize(width: max(contentWidth, 140), height: height)
+        let trimmedAction = actionTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasAction = actionHandler != nil && !(trimmedAction?.isEmpty ?? true)
+        let actionGap: CGFloat = hasAction ? 10 : 0
+        let trailingPadding: CGFloat = hasAction ? 10 : 18
+        var actionWidth: CGFloat = 0
+        let actionHeight: CGFloat = 26
+
+        if hasAction, let title = trimmedAction {
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 12, weight: .semibold),
+                .foregroundColor: onAccent,
+            ]
+            let attributed = NSAttributedString(string: title, attributes: attrs)
+            actionButton.attributedTitle = attributed
+            actionButton.layer?.backgroundColor = onAccent.withAlphaComponent(0.18).cgColor
+            actionButton.layer?.borderColor = onAccent.withAlphaComponent(0.28).cgColor
+            actionWidth = ceil(attributed.size().width) + 20
+            actionButton.isHidden = false
+        } else {
+            actionButton.isHidden = true
+        }
+
+        let maxPanelWidth: CGFloat = 360
+        let fixedWidth = leadingPadding + iconSize + iconGap + actionGap + actionWidth + trailingPadding
+        let maxLabelWidth = max(60, maxPanelWidth - fixedWidth)
+        let labelWidth = min(label.frame.width, maxLabelWidth)
+        let contentWidth = fixedWidth + labelWidth
+        let panelSize = NSSize(width: min(maxPanelWidth, max(contentWidth, 140)), height: height)
 
         background.frame = NSRect(origin: .zero, size: panelSize)
         tintView.frame = NSRect(origin: .zero, size: panelSize)
@@ -162,17 +227,26 @@ public final class ClipboardToast {
 
         let labelX = leadingPadding + iconSize + iconGap
         let labelY = (height - label.frame.height) / 2
-        label.frame = NSRect(x: labelX, y: labelY, width: label.frame.width, height: label.frame.height)
+        label.frame = NSRect(x: labelX, y: labelY, width: labelWidth, height: label.frame.height)
+
+        if hasAction {
+            let buttonX = labelX + labelWidth + actionGap
+            let buttonY = (height - actionHeight) / 2
+            actionButton.frame = NSRect(x: buttonX, y: buttonY, width: actionWidth, height: actionHeight)
+        }
 
         panel.setContentSize(panelSize)
     }
 
-    private func show(message: String?, look: Look) {
+    private func show(message: String?, look: Look, actionTitle: String? = nil, action: (() -> Void)? = nil) {
         guard let screen = NSScreen.screens.first(where: { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) })
                 ?? NSScreen.main else { return }
         dismissTimer?.invalidate()
+        let hasValidAction = action != nil && !(actionTitle?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        actionHandler = hasValidAction ? action : nil
+        panel.ignoresMouseEvents = !hasValidAction
 
-        updateAppearanceAndLayout(message: message, look: look)
+        updateAppearanceAndLayout(message: message, look: look, actionTitle: actionTitle)
 
         let frame = screen.visibleFrame
         panel.setFrameOrigin(NSPoint(x: frame.midX - panel.frame.width / 2, y: frame.minY + 64))
@@ -182,9 +256,11 @@ public final class ClipboardToast {
             .priority: NSAccessibilityPriorityLevel.medium.rawValue,
         ])
         let duration: TimeInterval
-        if case .result = look { duration = 3 } else { duration = 1.2 }
+        if hasValidAction { duration = 5 }
+        else if case .result = look { duration = 3 }
+        else { duration = 1.2 }
         let timer = Timer(timeInterval: duration, repeats: false) { [weak self] _ in
-            self?.panel.orderOut(nil)
+            self?.dismiss()
         }
         RunLoop.main.add(timer, forMode: .common)
         dismissTimer = timer

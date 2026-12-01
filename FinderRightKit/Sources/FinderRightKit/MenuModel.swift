@@ -498,7 +498,9 @@ public enum MenuTreeBuilder {
 
         let commands = input.developerCommands.filter { $0.isEnabled && $0.isValid }
         for (index, command) in input.developerCommands.enumerated() where command.isEnabled && command.isValid {
-            items.append(.dynamicAction(id: command.menuId, title: command.name, systemImage: "terminal", tint: .purple,
+            items.append(.dynamicAction(id: command.menuId, title: command.name, systemImage: command.resolvedSymbol,
+                                        tint: .purple, themeColor: command.resolvedTheme,
+                                        isExplicitTheme: command.explicitTheme != nil,
                                         actionId: "runCustomCommand", tag: index))
         }
         let developerIds = MenuFeatureCatalog.developerFeatureIds + commands.map(\.menuId)

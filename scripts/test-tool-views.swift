@@ -266,6 +266,51 @@ struct ToolViewChecks {
         precondition(execution.isStopping, "运行中调用 stop 应置位 isStopping")
         precondition(done.wait(timeout: .now() + 2) == .success, "停止自定义命令应在 2 秒内结束")
         precondition(finishedResult?.cancelled == true, "已停止命令应返回 cancelled == true")
+
+        let command = DeveloperCommand(name: "上传文件", script: "echo ok", isSilent: true)
+        let okExec = CommandExecution()
+        okExec.status = 0
+        if case .success(let msg) = CustomCommandController.silentOutcome(for: command, execution: okExec) {
+            precondition(msg.contains("上传文件"))
+        } else {
+            preconditionFailure("退出码 0 应返回 .success")
+        }
+
+        let failExec = CommandExecution()
+        failExec.status = 7
+        if case .failure(let msg) = CustomCommandController.silentOutcome(for: command, execution: failExec) {
+            precondition(msg.contains("上传文件") && msg.contains("7"))
+        } else {
+            preconditionFailure("非 0 退出码应返回 .failure")
+        }
+
+        let errExec = CommandExecution()
+        errExec.error = "launch failed"
+        if case .failure(let msg) = CustomCommandController.silentOutcome(for: command, execution: errExec) {
+            precondition(msg.contains("上传文件"))
+        } else {
+            preconditionFailure("启动异常应返回 .failure")
+        }
+
+        let cancelledExec = CommandExecution()
+        cancelledExec.cancelled = true
+        precondition(CustomCommandController.silentOutcome(for: command, execution: cancelledExec) == .cancelled)
+
+        let okHistory = CustomCommandController.historyRecord(for: command, execution: okExec, directory: root)
+        precondition(okHistory.kind == .customCommand && okHistory.succeeded && okHistory.subject == "上传文件" && okHistory.location == root)
+
+        let failOutputExec = CommandExecution()
+        failOutputExec.status = 2
+        failOutputExec.output = "\nfirst error line\nsecond error line\n"
+        let failHistory = CustomCommandController.historyRecord(for: command, execution: failOutputExec, directory: root)
+        precondition(failHistory.kind == .customCommand && !failHistory.succeeded && !failHistory.cancelled)
+        precondition((failHistory.failure ?? "").contains("2") && (failHistory.failure ?? "").contains("first error line"))
+
+        let errHistory = CustomCommandController.historyRecord(for: command, execution: errExec, directory: root)
+        precondition(errHistory.kind == .customCommand && errHistory.failure == "launch failed")
+
+        let cancelHistory = CustomCommandController.historyRecord(for: command, execution: cancelledExec, directory: root)
+        precondition(cancelHistory.kind == .customCommand && cancelHistory.cancelled && cancelHistory.failure == nil)
     }
 
     private static func testDiagnosticsReport() {

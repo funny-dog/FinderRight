@@ -267,6 +267,8 @@ public struct MenuDataNode: Equatable {
     public let title: Title
     public let systemImage: String?
     public let tint: MenuTint
+    public let themeColor: FRThemeID?
+    public let isExplicitTheme: Bool
     public let shortcutId: String?
     public let isEnabled: Bool
     public let toolTip: String?
@@ -286,6 +288,8 @@ public struct MenuDataNode: Equatable {
         title: Title,
         systemImage: String? = nil,
         tint: MenuTint = .blue,
+        themeColor: FRThemeID? = nil,
+        isExplicitTheme: Bool = false,
         shortcutId: String? = nil,
         isEnabled: Bool = true,
         toolTip: String? = nil,
@@ -295,6 +299,8 @@ public struct MenuDataNode: Equatable {
         self.title = title
         self.systemImage = systemImage
         self.tint = tint
+        self.themeColor = themeColor
+        self.isExplicitTheme = isExplicitTheme
         self.shortcutId = shortcutId
         self.isEnabled = isEnabled
         self.toolTip = toolTip
@@ -331,6 +337,8 @@ extension MenuDataNode {
         title: String,
         systemImage: String? = nil,
         tint: MenuTint = .blue,
+        themeColor: FRThemeID? = nil,
+        isExplicitTheme: Bool = false,
         actionId: String,
         tag: Int = 0,
         shortcutId: String? = nil,
@@ -342,6 +350,8 @@ extension MenuDataNode {
             title: .dynamic(title),
             systemImage: systemImage,
             tint: tint,
+            themeColor: themeColor,
+            isExplicitTheme: isExplicitTheme,
             shortcutId: shortcutId,
             isEnabled: isEnabled,
             toolTip: toolTip,

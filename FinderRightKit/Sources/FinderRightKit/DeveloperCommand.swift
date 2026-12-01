@@ -1,17 +1,86 @@
 import Foundation
+import AppKit
 import Darwin
 
 public struct DeveloperCommand: Codable, Equatable, Identifiable {
+    public static let defaultSymbol = "terminal"
+    public static let presetSymbols: [String] = [
+        "terminal", "bolt", "play", "hammer", "wrench.and.screwdriver",
+        "gearshape", "icloud.and.arrow.up", "arrow.up.doc", "paperplane", "bell",
+        "doc.text", "folder", "archivebox", "photo", "link",
+        "magnifyingglass", "sparkles", "tag", "wand.and.stars", "trash",
+    ]
+
     public var id: String
     public var name: String
     public var script: String
     public var isEnabled: Bool
+    public var symbol: String?
+    public var color: String?
+    public var isSilent: Bool
 
-    public init(id: String = UUID().uuidString, name: String, script: String, isEnabled: Bool = true) {
+    private enum CodingKeys: String, CodingKey {
+        case id, name, script, isEnabled, symbol, color, isSilent
+    }
+
+    public init(id: String = UUID().uuidString, name: String, script: String, isEnabled: Bool = true,
+                symbol: String? = nil, color: String? = nil, isSilent: Bool = false) {
         self.id = id
         self.name = name
         self.script = script
         self.isEnabled = isEnabled
+        let normalized = Self.normalizedSymbol(symbol)
+        self.symbol = normalized == Self.defaultSymbol ? nil : normalized
+        self.color = Self.normalizedColor(color)
+        self.isSilent = isSilent
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        script = try container.decode(String.self, forKey: .script)
+        isEnabled = try container.decode(Bool.self, forKey: .isEnabled)
+        let rawSymbol = try container.decodeIfPresent(String.self, forKey: .symbol)
+        let normalized = Self.normalizedSymbol(rawSymbol)
+        symbol = normalized == Self.defaultSymbol ? nil : normalized
+        color = Self.normalizedColor(try container.decodeIfPresent(String.self, forKey: .color))
+        isSilent = try container.decodeIfPresent(Bool.self, forKey: .isSilent) ?? false
+    }
+
+    public static func normalizedSymbol(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
+        return trimmed
+    }
+
+    public static func normalizedColor(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, FRThemeID(rawValue: trimmed) != nil else { return nil }
+        return trimmed
+    }
+
+    public static func isValidSymbol(_ raw: String) -> Bool {
+        guard let name = normalizedSymbol(raw) else { return false }
+        return NSImage(systemSymbolName: name, accessibilityDescription: nil) != nil
+    }
+
+    public var resolvedSymbol: String {
+        guard let name = Self.normalizedSymbol(symbol),
+              NSImage(systemSymbolName: name, accessibilityDescription: nil) != nil else {
+            return Self.defaultSymbol
+        }
+        return name
+    }
+
+    public var explicitTheme: FRThemeID? {
+        Self.normalizedColor(color).flatMap(FRThemeID.init(rawValue:))
+    }
+
+    public var resolvedTheme: FRThemeID {
+        explicitTheme ?? FRThemeID.current
     }
 
     public var menuId: String { "command.\(id)" }

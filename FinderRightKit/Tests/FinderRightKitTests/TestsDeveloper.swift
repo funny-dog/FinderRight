@@ -586,6 +586,59 @@ enum DeveloperTests {
             try assertTrue(!DeveloperCommand(id: "../../command", name: "title", script: "pwd").isValid)
         }
 
+        runTest("自定义命令：图标、颜色与静默字段兼容旧配置、校验与回退") {
+            let defaultCmd = DeveloperCommand(name: "默认", script: "pwd")
+            try assertNil(defaultCmd.symbol)
+            try assertNil(defaultCmd.color)
+            try assertNil(defaultCmd.explicitTheme)
+            try assertTrue(!defaultCmd.isSilent)
+            try assertEqual(defaultCmd.resolvedSymbol, DeveloperCommand.defaultSymbol)
+            try assertEqual(defaultCmd.resolvedTheme, FRThemeID.current)
+            try assertNil(DeveloperCommand(name: "显式默认", script: "pwd", symbol: " terminal ", color: "unknown-color").symbol)
+            try assertNil(DeveloperCommand(name: "未知色", script: "pwd", color: "unknown-color").color)
+            try assertEqual(DeveloperCommand(name: "未知色", script: "pwd", color: "unknown-color").resolvedTheme, FRThemeID.current)
+            try assertNil(DeveloperCommand(name: "空白", script: "pwd", symbol: " \n ").symbol)
+            try assertNil(DeveloperCommand(name: "控制符", script: "pwd", symbol: "bo\nlt").symbol)
+
+            let customCmd = DeveloperCommand(name: "快捷运行", script: "pwd", symbol: "  bolt  ", color: " sunset ", isSilent: true)
+            try assertEqual(customCmd.symbol, "bolt")
+            try assertEqual(customCmd.color, "sunset")
+            try assertEqual(customCmd.explicitTheme, .sunset)
+            try assertTrue(customCmd.isSilent)
+            try assertEqual(customCmd.resolvedSymbol, "bolt")
+            try assertEqual(customCmd.resolvedTheme, .sunset)
+            try assertTrue(DeveloperCommand.isValidSymbol("bolt"))
+
+            let gradientCmd = DeveloperCommand(name: "极光运行", script: "pwd", color: "aurora")
+            try assertEqual(gradientCmd.explicitTheme, .aurora)
+            try assertEqual(gradientCmd.resolvedTheme, .aurora)
+
+            let missingSymbolCmd = DeveloperCommand(name: "未知图标", script: "pwd", symbol: "not.a.real.symbol.xyz")
+            try assertTrue(missingSymbolCmd.isValid, "未知 SF Symbol 不应导致命令失效")
+            try assertTrue(!DeveloperCommand.isValidSymbol("not.a.real.symbol.xyz"))
+            try assertEqual(missingSymbolCmd.resolvedSymbol, DeveloperCommand.defaultSymbol)
+
+            let legacyJSON = #"[{"id":"11111111-1111-1111-1111-111111111111","name":"旧命令","script":"pwd","isEnabled":true}]"#
+            let decodedLegacy = try JSONDecoder().decode([DeveloperCommand].self, from: Data(legacyJSON.utf8))
+            try assertEqual(decodedLegacy.count, 1)
+            try assertNil(decodedLegacy[0].symbol)
+            try assertNil(decodedLegacy[0].color)
+            try assertTrue(!decodedLegacy[0].isSilent)
+            try assertEqual(decodedLegacy[0].resolvedSymbol, DeveloperCommand.defaultSymbol)
+            try assertEqual(decodedLegacy[0].resolvedTheme, FRThemeID.current)
+
+            let encoded = try JSONEncoder().encode([customCmd, gradientCmd])
+            let decodedCustom = try JSONDecoder().decode([DeveloperCommand].self, from: encoded)
+            try assertEqual(decodedCustom, [customCmd, gradientCmd])
+
+            for preset in DeveloperCommand.presetSymbols {
+                try assertTrue(DeveloperCommand.isValidSymbol(preset), "预设图标 \(preset) 应在当前系统可用")
+            }
+            for theme in FRThemeID.allCases {
+                try assertEqual(DeveloperCommand.normalizedColor(theme.rawValue), theme.rawValue)
+            }
+        }
+
         func compareTextFixtures(_ left: String, _ right: String) throws -> FileComparisonResult {
             let root = makeTempDirectory()
             defer { try? FileManager.default.removeItem(at: root) }

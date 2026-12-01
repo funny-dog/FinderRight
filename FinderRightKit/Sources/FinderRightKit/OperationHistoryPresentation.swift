@@ -50,6 +50,7 @@ public enum OperationHistoryPresentation {
         case .convertImage: return L("转换图片")
         case .scaleImage: return L("图片处理")
         case .rename: return L("批量重命名")
+        case .customCommand: return L("自定义命令")
         }
     }
 
@@ -66,6 +67,7 @@ public enum OperationHistoryPresentation {
         case .symlink: return "link.badge.plus"
         case .convertImage, .scaleImage: return "photo.on.rectangle.angled"
         case .rename: return "pencil"
+        case .customCommand: return "terminal"
         }
     }
 
@@ -114,6 +116,10 @@ public enum OperationHistoryPresentation {
     }
 
     public static func failureSummary(_ record: OperationRecord) -> String {
+        if record.kind == .customCommand {
+            return OperationRecord.summary(of: record.failure ?? "", maxLines: 2)
+                ?? L("命令执行失败，请检查脚本内容与所选路径。")
+        }
         if record.kind == .convertImage || record.kind == .scaleImage,
            let reason = OperationRecord.summary(of: record.failure ?? "", maxLines: 1) {
             return reason
@@ -172,7 +178,7 @@ public struct OperationHistoryFilter {
         }
     }
 
-    public static let kinds: [OperationRecord.Kind] = [.createFile, .cut, .paste, .move, .copy, .symlink, .compress, .decompress, .convertImage, .scaleImage, .rename, .undo]
+    public static let kinds: [OperationRecord.Kind] = [.createFile, .cut, .paste, .move, .copy, .symlink, .compress, .decompress, .convertImage, .scaleImage, .rename, .customCommand, .undo]
     public var searchText = ""
     public var kind: OperationRecord.Kind?
     public var status = Status.all

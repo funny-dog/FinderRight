@@ -118,10 +118,48 @@ private struct CommandOutputTextView: NSViewRepresentable {
     }
 }
 
-/// 结果窗口持有任务，关闭窗口时停止执行。
+/// 非静默命令由结果窗口持有任务（关窗停止）；静默命令在后台执行并在结束时轻提示。
 final class CustomCommandController: NSObject, NSWindowDelegate {
+    enum SilentOutcome: Equatable {
+        case cancelled
+        case success(String)
+        case failure(String)
+    }
+
     static let shared = CustomCommandController()
     private var windows: [UUID: (window: NSWindow, execution: CommandExecution)] = [:]
+    private var silentExecutions: [UUID: CommandExecution] = [:]
+
+    static func historyRecord(for command: DeveloperCommand, execution: CommandExecution, directory: URL) -> OperationRecord {
+        if execution.cancelled {
+            return OperationRecord(kind: .customCommand, subject: command.name, cancelled: true, location: directory)
+        }
+        if execution.error == nil, execution.status == 0 {
+            return OperationRecord(kind: .customCommand, subject: command.name, location: directory)
+        }
+        if let error = execution.error {
+            return OperationRecord(kind: .customCommand, subject: command.name, failure: error, location: directory)
+        }
+        let status = execution.status ?? -1
+        let failure: String
+        if let summary = OperationRecord.summary(of: execution.output) {
+            failure = String(format: NSLocalizedString("退出码 %d\n%@", comment: ""), status, summary)
+        } else {
+            failure = String(format: NSLocalizedString("退出码 %d", comment: ""), status)
+        }
+        return OperationRecord(kind: .customCommand, subject: command.name, failure: failure, location: directory)
+    }
+
+    static func silentOutcome(for command: DeveloperCommand, execution: CommandExecution) -> SilentOutcome {
+        if execution.cancelled { return .cancelled }
+        if execution.error == nil, execution.status == 0 {
+            return .success(String(format: NSLocalizedString("「%@」已完成", comment: ""), command.name))
+        }
+        if execution.error == nil, let status = execution.status {
+            return .failure(String(format: NSLocalizedString("「%@」执行失败（退出码 %d）", comment: ""), command.name, status))
+        }
+        return .failure(String(format: NSLocalizedString("「%@」执行失败", comment: ""), command.name))
+    }
 
     func run(_ command: DeveloperCommand, items: [URL], directory: URL) {
         SharedConfig.shared.reload()
@@ -130,9 +168,14 @@ final class CustomCommandController: NSObject, NSWindowDelegate {
             return
         }
         let execution = CommandExecution()
+        let taskId = UUID()
+        if command.isSilent {
+            silentExecutions[taskId] = execution
+        }
         guard FinderRightService.runGuarded(on: .global(qos: .userInitiated), work: {
             do {
                 let result = try execution.runner.run(script: command.script, items: items, directory: directory) { output, truncated in
+                    guard !command.isSilent else { return }
                     DispatchQueue.main.async {
                         execution.output = output
                         execution.truncated = truncated
@@ -144,19 +187,55 @@ final class CustomCommandController: NSObject, NSWindowDelegate {
                     execution.status = result.status
                     execution.cancelled = result.cancelled
                     execution.isRunning = false
+                    RecentOperations.shared.record(Self.historyRecord(for: command, execution: execution, directory: directory))
+                    if command.isSilent {
+                        self.finishSilent(taskId: taskId, command: command, execution: execution, directory: directory)
+                    }
                 }
             } catch {
                 DispatchQueue.main.async {
                     execution.error = error.localizedDescription
                     execution.isRunning = false
+                    RecentOperations.shared.record(Self.historyRecord(for: command, execution: execution, directory: directory))
+                    if command.isSilent {
+                        self.finishSilent(taskId: taskId, command: command, execution: execution, directory: directory)
+                    }
                 }
             }
-        }) else { FinderRightService.reportExitInProgress(); return }
+        }) else {
+            silentExecutions.removeValue(forKey: taskId)
+            FinderRightService.reportExitInProgress()
+            return
+        }
 
+        if !command.isSilent {
+            presentWindow(title: command.name, execution: execution, directory: directory)
+        }
+    }
+
+    private func finishSilent(taskId: UUID, command: DeveloperCommand, execution: CommandExecution, directory: URL) {
+        silentExecutions.removeValue(forKey: taskId)
+        switch Self.silentOutcome(for: command, execution: execution) {
+        case .cancelled:
+            break
+        case .success(let message):
+            ClipboardToast.show(message: message, style: .success)
+        case .failure(let message):
+            ClipboardToast.show(
+                message: message,
+                style: .failure,
+                actionTitle: NSLocalizedString("查看输出", comment: "")
+            ) { [weak self] in
+                self?.presentWindow(title: command.name, execution: execution, directory: directory)
+            }
+        }
+    }
+
+    private func presentWindow(title: String, execution: CommandExecution, directory: URL) {
         let window = FRTransientPanel(
             contentRect: NSRect(x: 0, y: 0, width: 700, height: 450),
             minSize: CGSize(width: 540, height: 340))
-        window.title = command.name
+        window.title = title
         window.delegate = self
         window.contentView = NSHostingView(rootView: CommandOutputView(execution: execution, directory: directory))
         windows[UUID()] = (window, execution)
@@ -166,6 +245,7 @@ final class CustomCommandController: NSObject, NSWindowDelegate {
 
     func cancelAll() {
         for entry in windows.values { entry.execution.stop() }
+        for execution in silentExecutions.values { execution.stop() }
     }
 
     func windowWillClose(_ notification: Notification) {
