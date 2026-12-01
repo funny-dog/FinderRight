@@ -28,6 +28,12 @@ final class FileComparisonModel: ObservableObject {
         reload()
     }
 
+    func swapFiles() {
+        guard leftURL != nil || rightURL != nil else { return }
+        swap(&leftURL, &rightURL)
+        reload()
+    }
+
     func removeFile(onLeft: Bool) {
         cancel()
         if onLeft { leftURL = nil; left = nil; leftError = nil }
@@ -100,8 +106,12 @@ struct FileComparisonView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: model.hasPair ? 10 : 16) {
+            HStack(spacing: model.hasPair ? 6 : 10) {
                 fileSlot(onLeft: true)
+                FRIconButton(systemName: "arrow.left.arrow.right", help: "交换左右文件") {
+                    model.swapFiles()
+                }
+                .disabled(model.leftURL == nil && model.rightURL == nil)
                 fileSlot(onLeft: false)
             }
             .padding(model.hasPair ? 12 : 18)

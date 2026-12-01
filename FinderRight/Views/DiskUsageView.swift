@@ -6,6 +6,7 @@ import FinderRightKit
 
 final class DiskUsageModel: ObservableObject {
     @Published private(set) var targetURL: URL?
+    @Published private(set) var history: [URL] = []
     @Published private(set) var breakdown: DiskUsageBreakdown?
     @Published private(set) var volumeInfo: String?
     @Published private(set) var volumeUsageRatio: Double?
@@ -14,6 +15,8 @@ final class DiskUsageModel: ObservableObject {
     @Published var copiedFeedback: Bool = false
     @Published private(set) var hasExternalChanges: Bool = false
 
+    var canGoBack: Bool { !history.isEmpty }
+
     private let queue = DispatchQueue(label: "com.finderright.app.disk-usage-scan", qos: .userInitiated)
     private let watcherQueue = DispatchQueue(label: "com.finderright.app.disk-usage-watch", qos: .utility)
     private var watcher: SubtreeWatcher?
@@ -21,6 +24,23 @@ final class DiskUsageModel: ObservableObject {
     private var scanOperation: BlockOperation?
 
     func open(at url: URL) {
+        history.removeAll()
+        navigate(to: url)
+    }
+
+    func enterDirectory(_ url: URL) {
+        if let current = targetURL {
+            history.append(current)
+        }
+        navigate(to: url)
+    }
+
+    func goBack() {
+        guard let previous = history.popLast() else { return }
+        navigate(to: previous)
+    }
+
+    private func navigate(to url: URL) {
         targetURL = url
         breakdown = nil
         error = nil
@@ -119,6 +139,7 @@ final class DiskUsageModel: ObservableObject {
         scanOperation = nil
         watcher?.stop()
         watcher = nil
+        history.removeAll()
         hasExternalChanges = false
         isLoading = false
     }
@@ -150,6 +171,16 @@ struct DiskUsageView: View {
     private var headerBar: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .center, spacing: 12) {
+                if model.canGoBack {
+                    Button(action: { model.goBack() }) {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 12, weight: .semibold))
+                    }
+                    .buttonStyle(.frSecondary)
+                    .keyboardShortcut("[", modifiers: .command)
+                    .help(NSLocalizedString("返回上一级 (⌘[)", comment: ""))
+                }
+
                 FRIconChip(systemName: "internaldrive.fill", size: 34)
 
                 VStack(alignment: .leading, spacing: 2) {
@@ -304,7 +335,9 @@ struct DiskUsageView: View {
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(items) { item in
-                        DiskUsageRow(item: item)
+                        DiskUsageRow(item: item, onDrillDown: item.isDirectory ? {
+                            model.enterDirectory(URL(fileURLWithPath: item.path, isDirectory: true))
+                        } : nil)
                         FRDivider().padding(.leading, 40)
                     }
                 }
@@ -342,49 +375,62 @@ struct DiskUsageView: View {
 
 private struct DiskUsageRow: View {
     let item: DiskUsageItem
+    var onDrillDown: (() -> Void)? = nil
     @FRState private var isHovered = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: item.isDirectory ? "folder.fill" : fileSymbol(for: item.name))
-                .font(.system(size: 14))
-                .foregroundColor(item.isDirectory ? FRTheme.accentText : FRTheme.mute)
-                .frame(width: 18)
+            HStack(spacing: 10) {
+                Image(systemName: item.isDirectory ? "folder.fill" : fileSymbol(for: item.name))
+                    .font(.system(size: 14))
+                    .foregroundColor(item.isDirectory ? FRTheme.accentText : FRTheme.mute)
+                    .frame(width: 18)
 
-            Text(item.name)
-                .font(.system(size: 12.5))
-                .foregroundColor(FRTheme.text)
-                .lineLimit(1)
-                .truncationMode(.middle)
+                Text(item.name)
+                    .font(.system(size: 12.5))
+                    .foregroundColor(FRTheme.text)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
 
-            Spacer(minLength: 8)
-
-            // 进度占比条与百分比
-            HStack(spacing: 6) {
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        RoundedRectangle(cornerRadius: 2)
-                            .fill(FRTheme.segmentedTrack)
-                        RoundedRectangle(cornerRadius: 2)
-                            .fill(FRTheme.accentFill(for: colorScheme))
-                            .frame(width: max(1, geo.size.width * CGFloat(item.percentage)))
-                    }
+                if item.isDirectory {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(FRTheme.mute.opacity(isHovered ? 0.9 : 0.45))
                 }
-                .frame(width: 60, height: 6)
 
-                Text(String(format: "%.1f%%", item.percentage * 100))
-                    .font(.system(size: 11.5, design: .monospaced))
-                    .foregroundColor(FRTheme.mute)
-                    .frame(width: 46, alignment: .trailing)
+                Spacer(minLength: 8)
+
+                // 进度占比条与百分比
+                HStack(spacing: 6) {
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            RoundedRectangle(cornerRadius: 2)
+                                .fill(FRTheme.segmentedTrack)
+                            RoundedRectangle(cornerRadius: 2)
+                                .fill(FRTheme.accentFill(for: colorScheme))
+                                .frame(width: max(1, geo.size.width * CGFloat(item.percentage)))
+                        }
+                    }
+                    .frame(width: 60, height: 6)
+
+                    Text(String(format: "%.1f%%", item.percentage * 100))
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundColor(FRTheme.mute)
+                        .frame(width: 46, alignment: .trailing)
+                }
+                .frame(width: 118, alignment: .trailing)
+
+                Text(item.formattedSize)
+                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                    .foregroundColor(FRTheme.text)
+                    .frame(width: 75, alignment: .trailing)
             }
-            .frame(width: 118, alignment: .trailing)
-
-            Text(item.formattedSize)
-                .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                .foregroundColor(FRTheme.text)
-                .frame(width: 75, alignment: .trailing)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                onDrillDown?()
+            }
 
             FRIconButton(systemName: "arrow.up.forward.app", help: "在访达中定位") {
                 revealInFinder(path: item.path)

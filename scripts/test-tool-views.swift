@@ -169,9 +169,20 @@ struct ToolViewChecks {
         waitUntil(timeout: 5) { !model.isLoading }
 
         precondition(model.error == nil, "有效目录磁盘统计不应报错")
+        precondition(!model.canGoBack, "初始根目录不应显示返回上一级")
         precondition(model.breakdown?.items.count == 2, "应包含 2 个直接子项")
         precondition(model.volumeInfo != nil, "应读取到卷容量信息")
         precondition(FinderRightService.recordedBreakdowns >= 1, "应回填磁盘缓存")
+
+        model.enterDirectory(sub)
+        waitUntil(timeout: 5) { !model.isLoading }
+        precondition(model.canGoBack && model.targetURL == sub, "进入子目录后应记录上一级")
+        precondition(model.breakdown?.items.count == 1, "子目录应包含 1 个子项")
+
+        model.goBack()
+        waitUntil(timeout: 5) { !model.isLoading }
+        precondition(!model.canGoBack && model.targetURL == dir, "返回上一级后应回到根目录")
+        precondition(model.breakdown?.items.count == 2, "回到根目录应恢复 2 个子项")
 
         SubtreeWatcher.latest?.simulateChange(path: dir.path)
         waitUntil(timeout: 2) { model.hasExternalChanges }

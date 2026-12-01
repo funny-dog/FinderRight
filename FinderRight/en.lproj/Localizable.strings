@@ -1339,3 +1339,5 @@
 "无法通过所选编辑器打开" = "Unable to open with the selected editor";
 "删除记录" = "Delete Item";
 "清空剪贴板" = "Clear Clipboard";
+"返回上一级 (⌘[)" = "Back to Parent Folder (⌘[)";
+"交换左右文件" = "Swap Files";
