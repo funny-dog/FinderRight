@@ -59,6 +59,17 @@ enum ClipboardPreviewLoader {
         return detail
     }
 
+    static func evict(id: UUID) {
+        let key = id as NSUUID
+        thumbCache.removeObject(forKey: key)
+        detailCache.removeObject(forKey: key)
+    }
+
+    static func evictAll() {
+        thumbCache.removeAllObjects()
+        detailCache.removeAllObjects()
+    }
+
     static func abbreviateHome(_ path: String) -> String {
         let home = IPCBridge.realUserHomeDirectory.path
         if path == home { return "~" }

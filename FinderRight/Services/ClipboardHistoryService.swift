@@ -120,11 +120,21 @@ final class ClipboardHistoryService: ObservableObject {
     func clear() {
         store.clear()
         items = []
+        ClipboardPreviewLoader.evictAll()
         cleanupAllTemporaryFiles()
         let persistence = self.persistence
         ioQueue.async {
             persistence.clear()
         }
+    }
+
+    func removeItem(id: UUID) {
+        guard store.items.contains(where: { $0.id == id }) else { return }
+        store.remove(id: id)
+        items = store.items
+        persistSnapshot()
+        ClipboardPreviewLoader.evict(id: id)
+        try? FileManager.default.removeItem(at: temporaryFileURL(forItemId: id))
     }
 
     /// 退出前停止轮询并等待在途写盘完成，保留持久化历史并清理拖拽临时文件。

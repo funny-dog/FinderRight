@@ -516,6 +516,29 @@ enum RegressionTests {
                 URL(fileURLWithPath: localA.path),
             ], excludingDirectory: excludedDir)
             try assertEqual(normalized, [localA.standardizedFileURL, localB.standardizedFileURL], "应保留本地文件并排除临时拖拽目录且保留同前缀兄弟目录")
+
+            // 键盘上下导航与删除后焦点计算
+            var navStore = ClipboardHistoryStore(limit: 5)
+            let navA = UUID()
+            let navB = UUID()
+            let navC = UUID()
+            navStore.record(.text("C"), id: navC, now: Date(timeIntervalSince1970: 1))
+            navStore.record(.text("B"), id: navB, now: Date(timeIntervalSince1970: 2))
+            navStore.record(.text("A"), id: navA, now: Date(timeIntervalSince1970: 3))
+            try assertEqual(ClipboardHistoryStore.adjacentItemId(in: [], currentId: navA, movingDown: true), nil)
+            try assertEqual(ClipboardHistoryStore.adjacentItemId(in: navStore.items, currentId: nil, movingDown: true), navA)
+            try assertEqual(ClipboardHistoryStore.adjacentItemId(in: navStore.items, currentId: navA, movingDown: false), navA, "顶部上移应夹紧在首项")
+            try assertEqual(ClipboardHistoryStore.adjacentItemId(in: navStore.items, currentId: navA, movingDown: true), navB)
+            try assertEqual(ClipboardHistoryStore.adjacentItemId(in: navStore.items, currentId: navC, movingDown: true), navC, "底部下移应夹紧在末项")
+            try assertEqual(ClipboardHistoryStore.adjacentItemId(in: navStore.items, currentId: navC, movingDown: false), navB)
+
+            try assertEqual(ClipboardHistoryStore.nextSelectedIdAfterRemoval(in: navStore.items, removingId: navA), navB)
+            try assertEqual(ClipboardHistoryStore.nextSelectedIdAfterRemoval(in: navStore.items, removingId: navB), navC)
+            try assertEqual(ClipboardHistoryStore.nextSelectedIdAfterRemoval(in: navStore.items, removingId: navC), navB)
+            navStore.remove(id: navB)
+            try assertEqual(navStore.items.map(\.id), [navA, navC])
+            navStore.remove(id: navA)
+            try assertEqual(ClipboardHistoryStore.nextSelectedIdAfterRemoval(in: navStore.items, removingId: navC), nil)
         }
     }
 }

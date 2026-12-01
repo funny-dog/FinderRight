@@ -8,14 +8,16 @@ final class ClipboardHistoryController: NSObject, NSWindowDelegate {
     static let shared = ClipboardHistoryController()
     private var window: NSWindow?
     private var sizeBeforeExpand: NSSize?
+    private let viewState = ClipboardViewState()
 
     private static let compactSize = CGSize(width: 300, height: 360)
     private static let expandedSize = CGSize(width: 740, height: 480)
-    private static let compactMinSize = CGSize(width: 240, height: 240)
+    private static let compactMinSize = CGSize(width: 268, height: 240)
     private static let expandedMinSize = CGSize(width: 560, height: 380)
 
     func show() {
         guard ClipboardHistoryService.shared.isEnabled else { return }
+        viewState.selectedId = ClipboardHistoryService.shared.items.first?.id
         let showDetails = ClipboardHistoryService.shared.showDetails
         if window == nil {
             let initialSize = showDetails ? Self.expandedSize : Self.compactSize
@@ -31,13 +33,15 @@ final class ClipboardHistoryController: NSObject, NSWindowDelegate {
             panel.standardWindowButton(.miniaturizeButton)?.isHidden = true
             panel.standardWindowButton(.zoomButton)?.isHidden = true
             panel.delegate = self
+            panel.onKeyDown = { [weak self] event in
+                self?.handleKeyDown(event) ?? false
+            }
 
-            let dropState = ClipboardDropState()
-            let container = ClipboardDropContainerView(dropState: dropState)
+            let container = ClipboardDropContainerView(dropState: viewState)
             container.onDropFiles = { urls in
                 ClipboardHistoryService.shared.recordDroppedFiles(urls)
             }
-            let hostingView = NSHostingView(rootView: ClipboardHistoryView(dropState: dropState))
+            let hostingView = NSHostingView(rootView: ClipboardHistoryView(viewState: viewState))
             hostingView.translatesAutoresizingMaskIntoConstraints = false
             container.addSubview(hostingView)
             NSLayoutConstraint.activate([
@@ -132,6 +136,35 @@ final class ClipboardHistoryController: NSObject, NSWindowDelegate {
         window = nil
     }
 
+    private func handleKeyDown(_ event: NSEvent) -> Bool {
+        let mods = event.modifierFlags.intersection([.command, .option, .control])
+        let service = ClipboardHistoryService.shared
+        guard !service.items.isEmpty else { return false }
+        let active = viewState.selectedId.flatMap { id in service.items.first { $0.id == id } } ?? service.items[0]
+
+        if event.keyCode == 126 && mods.isEmpty { // ↑
+            viewState.selectedId = ClipboardHistoryStore.adjacentItemId(in: service.items, currentId: active.id, movingDown: false)
+            return true
+        }
+        if event.keyCode == 125 && mods.isEmpty { // ↓
+            viewState.selectedId = ClipboardHistoryStore.adjacentItemId(in: service.items, currentId: active.id, movingDown: true)
+            return true
+        }
+        if (event.keyCode == 36 || event.keyCode == 76) && mods.isEmpty { // Return / Enter
+            if service.copyItem(active), !service.isPinned {
+                close()
+            }
+            return true
+        }
+        if (event.keyCode == 51 || event.keyCode == 117) && (mods.isEmpty || mods == .command) { // Delete / ⌘Delete
+            let nextId = ClipboardHistoryStore.nextSelectedIdAfterRemoval(in: service.items, removingId: active.id)
+            service.removeItem(id: active.id)
+            viewState.selectedId = nextId
+            return true
+        }
+        return false
+    }
+
     private func installHeaderDragBar(in window: NSWindow) {
         guard let content = window.contentView else { return }
         let bar = ClipboardWindowDragBar()
@@ -140,7 +173,7 @@ final class ClipboardHistoryController: NSObject, NSWindowDelegate {
         NSLayoutConstraint.activate([
             bar.topAnchor.constraint(equalTo: content.topAnchor),
             bar.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 38),
-            bar.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -164),
+            bar.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -196),
             bar.heightAnchor.constraint(equalToConstant: 40),
         ])
     }

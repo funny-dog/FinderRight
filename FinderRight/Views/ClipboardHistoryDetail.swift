@@ -9,6 +9,8 @@ struct ClipboardHistoryRow: View {
     let isSelected: Bool
     let onHoverSelect: () -> Void
     let onCopy: () -> Void
+    let onDelete: () -> Void
+    let onClearAll: () -> Void
     let onDragEnded: () -> Void
     @FRState private var isHovered = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -32,29 +34,40 @@ struct ClipboardHistoryRow: View {
     }
 
     var body: some View {
-        HStack(spacing: 10) {
-            rowIcon
-            Text(verbatim: rowTitle)
-                .font(.system(size: 13))
-                .foregroundColor(FRTheme.text)
-                .lineLimit(1)
-                .truncationMode(.tail)
-            Spacer(minLength: 0)
+        HStack(spacing: 4) {
+            HStack(spacing: 10) {
+                rowIcon
+                Text(verbatim: rowTitle)
+                    .font(.system(size: 13))
+                    .foregroundColor(FRTheme.text)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, 7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .overlay {
+                ClipboardItemDragView(
+                    item: item,
+                    onCopy: onCopy,
+                    onDelete: onDelete,
+                    onClearAll: onClearAll,
+                    onDragEnded: onDragEnded
+                )
+            }
+
+            if isHovered || isSelected {
+                FRIconButton(systemName: "xmark", help: "删除记录", isDestructive: true, action: onDelete)
+            }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 7)
+        .padding(.leading, 8)
+        .padding(.trailing, 6)
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(isSelected ? FRTheme.selection : (isHovered ? FRTheme.hover : Color.clear))
         )
         .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay {
-            ClipboardItemDragView(
-                item: item,
-                onCopy: onCopy,
-                onDragEnded: onDragEnded
-            )
-        }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovered)
         .onHover { hovering in
             isHovered = hovering

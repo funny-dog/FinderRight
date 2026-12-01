@@ -5,18 +5,19 @@ import FinderRightKit
 
 // MARK: - 主视图
 
-final class ClipboardDropState: ObservableObject {
+final class ClipboardViewState: ObservableObject {
     @Published var isTargeted = false
+    @Published var selectedId: UUID? = nil
 }
 
 struct ClipboardHistoryView: View {
     @ObservedObject private var service = ClipboardHistoryService.shared
-    @ObservedObject var dropState: ClipboardDropState
-    @FRState private var selectedId: UUID? = nil
+    @ObservedObject var viewState: ClipboardViewState
     @AppStorage(FRThemeID.storageKey) private var themeRaw = FRThemeID.midnight.rawValue
 
     private var activeItem: ClipboardItem? {
-        if let selectedId, let matched = service.items.first(where: { $0.id == selectedId }) {
+        if let selectedId = viewState.selectedId,
+           let matched = service.items.first(where: { $0.id == selectedId }) {
             return matched
         }
         return service.items.first
@@ -28,10 +29,10 @@ struct ClipboardHistoryView: View {
             FRDivider()
             contentArea
         }
-        .frame(minWidth: service.showDetails ? 560 : 240, minHeight: service.showDetails ? 340 : 240)
+        .frame(minWidth: service.showDetails ? 560 : 268, minHeight: service.showDetails ? 340 : 240)
         .frWindowBackground()
         .overlay {
-            if dropState.isTargeted {
+            if viewState.isTargeted {
                 ZStack {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .fill(FRTheme.selection.opacity(0.85))
@@ -53,19 +54,19 @@ struct ClipboardHistoryView: View {
         .ignoresSafeArea()
         .id(themeRaw)
         .onAppear {
-            if selectedId == nil {
-                selectedId = service.items.first?.id
+            if viewState.selectedId == nil {
+                viewState.selectedId = service.items.first?.id
             }
         }
         .onChange(of: service.items.map(\.id)) { ids in
-            if let first = ids.first, selectedId == nil || !ids.contains(selectedId!) {
-                selectedId = first
-            } else if let first = ids.first, selectedId != first {
+            if let first = ids.first, viewState.selectedId == nil || !ids.contains(viewState.selectedId!) {
+                viewState.selectedId = first
+            } else if let first = ids.first, viewState.selectedId != first {
                 // 新复制的记录出现在顶部时同步更新详情预览
-                selectedId = first
+                viewState.selectedId = first
             }
             if ids.isEmpty {
-                selectedId = nil
+                viewState.selectedId = nil
             }
         }
     }
@@ -92,6 +93,12 @@ struct ClipboardHistoryView: View {
             }
             .controlSize(.small)
             .help("记录条数")
+
+            FRIconButton(systemName: "trash", help: "清空剪贴板", isDestructive: true) {
+                viewState.selectedId = nil
+                service.clear()
+            }
+            .disabled(service.items.isEmpty)
 
             headerIconButton(
                 systemName: "sidebar.right",
@@ -175,32 +182,46 @@ struct ClipboardHistoryView: View {
     }
 
     private var listColumn: some View {
-        ScrollView {
-            LazyVStack(spacing: 2) {
-                ForEach(service.items) { item in
-                    ClipboardHistoryRow(
-                        item: item,
-                        isSelected: service.showDetails && activeItem?.id == item.id,
-                        onHoverSelect: {
-                            if service.showDetails {
-                                selectedId = item.id
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 2) {
+                    ForEach(service.items) { item in
+                        ClipboardHistoryRow(
+                            item: item,
+                            isSelected: activeItem?.id == item.id,
+                            onHoverSelect: {
+                                viewState.selectedId = item.id
+                            },
+                            onCopy: {
+                                if service.copyItem(item), !service.isPinned {
+                                    ClipboardHistoryController.shared.close()
+                                }
+                            },
+                            onDelete: {
+                                let nextId = ClipboardHistoryStore.nextSelectedIdAfterRemoval(in: service.items, removingId: item.id)
+                                service.removeItem(id: item.id)
+                                viewState.selectedId = nextId
+                            },
+                            onClearAll: {
+                                viewState.selectedId = nil
+                                service.clear()
+                            },
+                            onDragEnded: {
+                                if !service.isPinned {
+                                    ClipboardHistoryController.shared.close()
+                                }
                             }
-                        },
-                        onCopy: {
-                            if service.copyItem(item), !service.isPinned {
-                                ClipboardHistoryController.shared.close()
-                            }
-                        },
-                        onDragEnded: {
-                            if !service.isPinned {
-                                ClipboardHistoryController.shared.close()
-                            }
-                        }
-                    )
+                        )
+                        .id(item.id)
+                    }
                 }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
+            .onChange(of: viewState.selectedId) { id in
+                guard let id else { return }
+                proxy.scrollTo(id)
+            }
         }
     }
 }

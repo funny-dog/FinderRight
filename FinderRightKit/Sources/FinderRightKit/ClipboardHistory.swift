@@ -107,6 +107,27 @@ public struct ClipboardHistoryStore: Equatable {
         items.removeAll()
     }
 
+    /// 键盘上下切换条目：未选中或当前项不存在时落回首项，到达首尾时夹紧不越界。
+    public static func adjacentItemId(in items: [ClipboardItem], currentId: UUID?, movingDown: Bool) -> UUID? {
+        guard !items.isEmpty else { return nil }
+        guard let currentId, let index = items.firstIndex(where: { $0.id == currentId }) else {
+            return items[0].id
+        }
+        let nextIndex = movingDown ? min(items.count - 1, index + 1) : max(0, index - 1)
+        return items[nextIndex].id
+    }
+
+    /// 删除指定条目后应选中的下一项：优先同位置后继，末尾被删则退回前驱，仅剩一项被删则为 nil。
+    public static func nextSelectedIdAfterRemoval(in itemsBeforeRemoval: [ClipboardItem], removingId: UUID) -> UUID? {
+        guard let index = itemsBeforeRemoval.firstIndex(where: { $0.id == removingId }) else {
+            return itemsBeforeRemoval.first?.id
+        }
+        guard itemsBeforeRemoval.count > 1 else { return nil }
+        return index + 1 < itemsBeforeRemoval.count
+            ? itemsBeforeRemoval[index + 1].id
+            : itemsBeforeRemoval[index - 1].id
+    }
+
     /// 过滤并去重拖入的本地文件 URL（保留原顺序，排除指定目录及其子路径）。
     public static func normalizedFileURLs(_ urls: [URL], excludingDirectory: URL? = nil) -> [URL] {
         let excludedPath = excludingDirectory?.standardizedFileURL.path

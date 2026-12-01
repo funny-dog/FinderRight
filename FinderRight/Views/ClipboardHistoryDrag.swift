@@ -7,12 +7,16 @@ import FinderRightKit
 struct ClipboardItemDragView: NSViewRepresentable {
     let item: ClipboardItem
     let onCopy: () -> Void
+    let onDelete: () -> Void
+    let onClearAll: () -> Void
     let onDragEnded: () -> Void
 
     func makeNSView(context: Context) -> ClipboardDragNSView {
         let view = ClipboardDragNSView()
         view.item = item
         view.onCopy = onCopy
+        view.onDelete = onDelete
+        view.onClearAll = onClearAll
         view.onDragEnded = onDragEnded
         return view
     }
@@ -20,6 +24,8 @@ struct ClipboardItemDragView: NSViewRepresentable {
     func updateNSView(_ nsView: ClipboardDragNSView, context: Context) {
         nsView.item = item
         nsView.onCopy = onCopy
+        nsView.onDelete = onDelete
+        nsView.onClearAll = onClearAll
         nsView.onDragEnded = onDragEnded
     }
 }
@@ -27,6 +33,8 @@ struct ClipboardItemDragView: NSViewRepresentable {
 final class ClipboardDragNSView: NSView, NSDraggingSource {
     var item: ClipboardItem?
     var onCopy: (() -> Void)?
+    var onDelete: (() -> Void)?
+    var onClearAll: (() -> Void)?
     var onDragEnded: (() -> Void)?
 
     private var mouseDownEvent: NSEvent?
@@ -66,6 +74,28 @@ final class ClipboardDragNSView: NSView, NSDraggingSource {
             onCopy?()
         }
     }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = NSMenu()
+        let copyItem = NSMenuItem(title: NSLocalizedString("复制", comment: ""), action: #selector(handleContextCopy), keyEquivalent: "")
+        copyItem.target = self
+        menu.addItem(copyItem)
+
+        let deleteItem = NSMenuItem(title: NSLocalizedString("删除记录", comment: ""), action: #selector(handleContextDelete), keyEquivalent: "")
+        deleteItem.target = self
+        menu.addItem(deleteItem)
+
+        menu.addItem(.separator())
+
+        let clearItem = NSMenuItem(title: NSLocalizedString("清空剪贴板", comment: ""), action: #selector(handleContextClearAll), keyEquivalent: "")
+        clearItem.target = self
+        menu.addItem(clearItem)
+        return menu
+    }
+
+    @objc private func handleContextCopy() { onCopy?() }
+    @objc private func handleContextDelete() { onDelete?() }
+    @objc private func handleContextClearAll() { onClearAll?() }
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
         [.copy, .generic]
@@ -125,6 +155,15 @@ final class ClipboardDragNSView: NSView, NSDraggingSource {
 // MARK: - 一体化面板与拖动条
 
 final class ClipboardPanel: FRTransientPanel {
+    var onKeyDown: ((NSEvent) -> Bool)?
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, onKeyDown?(event) == true {
+            return
+        }
+        super.sendEvent(event)
+    }
+
     override func cancelOperation(_ sender: Any?) {
         close()
     }
@@ -140,10 +179,10 @@ final class ClipboardWindowDragBar: NSView {
 }
 
 final class ClipboardDropContainerView: NSView {
-    private let dropState: ClipboardDropState
+    private let dropState: ClipboardViewState
     var onDropFiles: (([URL]) -> Bool)?
 
-    init(dropState: ClipboardDropState) {
+    init(dropState: ClipboardViewState) {
         self.dropState = dropState
         super.init(frame: .zero)
         registerForDraggedTypes([.fileURL, ClipboardFileContent.filenamesPasteboardType])
