@@ -45,6 +45,17 @@ public enum ChangelogCatalog {
 
     public static let entries: [ChangelogRelease] = [
         ChangelogRelease(
+            version: "1.14.2",
+            date: "2026-12-02",
+            items: [
+                ChangelogEntry(type: .feature, textKey: "自定义命令新增常用预设模板，支持自选图标与配色（默认跟随主题），并支持开启「静默运行」（后台执行轻提示、失败可查看输出）及记入操作历史"),
+                ChangelogEntry(type: .improvement, textKey: "轻量剪贴板支持键盘上下切换、回车复制、Delete 删除，并新增单条删除与一键清空操作"),
+                ChangelogEntry(type: .improvement, textKey: "磁盘占用分析支持点击逐级进入子目录（⌘[ 返回上一级），文件比较新增一键交换左右文件"),
+                ChangelogEntry(type: .improvement, textKey: "瞬时快照截图支持双击选区直接复制，拖动选区时同步平移已绘制的画笔标注"),
+                ChangelogEntry(type: .fix, textKey: "补齐新建、剪切粘贴、移动复制、压缩与图片处理等操作失败或跳过时的轻提示反馈，并修复应用退出拦截时批量重命名窗口误关闭的问题")
+            ]
+        ),
+        ChangelogRelease(
             version: "1.14.1",
             date: "2026-11-30",
             items: [

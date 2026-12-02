@@ -1135,6 +1135,13 @@
 "正在粘贴，请完成后再清空剪切队列" = "Paste is in progress. Please wait until it finishes before clearing the cut queue.";
 "清空剪切队列失败：%@" = "Failed to clear cut queue: %@";
 
+/* v1.14.2 更新日志 */
+"自定义命令新增常用预设模板，支持自选图标与配色（默认跟随主题），并支持开启「静默运行」（后台执行轻提示、失败可查看输出）及记入操作历史" = "Added built-in presets, custom icons and colors (matching the theme by default), optional silent execution (background run with toast feedback and output inspection on failure), and Operation History logging for custom commands";
+"轻量剪贴板支持键盘上下切换、回车复制、Delete 删除，并新增单条删除与一键清空操作" = "Added Up/Down arrow navigation, Return to copy, Delete to remove, per-item delete, and one-click Clear All to Lightweight Clipboard";
+"磁盘占用分析支持点击逐级进入子目录（⌘[ 返回上一级），文件比较新增一键交换左右文件" = "Added subfolder drill-down (with ⌘[ to go back) in Disk Usage and a Swap Files button in File Comparison";
+"瞬时快照截图支持双击选区直接复制，拖动选区时同步平移已绘制的画笔标注" = "Added double-click on selection to copy in instant snapshots, and kept brush annotations aligned when dragging the selection";
+"补齐新建、剪切粘贴、移动复制、压缩与图片处理等操作失败或跳过时的轻提示反馈，并修复应用退出拦截时批量重命名窗口误关闭的问题" = "Added toast feedback when file operations (New File, Cut/Paste, Move/Copy, Compress, Image Tools, Terminal/Editor) fail or are skipped, and prevented Batch Rename from closing prematurely when app termination is in progress";
+
 /* v1.14.1 更新日志 */
 "新增「极光」与「晚霞」两套渐变主题（共 9 套主题），为窗口背景、侧边栏、主按钮、开关与进度条提供柔和渐变质感" = "Added Aurora and Horizon gradient themes (9 themes total), bringing subtle gradients to window backgrounds, sidebars, primary buttons, switches, and progress bars";
 "修复设置窗口与剪贴板等工具窗口同时打开时的联动关闭与焦点归还问题：关闭工具窗口不再带关设置窗，关闭设置窗后未关闭的工具窗留在最前，置顶剪贴板不再干扰其他窗口焦点归还" = "Fixed window closing and focus restoration when Settings and tool panels are open together: closing a tool panel no longer closes Settings, remaining tool panels stay in front when Settings closes, and a pinned Clipboard window no longer interferes with focus restoration";

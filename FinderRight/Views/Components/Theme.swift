@@ -71,9 +71,23 @@ enum FRTheme {
         return AnyShapeStyle(theme.map { dynamic($0.palette.accent) } ?? accent)
     }
 
+    /// 强调文字 / 图标前景：渐变主题返回双色线性渐变，纯色主题回退 accentText
+    static func accentTextFill(of theme: FRThemeID? = nil, for colorScheme: ColorScheme) -> AnyShapeStyle {
+        let resolved = theme ?? .current
+        if let gradient = resolved.palette.accentGradient {
+            return AnyShapeStyle(LinearGradient(
+                colors: [gradient.start.color(for: colorScheme), gradient.end.color(for: colorScheme)],
+                startPoint: .leading,
+                endPoint: .trailing
+            ))
+        }
+        return AnyShapeStyle(theme.map { dynamic($0.palette.accentText) } ?? accentText)
+    }
+
     /// 选中底色填充：渐变主题返回低透明度双色渐变，纯色主题回退 selection
-    static func selectionFill(for colorScheme: ColorScheme) -> AnyShapeStyle {
-        if let gradient = FRThemeID.current.palette.accentGradient {
+    static func selectionFill(of theme: FRThemeID? = nil, for colorScheme: ColorScheme) -> AnyShapeStyle {
+        let resolved = theme ?? .current
+        if let gradient = resolved.palette.accentGradient {
             let alpha = colorScheme == .dark ? 0.19 : 0.13
             return AnyShapeStyle(LinearGradient(
                 colors: [
@@ -84,7 +98,7 @@ enum FRTheme {
                 endPoint: .trailing
             ))
         }
-        return AnyShapeStyle(selection)
+        return AnyShapeStyle(theme.map { dynamic($0.palette.selection) } ?? selection)
     }
 
     private static func themed(_ key: KeyPath<FRPalette, FRColorPair>) -> Color {
@@ -608,10 +622,26 @@ struct FRPicker<Selection: Hashable, Content: View>: View {
 
 /// 主题色选择：一排可直接点选的色块（纯色与渐变主题之间以细竖线分隔），选中项外加一圈描边
 struct FRThemeSwatches: View {
-    @Binding var selection: FRThemeID
+    private let selected: FRThemeID?
+    private let showsCheckmark: Bool
+    private let onSelect: (FRThemeID) -> Void
     @FRState private var hovered: FRThemeID?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
+
+    init(selection: Binding<FRThemeID>) {
+        self.selected = selection.wrappedValue
+        self.showsCheckmark = false
+        self.onSelect = { selection.wrappedValue = $0 }
+    }
+
+    init(optionalSelection: Binding<FRThemeID?>) {
+        self.selected = optionalSelection.wrappedValue
+        self.showsCheckmark = true
+        self.onSelect = { theme in
+            optionalSelection.wrappedValue = (optionalSelection.wrappedValue == theme) ? nil : theme
+        }
+    }
 
     private var solidThemes: [FRThemeID] {
         FRThemeID.allCases.filter { !$0.isGradient }
@@ -640,23 +670,30 @@ struct FRThemeSwatches: View {
 
     @ViewBuilder
     private func swatchButton(_ theme: FRThemeID) -> some View {
-        let isSelected = selection == theme
+        let isSelected = selected == theme
         let isHovered = hovered == theme
         Button {
-            selection = theme
+            onSelect(theme)
         } label: {
-            Circle()
-                .fill(FRTheme.accentFill(of: theme, for: colorScheme, startPoint: .topLeading, endPoint: .bottomTrailing))
-                .overlay(Circle().strokeBorder(FRTheme.border, lineWidth: 1))
-                .frame(width: 18, height: 18)
-                .padding(3)
-                .overlay(
-                    Circle().strokeBorder(
-                        isSelected ? FRTheme.text.opacity(0.6) : (isHovered ? FRTheme.text.opacity(0.28) : Color.clear),
-                        lineWidth: 1.5
-                    )
+            ZStack {
+                Circle()
+                    .fill(FRTheme.accentFill(of: theme, for: colorScheme, startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .overlay(Circle().strokeBorder(FRTheme.border, lineWidth: 1))
+                    .frame(width: 18, height: 18)
+                if isSelected && showsCheckmark {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundColor(theme.palette.onAccent.color(for: colorScheme))
+                }
+            }
+            .padding(3)
+            .overlay(
+                Circle().strokeBorder(
+                    isSelected ? FRTheme.text.opacity(0.6) : (isHovered ? FRTheme.text.opacity(0.28) : Color.clear),
+                    lineWidth: 1.5
                 )
-                .contentShape(Circle())
+            )
+            .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .onHover { inside in
@@ -918,14 +955,16 @@ struct FRIconChip: View {
     let systemName: String
     var size: CGFloat = 30
     var style: Style = .accent
+    var theme: FRThemeID? = nil
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
         Image(systemName: systemName)
             .font(.system(size: size * 0.48, weight: .medium))
-            .foregroundColor(style == .accent ? FRTheme.accentText : FRTheme.text.opacity(0.76))
+            .foregroundStyle(style == .accent ? FRTheme.accentTextFill(of: theme, for: colorScheme) : AnyShapeStyle(FRTheme.text.opacity(0.76)))
             .frame(width: size, height: size)
-            .background(shape.fill(style == .accent ? FRTheme.selection : FRTheme.hover))
+            .background(shape.fill(style == .accent ? FRTheme.selectionFill(of: theme, for: colorScheme) : AnyShapeStyle(FRTheme.hover)))
             .overlay(
                 shape.strokeBorder(style == .subtle ? FRTheme.border : Color.clear, lineWidth: 0.5)
             )

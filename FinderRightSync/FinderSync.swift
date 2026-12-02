@@ -723,23 +723,16 @@ class FinderSync: FIFinderSync {
         item.toolTip = node.toolTip
 
         if let systemImage = node.systemImage {
-            if let themeColor = node.themeColor {
-                switch style {
-                case .none:
-                    item.image = nil
-                case .modern where !node.isExplicitTheme:
-                    item.image = Self.getSymbolImage(named: systemImage)
-                case .modern, .tinted, .tile:
+            switch style {
+            case .none:
+                item.image = nil
+            case .modern where node.themeColor == nil || !node.isExplicitTheme:
+                item.image = Self.getSymbolImage(named: systemImage)
+            case .modern, .tinted, .tile:
+                if let themeColor = node.themeColor {
                     item.image = MenuIconRenderer.image(symbol: systemImage, theme: themeColor, style: style)
-                }
-            } else {
-                switch style {
-                case .modern:
-                    item.image = Self.getSymbolImage(named: systemImage)
-                case .tinted, .tile:
+                } else {
                     item.image = MenuIconRenderer.image(symbol: systemImage, tint: node.tint, style: style)
-                case .none:
-                    item.image = nil
                 }
             }
         }

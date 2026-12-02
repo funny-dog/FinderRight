@@ -100,7 +100,7 @@ struct DeveloperToolsTab: View {
 
     private func commandRow(_ command: DeveloperCommand) -> some View {
         HStack(spacing: 12) {
-            CommandIconPreview(symbol: command.resolvedSymbol, theme: command.resolvedTheme)
+            FRIconChip(systemName: command.resolvedSymbol, theme: command.resolvedTheme)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(verbatim: command.name)
@@ -147,55 +147,6 @@ struct DeveloperToolsTab: View {
         order = updated
         SharedConfig.shared.developerMenuOrder = updated
         return true
-    }
-}
-
-private enum CommandThemeStyle {
-    static func foreground(palette: FRPalette, isDark: Bool) -> AnyShapeStyle {
-        if let gradient = palette.accentGradient {
-            let start = Color(nsColor: isDark ? gradient.start.dark : gradient.start.light)
-            let end = Color(nsColor: isDark ? gradient.end.dark : gradient.end.light)
-            return AnyShapeStyle(LinearGradient(colors: [start, end], startPoint: .leading, endPoint: .trailing))
-        }
-        return AnyShapeStyle(Color(nsColor: isDark ? palette.accentText.dark : palette.accentText.light))
-    }
-
-    static func background(palette: FRPalette, isDark: Bool) -> AnyShapeStyle {
-        if let gradient = palette.accentGradient {
-            let alpha = isDark ? 0.19 : 0.13
-            let start = Color(nsColor: isDark ? gradient.start.dark : gradient.start.light).opacity(alpha)
-            let end = Color(nsColor: isDark ? gradient.end.dark : gradient.end.light).opacity(alpha)
-            return AnyShapeStyle(LinearGradient(colors: [start, end], startPoint: .leading, endPoint: .trailing))
-        }
-        return AnyShapeStyle(Color(nsColor: isDark ? palette.selection.dark : palette.selection.light))
-    }
-
-    static func accent(palette: FRPalette, isDark: Bool) -> AnyShapeStyle {
-        if let gradient = palette.accentGradient {
-            let start = Color(nsColor: isDark ? gradient.start.dark : gradient.start.light)
-            let end = Color(nsColor: isDark ? gradient.end.dark : gradient.end.light)
-            return AnyShapeStyle(LinearGradient(colors: [start, end], startPoint: .topLeading, endPoint: .bottomTrailing))
-        }
-        return AnyShapeStyle(Color(nsColor: isDark ? palette.accent.dark : palette.accent.light))
-    }
-}
-
-private struct CommandIconPreview: View {
-    let symbol: String
-    let theme: FRThemeID
-    var size: CGFloat = 30
-    @Environment(\.colorScheme) private var colorScheme
-
-    private var isDark: Bool { colorScheme == .dark }
-
-    var body: some View {
-        let palette = theme.palette
-        let shape = RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
-        Image(systemName: symbol)
-            .font(.system(size: size * 0.48, weight: .medium))
-            .foregroundStyle(CommandThemeStyle.foreground(palette: palette, isDark: isDark))
-            .frame(width: size, height: size)
-            .background(shape.fill(CommandThemeStyle.background(palette: palette, isDark: isDark)))
     }
 }
 
@@ -290,7 +241,7 @@ private struct EditDeveloperCommandSheet: View {
                         showingIconPicker.toggle()
                     } label: {
                         HStack(spacing: 5) {
-                            CommandIconPreview(symbol: previewSymbol, theme: selectedTheme, size: 22)
+                            FRIconChip(systemName: previewSymbol, size: 22, theme: selectedTheme)
                             Image(systemName: "chevron.down")
                                 .font(.system(size: 9.5, weight: .semibold))
                                 .foregroundColor(FRTheme.mute)
@@ -359,22 +310,12 @@ private struct CommandIconPickerPopover: View {
     @Binding var color: String?
     @Environment(\.colorScheme) private var colorScheme
 
-    private var isDark: Bool { colorScheme == .dark }
-
     private var previewSymbol: String {
         symbol ?? DeveloperCommand.defaultSymbol
     }
 
     private var selectedTheme: FRThemeID {
         color.flatMap(FRThemeID.init(rawValue:)) ?? FRThemeID.current
-    }
-
-    private var solidThemes: [FRThemeID] {
-        FRThemeID.allCases.filter { !$0.isGradient }
-    }
-
-    private var gradientThemes: [FRThemeID] {
-        FRThemeID.allCases.filter { $0.isGradient }
     }
 
     private var symbolRows: [[String]] {
@@ -432,20 +373,10 @@ private struct CommandIconPickerPopover: View {
                         }
                     }
                 }
-                HStack(spacing: 6) {
-                    ForEach(solidThemes) { theme in
-                        colorSwatch(theme: theme)
-                    }
-                    if !gradientThemes.isEmpty {
-                        Rectangle()
-                            .fill(FRTheme.border)
-                            .frame(width: 1, height: 14)
-                            .padding(.horizontal, 2)
-                        ForEach(gradientThemes) { theme in
-                            colorSwatch(theme: theme)
-                        }
-                    }
-                }
+                FRThemeSwatches(optionalSelection: Binding(
+                    get: { color.flatMap(FRThemeID.init(rawValue:)) },
+                    set: { color = $0?.rawValue }
+                ))
             }
         }
         .padding(14)
@@ -454,40 +385,14 @@ private struct CommandIconPickerPopover: View {
     }
 
     private var symbolForegroundStyle: AnyShapeStyle {
-        CommandThemeStyle.foreground(palette: selectedTheme.palette, isDark: isDark)
+        FRTheme.accentTextFill(of: selectedTheme, for: colorScheme)
     }
 
     private var symbolFillStyle: AnyShapeStyle {
-        CommandThemeStyle.background(palette: selectedTheme.palette, isDark: isDark)
+        FRTheme.selectionFill(of: selectedTheme, for: colorScheme)
     }
 
     private var symbolBorderStyle: AnyShapeStyle {
-        CommandThemeStyle.accent(palette: selectedTheme.palette, isDark: isDark)
-    }
-
-    @ViewBuilder
-    private func colorSwatch(theme: FRThemeID) -> some View {
-        let isSelected = color == theme.rawValue
-        let checkmarkColor = Color(nsColor: isDark ? theme.palette.onAccent.dark : theme.palette.onAccent.light)
-        Button {
-            color = (color == theme.rawValue) ? nil : theme.rawValue
-        } label: {
-            ZStack {
-                Circle()
-                    .fill(CommandThemeStyle.accent(palette: theme.palette, isDark: isDark))
-                    .overlay(Circle().strokeBorder(FRTheme.border, lineWidth: 1))
-                    .frame(width: 18, height: 18)
-                if isSelected {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundColor(checkmarkColor)
-                }
-            }
-            .padding(3)
-            .overlay(Circle().strokeBorder(isSelected ? FRTheme.text.opacity(0.6) : Color.clear, lineWidth: 1.5))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(Text(LocalizedStringKey(theme.titleKey)))
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        FRTheme.accentFill(of: selectedTheme, for: colorScheme, startPoint: .topLeading, endPoint: .bottomTrailing)
     }
 }
