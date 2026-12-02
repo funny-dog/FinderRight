@@ -235,6 +235,10 @@ bash scripts/build.sh          # 产出 .app 与 DMG / ZIP
 
 [MIT](LICENSE)
 
+### 📢 声明
+
+本项目完全开源免费，无任何付费版本或收费服务。作者仅在 GitHub 交流互动，未在其他平台开设账号或群聊，谨防冒充与受骗。
+
 ---
 
 ## English
@@ -450,3 +454,7 @@ You can also generate an Xcode project with [xcodegen](https://github.com/yonask
 ### 📄 License
 
 [MIT](LICENSE)
+
+### 📢 Disclaimer
+
+FinderRight is completely free and open source, with no paid editions or services. The author interacts only on GitHub and runs no other social accounts or group chats—beware of impersonators.
