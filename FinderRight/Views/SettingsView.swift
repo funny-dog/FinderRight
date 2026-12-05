@@ -168,6 +168,8 @@ struct SettingsView: View {
 
 private struct SettingsSidebar: View {
     @Binding var selection: SettingsView.SettingsTab
+    @AppStorage("compactSidebar") private var isCompactSidebar = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private struct TabGroup: Identifiable {
         let id: String
@@ -197,14 +199,16 @@ private struct SettingsSidebar: View {
             .padding(.horizontal, 16)
 
             ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: isCompactSidebar ? 2 : 16) {
                     ForEach(groups) { group in
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(group.titleKey)
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundColor(FRTheme.mute.opacity(0.85))
-                                .padding(.horizontal, 10)
-                                .padding(.bottom, 4)
+                            if !isCompactSidebar {
+                                Text(group.titleKey)
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundColor(FRTheme.mute.opacity(0.85))
+                                    .padding(.horizontal, 10)
+                                    .padding(.bottom, 4)
+                            }
                             ForEach(group.tabs, id: \.self) { tab in
                                 SidebarItem(tab: tab, isSelected: selection == tab) {
                                     selection = tab
@@ -221,13 +225,29 @@ private struct SettingsSidebar: View {
 
             FRDivider()
                 .padding(.horizontal, 14)
-                .padding(.bottom, 10)
+                .padding(.bottom, 6)
 
-            Text(verbatim: "v\(UpdateChecker.shared.currentAppVersion)")
-                .font(.system(size: 11.5, design: .monospaced))
-                .foregroundColor(FRTheme.mute)
-                .padding(.horizontal, 20)
-                .padding(.bottom, 16)
+            HStack {
+                Text(verbatim: "v\(UpdateChecker.shared.currentAppVersion)")
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .foregroundColor(FRTheme.mute)
+                Spacer(minLength: 0)
+                FRIconButton(
+                    systemName: isCompactSidebar ? "list.bullet.indent" : "list.bullet",
+                    help: isCompactSidebar ? LocalizedStringKey("切换为分组侧边栏") : LocalizedStringKey("切换为紧凑侧边栏")
+                ) {
+                    if reduceMotion {
+                        isCompactSidebar.toggle()
+                    } else {
+                        withAnimation(.easeOut(duration: 0.18)) {
+                            isCompactSidebar.toggle()
+                        }
+                    }
+                }
+            }
+            .padding(.leading, 20)
+            .padding(.trailing, 14)
+            .padding(.bottom, 10)
         }
         .frame(width: 200)
         .frame(maxHeight: .infinity)

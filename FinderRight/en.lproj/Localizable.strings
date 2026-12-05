@@ -1353,3 +1353,5 @@
 "赋予可执行权限" = "Make Executable (chmod +x)";
 "查看文件类型与编码" = "Inspect File Type & Encoding";
 "清理 .DS_Store" = "Clean .DS_Store";
+"切换为紧凑侧边栏" = "Switch to Compact Sidebar";
+"切换为分组侧边栏" = "Switch to Grouped Sidebar";
