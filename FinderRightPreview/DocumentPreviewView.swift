@@ -56,11 +56,24 @@ final class DocumentPreviewView: NSScrollView, NSTextViewDelegate {
     }
 
     static func content(for document: PreviewDocument, language: String? = nil, text: (String) -> String,
-                        isCancelled: () -> Bool = { false }) -> NSAttributedString {
+                        preferFormattedJSON: Bool = true, isCancelled: () -> Bool = { false }) -> NSAttributedString {
         if isCancelled() { return NSAttributedString(string: "") }
         let result = NSMutableAttributedString(string: "")
         func append(_ source: String, font: NSFont = .systemFont(ofSize: 14)) {
             result.append(NSAttributedString(string: source, attributes: [.font: font, .foregroundColor: NSColor.textColor]))
+        }
+        func appendMonospaced(_ source: String, language: SyntaxLanguage?) {
+            if let language, source.utf8.count <= SyntaxHighlighter.maxHighlightedBytes {
+                let highlighted = SyntaxHighlighter.highlight(
+                    source: source,
+                    language: language,
+                    baseFont: .monospacedSystemFont(ofSize: 13, weight: .regular),
+                    baseColor: .textColor
+                )
+                result.append(highlighted)
+            } else {
+                append(source, font: .monospacedSystemFont(ofSize: 13, weight: .regular))
+            }
         }
         func note(_ key: String) { append(text(key) + "\n\n") }
         func appendTable(_ table: PreviewDatabaseTable) {
@@ -88,18 +101,11 @@ final class DocumentPreviewView: NSScrollView, NSTextViewDelegate {
         switch document {
         case .text(let source, let truncated):
             if truncated { note("Large file; showing only the first 1 MB") }
-            let lang = SyntaxLanguage.normalize(language)
-            if let lang, source.utf8.count <= SyntaxHighlighter.maxHighlightedBytes {
-                let highlighted = SyntaxHighlighter.highlight(
-                    source: source,
-                    language: lang,
-                    baseFont: .monospacedSystemFont(ofSize: 13, weight: .regular),
-                    baseColor: .textColor
-                )
-                result.append(highlighted)
-            } else {
-                append(source, font: .monospacedSystemFont(ofSize: 13, weight: .regular))
-            }
+            appendMonospaced(source, language: SyntaxLanguage.normalize(language))
+        case .json(let raw, let formatted, let truncated):
+            if truncated { note("Large file; showing only the first 1 MB") }
+            let source = (preferFormattedJSON ? formatted : nil) ?? raw
+            appendMonospaced(source, language: .json)
         case .markdown(let source, let frontMatter):
             if let frontMatter {
                 result.append(NSAttributedString(string: frontMatter + "\n", attributes: [

@@ -12,7 +12,8 @@ struct PreviewChecks {
         let ext = plist["NSExtension"] as! [String: Any]
         let attributes = ext["NSExtensionAttributes"] as! [String: Any]
         let types = attributes["QLSupportedContentTypes"] as! [String]
-        precondition(!types.contains("public.text") && !types.contains("public.json") && !types.contains("net.daringfireball.markdown"))
+        precondition(!types.contains("public.text") && !types.contains("net.daringfireball.markdown"))
+        precondition(types.contains("public.json"), "文件预览扩展应声明支持 public.json")
         // 点文件与无扩展名文件的具体类型就是 public.data / public.unix-executable，Quick Look 按具体类型分发。
         precondition(types.contains("public.data") && types.contains("public.unix-executable"))
         let imported = plist["UTImportedTypeDeclarations"] as! [[String: Any]]
@@ -93,6 +94,15 @@ struct PreviewChecks {
         precondition((outline.item(atRow: outline.selectedRow) as? PreviewNode)?.path == selectedBeforeClose)
         prepare(controller, zip)
         precondition(outline.numberOfRows == 1)
+        let footerForStatus = controller.view.subviews.compactMap { $0 as? NSStackView }.first!
+        let statusLabel = footerForStatus.arrangedSubviews.compactMap { $0 as? NSTextField }.first!
+        let toggleButton = footerForStatus.arrangedSubviews.compactMap { $0 as? NSButton }.first!
+        precondition(toggleButton.isHidden, "压缩包预览不应显示 JSON 切换按钮")
+        precondition(statusLabel.stringValue.contains("1 files") || statusLabel.stringValue.contains("1 个文件"),
+                     "压缩包底栏应显示文件总数，实际：\(statusLabel.stringValue)")
+        let expectedZipSize = ByteCountFormatter.string(fromByteCount: 5, countStyle: .file)
+        precondition(statusLabel.stringValue.contains(expectedZipSize),
+                     "压缩包底栏应显示解压后总大小 \(expectedZipSize)，实际：\(statusLabel.stringValue)")
         let archiveDirectory = outline.item(atRow: 0) as! PreviewNode
         outline.expandItem(archiveDirectory)
         precondition(outline.numberOfRows == 2)
@@ -179,6 +189,33 @@ struct PreviewChecks {
         let plainString = plainDoc.string as NSString
         let plainFuncColor = plainDoc.attribute(.foregroundColor, at: plainString.range(of: "func").location, effectiveRange: nil) as? NSColor
         precondition(plainFuncColor == .textColor, "未知语言纯文本预览应保持默认前景色")
+
+        // 单行压缩 JSON 自动格式化预览、语法高亮与原文/格式化切换
+        let minifiedJSON = root.appendingPathComponent("compact.json")
+        let compactRaw = "{\"key\":\"值\",\"count\":42,\"flag\":true}"
+        try Data(compactRaw.utf8).write(to: minifiedJSON)
+        prepare(controller, minifiedJSON)
+        precondition(!document.isHidden && scroll.isHidden)
+        precondition(document.textView.string == "{\n  \"key\": \"值\",\n  \"count\": 42,\n  \"flag\": true\n}",
+                     "单行 JSON 默认应格式化展示，实际：\(document.textView.string)")
+        let jsonAttributed = document.textView.attributedString()
+        let jsonNSString = jsonAttributed.string as NSString
+        let jsonStrColor = jsonAttributed.attribute(.foregroundColor, at: jsonNSString.range(of: "\"key\"").location, effectiveRange: nil) as? NSColor
+        let jsonNumColor = jsonAttributed.attribute(.foregroundColor, at: jsonNSString.range(of: "42").location, effectiveRange: nil) as? NSColor
+        precondition(jsonStrColor == SyntaxTheme.stringColor && jsonNumColor == SyntaxTheme.numberColor, "JSON 预览应具备语法高亮")
+        precondition(!toggleButton.isHidden, "单行压缩 JSON 预览应显示原文切换按钮")
+        controller.view.layoutSubtreeIfNeeded()
+        precondition(controller.view.bounds.contains(footer.frame), "带切换按钮的状态栏应在预览边界内")
+        toggleButton.performClick(nil)
+        precondition(document.textView.string == compactRaw, "点击切换按钮后应展示单行原文")
+        toggleButton.performClick(nil)
+        precondition(document.textView.string.contains("\n  \"key\": \"值\""), "再次点击应切回格式化视图")
+
+        let prettyJSON = root.appendingPathComponent("formatted.json")
+        let prettyRaw = "{\n  \"ok\": true\n}\n"
+        try Data(prettyRaw.utf8).write(to: prettyJSON)
+        prepare(controller, prettyJSON)
+        precondition(document.textView.string == prettyRaw && toggleButton.isHidden, "普通多行 JSON 应保留原文且不显示切换按钮")
 
         let notebook = root.appendingPathComponent("sample.ipynb")
         let content: [String: Any] = ["nbformat": 4, "cells": [

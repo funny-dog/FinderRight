@@ -213,7 +213,24 @@ struct TestPreviewArchives {
         let tableEntry = listing.entries.first { $0.path == "docs/table.tsv" }!
         precondition(tableEntry.size == 29, "table.tsv 尺寸应为 29")
 
-        print("  ✓ RAR5 归档读取通过（自包含 fixture、中文文件名、子目录及尺寸准确）")
+        let summary = listing.archiveSummary
+        precondition(summary.fileCount == 3 && summary.totalUncompressedBytes == 235 && summary.hasKnownSize,
+                     "RAR5 汇总不符：\(summary)")
+
+        // 验证符号链接跳过体积累加与整数溢出保护
+        let mixedListing = PreviewListing(entries: [
+            PreviewEntry(path: "dir/", isDirectory: true, isSymbolicLink: false, size: nil, modificationDate: nil),
+            PreviewEntry(path: "dir/a.txt", isDirectory: false, isSymbolicLink: false, size: 120, modificationDate: nil),
+            PreviewEntry(path: "dir/link", isDirectory: false, isSymbolicLink: true, size: 99, modificationDate: nil)
+        ], truncated: false)
+        precondition(mixedListing.archiveSummary == PreviewArchiveSummary(fileCount: 2, totalUncompressedBytes: 120, hasKnownSize: true))
+        let overflowListing = PreviewListing(entries: [
+            PreviewEntry(path: "a.bin", isDirectory: false, isSymbolicLink: false, size: Int64.max - 1, modificationDate: nil),
+            PreviewEntry(path: "b.bin", isDirectory: false, isSymbolicLink: false, size: 10, modificationDate: nil)
+        ], truncated: false)
+        precondition(overflowListing.archiveSummary == PreviewArchiveSummary(fileCount: 2, totalUncompressedBytes: 0, hasKnownSize: false))
+
+        print("  ✓ RAR5 归档读取与汇总统计通过（自包含 fixture、中文文件名、子目录、尺寸汇总与溢出保护）")
     }
 
     // MARK: - 3. ./ 根条目与 ./ 前缀处理

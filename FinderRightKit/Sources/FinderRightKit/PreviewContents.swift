@@ -6,11 +6,62 @@ public struct PreviewEntry: Equatable {
     public let isSymbolicLink: Bool
     public let size: Int64?
     public let modificationDate: Date?
+
+    public init(path: String, isDirectory: Bool, isSymbolicLink: Bool, size: Int64?, modificationDate: Date?) {
+        self.path = path
+        self.isDirectory = isDirectory
+        self.isSymbolicLink = isSymbolicLink
+        self.size = size
+        self.modificationDate = modificationDate
+    }
 }
 
 public struct PreviewListing: Equatable {
     public let entries: [PreviewEntry]
     public let truncated: Bool
+
+    public init(entries: [PreviewEntry], truncated: Bool) {
+        self.entries = entries
+        self.truncated = truncated
+    }
+
+    /// 统计压缩包中的非目录文件数与解压后总大小；跳过目录与符号链接的体积，防止整数溢出。
+    public var archiveSummary: PreviewArchiveSummary {
+        var fileCount = 0
+        var totalBytes: Int64 = 0
+        var hasKnownSize = false
+        var overflowed = false
+        for entry in entries where !entry.isDirectory {
+            fileCount += 1
+            if !entry.isSymbolicLink, let size = entry.size, size >= 0, !overflowed {
+                let (sum, overflow) = totalBytes.addingReportingOverflow(size)
+                if overflow {
+                    overflowed = true
+                    hasKnownSize = false
+                } else {
+                    totalBytes = sum
+                    hasKnownSize = true
+                }
+            }
+        }
+        return PreviewArchiveSummary(
+            fileCount: fileCount,
+            totalUncompressedBytes: overflowed ? 0 : totalBytes,
+            hasKnownSize: hasKnownSize
+        )
+    }
+}
+
+public struct PreviewArchiveSummary: Equatable {
+    public let fileCount: Int
+    public let totalUncompressedBytes: Int64
+    public let hasKnownSize: Bool
+
+    public init(fileCount: Int, totalUncompressedBytes: Int64, hasKnownSize: Bool) {
+        self.fileCount = fileCount
+        self.totalUncompressedBytes = totalUncompressedBytes
+        self.hasKnownSize = hasKnownSize
+    }
 }
 
 public enum PreviewError: String, LocalizedError {

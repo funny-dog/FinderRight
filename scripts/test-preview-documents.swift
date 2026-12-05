@@ -130,7 +130,59 @@ struct PreviewDocumentChecks {
         precondition(PreviewDocument.supports(propertyList))
         guard case .propertyList(let plistText, let binaryPlist, _) = try PreviewDocument.read(propertyList) else { preconditionFailure() }
         precondition(binaryPlist && plistText.contains("<key>键</key>") && plistText.contains("<string>值</string>"))
-        print("✓ 文档预览检查通过（配置编码与上限、点文件/无扩展名/配置扩展名嗅探、Markdown 元信息与上限、Notebook 单元与输出、SQLite 普通表/只读/截断/损坏文件、CSV/TSV 表格与 GBK、二进制 plist 转 XML）")
+
+        // 单行压缩 JSON 格式化：保留键顺序、大整数、中文、斜杠、空容器，并忽略尾部单个换行
+        let minifiedJSON = root.appendingPathComponent("minified.json")
+        let minifiedRaw = "{\"z\":18446744073709551615,\"a\":\"中文\\\"引号\\\"\",\"url\":\"https://a.b/c\",\"empty\":{},\"list\":[],\"items\":[1,true,null]}\n"
+        try Data(minifiedRaw.utf8).write(to: minifiedJSON)
+        precondition(PreviewDocument.supports(minifiedJSON) && !PreviewDocument.sniffsText(minifiedJSON))
+        guard case .json(let rawJSON, let formattedJSON?, let truncatedJSON) = try PreviewDocument.read(minifiedJSON) else {
+            preconditionFailure("小体积单行 JSON 应生成格式化版本")
+        }
+        precondition(rawJSON == minifiedRaw && !truncatedJSON)
+        let expectedFormatted = """
+        {
+          "z": 18446744073709551615,
+          "a": "中文\\"引号\\"",
+          "url": "https://a.b/c",
+          "empty": {},
+          "list": [],
+          "items": [
+            1,
+            true,
+            null
+          ]
+        }
+        """
+        precondition(formattedJSON == expectedFormatted, "格式化结果不符：\n\(formattedJSON)")
+
+        // 已是多行 JSON、空对象、非法 JSON、超体积与深嵌套应回退原文而不报错
+        let prettyJSON = root.appendingPathComponent("pretty.json")
+        let prettySource = "{\n  \"a\": 1\n}\n"
+        try Data(prettySource.utf8).write(to: prettyJSON)
+        guard case .json(let prettyRaw, let prettyFormatted, false) = try PreviewDocument.read(prettyJSON) else { preconditionFailure() }
+        precondition(prettyRaw == prettySource && prettyFormatted == nil, "多行 JSON 不应重复格式化")
+
+        let invalidJSON = root.appendingPathComponent("broken.json")
+        try Data("{not valid json}".utf8).write(to: invalidJSON)
+        guard case .json(let brokenRaw, let brokenFormatted, false) = try PreviewDocument.read(invalidJSON) else { preconditionFailure() }
+        precondition(brokenRaw == "{not valid json}" && brokenFormatted == nil, "非法 JSON 应保留原文而非报错")
+
+        precondition(PreviewJSONFormatter.formatMinified("{}") == nil && PreviewJSONFormatter.formatMinified("[]") == nil)
+        let oversized = "{\"a\":\"" + String(repeating: "x", count: PreviewJSONFormatter.maxFormattedInputBytes) + "\"}"
+        precondition(PreviewJSONFormatter.formatMinified(oversized) == nil, "超出单行 JSON 格式化上限应回退原文")
+        let deepNesting = String(repeating: "[", count: 900) + "1" + String(repeating: "]", count: 900)
+        precondition(PreviewJSONFormatter.formatMinified(deepNesting, maxOutputBytes: 4096) == nil, "输出超限时应安全回退原文")
+
+        // 无扩展名单行 JSON（嗅探文本）也支持自动格式化
+        let extensionlessJSON = root.appendingPathComponent("api_response")
+        try Data("{\"ok\":true,\"count\":2}".utf8).write(to: extensionlessJSON)
+        guard case .json(_, let autoFormatted?, false) = try PreviewDocument.read(extensionlessJSON) else {
+            preconditionFailure("无扩展名单行 JSON 应自动格式化")
+        }
+        precondition(autoFormatted == "{\n  \"ok\": true,\n  \"count\": 2\n}")
+
+        print("✓ 文档预览检查通过（配置编码与上限、点文件/无扩展名/配置扩展名嗅探、单行 JSON 格式化与降级、Markdown 元信息与上限、Notebook 单元与输出、SQLite 普通表/只读/截断/损坏文件、CSV/TSV 表格与 GBK、二进制 plist 转 XML）")
     }
 
     private static func expectFailure(_ block: () throws -> Void) {

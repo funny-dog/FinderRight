@@ -43,6 +43,7 @@
 				<string>org.7-zip.7-zip-archive</string>
 				<string>com.rarlab.rar-archive</string>
 				<string>public.yaml</string>
+				<string>public.json</string>
 				<string>org.toml-lang.toml</string>
 				<string>com.microsoft.ini</string>
 				<string>org.sqlite.sqlite3</string>

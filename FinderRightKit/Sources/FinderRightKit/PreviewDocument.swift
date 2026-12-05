@@ -24,8 +24,11 @@ public enum PreviewDocument {
     case table(PreviewDatabaseTable)
     /// plist：binary 为 true 表示原文件是二进制，已转换为 XML 显示
     case propertyList(String, binary: Bool, truncated: Bool)
+    /// JSON：formatted 非 nil 表示原文件是小体积单行压缩 JSON，已提供可读的格式化版本
+    case json(raw: String, formatted: String?, truncated: Bool)
 
     public static let textExtensions: Set<String> = ["yaml", "yml", "toml", "ini"]
+    public static let jsonExtensions: Set<String> = ["json"]
     public static let databaseExtensions: Set<String> = ["sqlite", "sqlite3"]
     public static let propertyListExtensions: Set<String> = ["plist"]
     /// 系统不认识（动态 UTI）或认识但没有预览器的文本格式；扩展名不保证内容是文本，按内容判断。
@@ -45,8 +48,8 @@ public enum PreviewDocument {
 
     public static func supports(_ url: URL) -> Bool {
         let ext = url.pathExtension.lowercased()
-        return textExtensions.contains(ext) || databaseExtensions.contains(ext) || ext == "ipynb"
-            || PreviewDelimited.csvExtensions.contains(ext) || PreviewDelimited.tsvExtensions.contains(ext)
+        return textExtensions.contains(ext) || jsonExtensions.contains(ext) || databaseExtensions.contains(ext)
+            || ext == "ipynb" || PreviewDelimited.csvExtensions.contains(ext) || PreviewDelimited.tsvExtensions.contains(ext)
             || propertyListExtensions.contains(ext) || sniffsText(url)
     }
 
@@ -69,8 +72,16 @@ public enum PreviewDocument {
         if propertyListExtensions.contains(ext) {
             return try readPropertyList(url)
         }
+        if jsonExtensions.contains(ext) {
+            return try readJSON(url)
+        }
         if textExtensions.contains(ext) || sniffsText(url) {
-            return try readText(url)
+            let (text, truncated) = try readTextPrefix(url)
+            if !truncated, (ext.isEmpty || ext == "jsonl" || ext == "ndjson"),
+               let formatted = PreviewJSONFormatter.formatMinified(text) {
+                return .json(raw: text, formatted: formatted, truncated: false)
+            }
+            return .text(text, truncated: truncated)
         }
         guard ext == "ipynb" else { throw PreviewDocumentError.invalid }
         let data = try boundedData(url, limit: 5 * 1_048_576)
@@ -125,9 +136,10 @@ public enum PreviewDocument {
         return .markdown(text, frontMatter: nil)
     }
 
-    private static func readText(_ url: URL) throws -> PreviewDocument {
+    private static func readJSON(_ url: URL) throws -> PreviewDocument {
         let (text, truncated) = try readTextPrefix(url)
-        return .text(text, truncated: truncated)
+        let formatted = truncated ? nil : PreviewJSONFormatter.formatMinified(text)
+        return .json(raw: text, formatted: formatted, truncated: truncated)
     }
 
     /// 限长读取并解码文本，纯文本与 CSV 共用；截断边界按 UTF-8/UTF-16 处理后再交给解码。
@@ -239,5 +251,118 @@ public enum PreviewDocument {
         let data = try file.read(upToCount: limit + 1) ?? Data()
         guard data.count <= limit else { throw PreviewDocumentError.tooLarge }
         return data
+    }
+}
+
+/// 面向小体积单行压缩 JSON 的词法格式化器：保留原始键顺序、数字字面量精度与斜杠原样。
+public enum PreviewJSONFormatter {
+    public static let maxFormattedInputBytes = 256 * 1024
+    public static let maxFormattedOutputBytes = 1_048_576
+
+    public static func formatMinified(
+        _ source: String,
+        maxInputBytes: Int = maxFormattedInputBytes,
+        maxOutputBytes: Int = maxFormattedOutputBytes
+    ) -> String? {
+        guard maxInputBytes > 0, maxOutputBytes > 0, source.utf8.count <= maxInputBytes else { return nil }
+        var body = source
+        if body.hasPrefix("\u{FEFF}") { body.removeFirst() }
+        let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.contains(where: \.isNewline),
+              let first = trimmed.first, let last = trimmed.last,
+              (first == "{" && last == "}") || (first == "[" && last == "]") else {
+            return nil
+        }
+        guard let data = trimmed.data(using: .utf8),
+              (try? JSONSerialization.jsonObject(with: data, options: [])) != nil else {
+            return nil
+        }
+
+        let bytes = Array(trimmed.utf8)
+        var output: [UInt8] = []
+        output.reserveCapacity(min(maxOutputBytes, bytes.count * 2))
+
+        var index = 0
+        var depth = 0
+        var inString = false
+        var escaped = false
+
+        func isWhitespace(_ byte: UInt8) -> Bool {
+            byte == 0x20 || byte == 0x09 || byte == 0x0D || byte == 0x0A
+        }
+
+        func appendByte(_ byte: UInt8) -> Bool {
+            guard output.count < maxOutputBytes else { return false }
+            output.append(byte)
+            return true
+        }
+
+        func appendNewlineAndIndent(_ level: Int) -> Bool {
+            let spaces = level * 2
+            guard output.count + 1 + spaces <= maxOutputBytes else { return false }
+            output.append(0x0A)
+            if spaces > 0 {
+                output.append(contentsOf: repeatElement(0x20 as UInt8, count: spaces))
+            }
+            return true
+        }
+
+        while index < bytes.count {
+            let byte = bytes[index]
+            if inString {
+                guard appendByte(byte) else { return nil }
+                if escaped {
+                    escaped = false
+                } else if byte == 0x5C { // \
+                    escaped = true
+                } else if byte == 0x22 { // "
+                    inString = false
+                }
+                index += 1
+                continue
+            }
+
+            if isWhitespace(byte) {
+                index += 1
+                continue
+            }
+
+            switch byte {
+            case 0x22: // "
+                inString = true
+                guard appendByte(byte) else { return nil }
+                index += 1
+            case 0x7B, 0x5B: // { or [
+                let closing: UInt8 = byte == 0x7B ? 0x7D : 0x5D
+                var lookahead = index + 1
+                while lookahead < bytes.count && isWhitespace(bytes[lookahead]) {
+                    lookahead += 1
+                }
+                if lookahead < bytes.count && bytes[lookahead] == closing {
+                    guard appendByte(byte), appendByte(closing) else { return nil }
+                    index = lookahead + 1
+                } else {
+                    depth += 1
+                    guard appendByte(byte), appendNewlineAndIndent(depth) else { return nil }
+                    index += 1
+                }
+            case 0x7D, 0x5D: // } or ]
+                depth = max(0, depth - 1)
+                guard appendNewlineAndIndent(depth), appendByte(byte) else { return nil }
+                index += 1
+            case 0x2C: // ,
+                guard appendByte(byte), appendNewlineAndIndent(depth) else { return nil }
+                index += 1
+            case 0x3A: // :
+                guard appendByte(byte), appendByte(0x20) else { return nil }
+                index += 1
+            default:
+                guard appendByte(byte) else { return nil }
+                index += 1
+            }
+        }
+
+        guard output.contains(0x0A) else { return nil }
+        return String(decoding: output, as: UTF8.self)
     }
 }

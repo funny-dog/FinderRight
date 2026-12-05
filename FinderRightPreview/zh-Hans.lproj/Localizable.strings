@@ -38,3 +38,8 @@
 "Large file; showing only the first 1 MB" = "文件较大，仅显示前 1 MB";
 "Binary property list; shown as XML" = "二进制属性列表，已转换为 XML 显示";
 "Column %ld" = "列 %ld";
+"%ld files" = "%ld 个文件";
+"%@ uncompressed" = "解压后 %@";
+"Formatted single-line JSON" = "已格式化单行 JSON";
+"Show Raw" = "查看原文";
+"Format JSON" = "格式化显示";

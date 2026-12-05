@@ -13,9 +13,13 @@ final class PreviewController: NSViewController, QLPreviewingController, NSOutli
     private var showingDocument = false
     private let status = NSTextField(wrappingLabelWithString: "")
     private let progress = NSProgressIndicator()
+    private let formatToggleButton = NSButton(title: "", target: nil, action: nil)
     let queue = DispatchQueue(label: "com.finderright.preview.read", qos: .userInitiated)
     private var roots: [PreviewNode] = []
     private var folderURL: URL?
+    private var archiveSummary: PreviewArchiveSummary?
+    private var activeJSONDocument: (raw: String, formatted: String, truncated: Bool)?
+    private var showingFormattedJSON = true
     private var request: PreviewRequest?
     private var sourceURL: URL?
     private var needsReload = false
@@ -74,12 +78,21 @@ final class PreviewController: NSViewController, QLPreviewingController, NSOutli
         status.textColor = .secondaryLabelColor
         status.maximumNumberOfLines = 1
         status.lineBreakMode = .byTruncatingMiddle
+        status.setContentHuggingPriority(.defaultLow, for: .horizontal)
         status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         status.setAccessibilityLabel(text("Preview status"))
         progress.style = .spinning
         progress.controlSize = .small
         progress.isDisplayedWhenStopped = false
-        let footer = NSStackView(views: [progress, status])
+        formatToggleButton.bezelStyle = .rounded
+        formatToggleButton.controlSize = .small
+        formatToggleButton.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        formatToggleButton.target = self
+        formatToggleButton.action = #selector(toggleJSONFormat)
+        formatToggleButton.setContentHuggingPriority(.required, for: .horizontal)
+        formatToggleButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        formatToggleButton.isHidden = true
+        let footer = NSStackView(views: [progress, status, formatToggleButton])
         footer.spacing = 8
         footer.alignment = .centerY
         documentView.isHidden = true
@@ -133,6 +146,10 @@ final class PreviewController: NSViewController, QLPreviewingController, NSOutli
         documentView.isHidden = true
         outline.enclosingScrollView?.isHidden = false
         folderURL = nil
+        archiveSummary = nil
+        activeJSONDocument = nil
+        showingFormattedJSON = true
+        formatToggleButton.isHidden = true
         truncated = false
         pendingFolders = 0
         sourceName = url.lastPathComponent
@@ -140,7 +157,7 @@ final class PreviewController: NSViewController, QLPreviewingController, NSOutli
         status.stringValue = text("Loading…")
         progress.startAnimation(nil)
         queue.async { [weak self] in
-            let result = Result { () -> (PreviewListing?, Bool, NSAttributedString?) in
+            let result = Result { () -> (PreviewListing?, Bool, NSAttributedString?, (raw: String, formatted: String, truncated: Bool)?) in
                 try autoreleasepool {
                     try current.checkCancellation()
                     let access = url.startAccessingSecurityScopedResource()
@@ -158,7 +175,13 @@ final class PreviewController: NSViewController, QLPreviewingController, NSOutli
                             let content = DocumentPreviewView.content(for: document, language: url.pathExtension,
                                                                      text: Self.text, isCancelled: { current.isCancelled })
                             try current.checkCancellation()
-                            return (nil, false, content)
+                            let formattedJSON: (raw: String, formatted: String, truncated: Bool)?
+                            if case .json(let raw, let formatted?, let truncated) = document {
+                                formattedJSON = (raw, formatted, truncated)
+                            } else {
+                                formattedJSON = nil
+                            }
+                            return (nil, false, content, formattedJSON)
                         }
                         catch where PreviewDocument.sniffsText(url) { throw SystemFallback(underlying: error) }
                     }
@@ -168,7 +191,7 @@ final class PreviewController: NSViewController, QLPreviewingController, NSOutli
                         listing = try PreviewContents.zip(url, isCancelled: { current.isCancelled })
                     } else { listing = try PreviewArchive.read(url, request: current) }
                     try current.checkCancellation()
-                    return (listing, directory, nil)
+                    return (listing, directory, nil, nil)
                 }
             }
             DispatchQueue.main.async {
@@ -184,11 +207,15 @@ final class PreviewController: NSViewController, QLPreviewingController, NSOutli
                     return
                 }
                 do {
-                    let (listing, directory, content) = try result.get()
+                    let (listing, directory, content, formattedJSON) = try result.get()
                     if let content {
                         self.showingDocument = true
                         self.outline.enclosingScrollView?.isHidden = true
                         self.documentView.isHidden = false
+                        self.activeJSONDocument = formattedJSON
+                        self.showingFormattedJSON = true
+                        self.formatToggleButton.isHidden = formattedJSON == nil
+                        self.updateFormatToggleButton()
                         self.documentView.show(content)
                         self.restorePosition()
                         self.updateStatus()
@@ -197,6 +224,7 @@ final class PreviewController: NSViewController, QLPreviewingController, NSOutli
                     }
                     guard let listing else { throw PreviewDocumentError.invalid }
                     self.folderURL = directory ? url : nil
+                    self.archiveSummary = directory ? nil : listing.archiveSummary
                     self.roots = try directory
                         ? listing.entries.map { PreviewNode(path: $0.path, entry: $0) }
                         : PreviewNode.archiveTree(listing.entries)
@@ -233,6 +261,10 @@ final class PreviewController: NSViewController, QLPreviewingController, NSOutli
         remember(roots)
         roots = []
         folderURL = nil
+        archiveSummary = nil
+        activeJSONDocument = nil
+        showingFormattedJSON = true
+        formatToggleButton.isHidden = true
         pendingFolders = 0
         documentView.clear()
         outline.reloadData()
@@ -275,18 +307,52 @@ final class PreviewController: NSViewController, QLPreviewingController, NSOutli
         savedScroll = nil
     }
 
+    private func updateFormatToggleButton() {
+        formatToggleButton.title = text(showingFormattedJSON ? "Show Raw" : "Format JSON")
+    }
+
+    @objc private func toggleJSONFormat() {
+        guard let active = activeJSONDocument else { return }
+        showingFormattedJSON.toggle()
+        let document = PreviewDocument.json(raw: active.raw, formatted: active.formatted, truncated: active.truncated)
+        let content = DocumentPreviewView.content(
+            for: document,
+            language: "json",
+            text: Self.text,
+            preferFormattedJSON: showingFormattedJSON
+        )
+        documentView.show(content)
+        updateFormatToggleButton()
+        updateStatus()
+    }
+
     private func updateStatus() {
         if pendingFolders > 0 {
             status.stringValue = text("Loading…")
             return
         }
         if showingDocument {
-            status.stringValue = sourceName + " · " + text("Read-only preview")
+            var parts = [sourceName, text("Read-only preview")]
+            if activeJSONDocument != nil, showingFormattedJSON {
+                parts.append(text("Formatted single-line JSON"))
+            }
+            status.stringValue = parts.joined(separator: " · ")
             status.toolTip = status.stringValue
             return
         }
         let summary = roots.isEmpty ? text("Empty") : String(format: text("%ld top-level items"), roots.count)
-        status.stringValue = sourceName + " · " + summary + (truncated ? " · " + text("Item limit reached; showing partial contents") : "")
+        var parts = [sourceName, summary]
+        if !roots.isEmpty, let archiveSummary {
+            parts.append(String(format: text("%ld files"), archiveSummary.fileCount))
+            if archiveSummary.hasKnownSize {
+                let sizeText = ByteCountFormatter.string(fromByteCount: archiveSummary.totalUncompressedBytes, countStyle: .file)
+                parts.append(String(format: text("%@ uncompressed"), sizeText))
+            }
+        }
+        if truncated {
+            parts.append(text("Item limit reached; showing partial contents"))
+        }
+        status.stringValue = parts.joined(separator: " · ")
         status.toolTip = status.stringValue
     }
 
