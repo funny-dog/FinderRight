@@ -12,6 +12,7 @@ struct FeaturesTab: View {
     @FRState private var featureOrder: [MenuFeature] = MenuFeatureCatalog.ordered(by: SharedConfig.shared.menuOrder).filter { !MenuFeatureCatalog.developerFeatureIds.contains($0.id) }
     @FRState private var dropTargetId: String?
     @ObservedObject private var globalShortcut = GlobalDirectoryShortcut.shared
+    @ObservedObject private var indexService = FileSearchIndexService.shared
     @ObservedObject private var clipboardService = ClipboardHistoryService.shared
     @ObservedObject private var clipboardShortcut = GlobalClipboardShortcut.shared
     @ObservedObject private var screenshotService = ScreenshotService.shared
@@ -51,6 +52,7 @@ struct FeaturesTab: View {
         FRPage(title: "功能", subtitle: "选择出现在右键菜单中的功能，拖动调整顺序") {
             menuSection
             copyOptionsSection
+            quickSearchSection
             clipboardSection
             screenshotSection
             enhancementsSection
@@ -59,20 +61,80 @@ struct FeaturesTab: View {
         .onAppear {
             featureOrder = MenuFeatureCatalog.ordered(by: SharedConfig.shared.menuOrder).filter { !MenuFeatureCatalog.developerFeatureIds.contains($0.id) }
             screenshotService.refreshPermission()
+            indexService.refreshPermissionStatus()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             screenshotService.refreshPermission()
+            indexService.refreshPermissionStatus()
         }
     }
 
-    // MARK: 访达增强
+    // MARK: 快速搜索
 
-    private var enhancementsSection: some View {
-        FRSection("访达增强") {
+    private var indexStorageSubtitle: String {
+        String(
+            format: NSLocalizedString("磁盘快照 %@ · 内存占用 %@", comment: ""),
+            DiskUsage.formatted(indexService.snapshotByteCount),
+            DiskUsage.formatted(indexService.estimatedMemoryBytes)
+        )
+    }
+
+    private var quickSearchSection: some View {
+        FRSection("快速搜索") {
             FRCard {
-                FRRow(title: Text("打开路径全局快捷键"),
+                FRRow(title: Text("文件名实时索引"),
+                      subtitle: Text("后台维护本机文件名索引，在快速搜索中按名称秒查")) {
+                    FRSwitch(label: "文件名实时索引", isOn: Binding(
+                        get: { indexService.isEnabled },
+                        set: { indexService.setEnabled($0) }))
+                }
+
+                if indexService.isEnabled || indexService.snapshotByteCount > 0 {
+                    FRDivider()
+                    FRRow(title: Text(verbatim: indexService.state.statusText),
+                          subtitle: Text(verbatim: indexStorageSubtitle)) {
+                        HStack(spacing: 8) {
+                            if indexService.isEnabled {
+                                Button("重新索引") {
+                                    indexService.rebuildIndex()
+                                }
+                                .buttonStyle(.frSecondary)
+                                .controlSize(.small)
+                                .disabled(indexService.state.isBusy)
+                            }
+                            Button("清除索引") {
+                                indexService.clearIndex()
+                            }
+                            .buttonStyle(.frDestructive)
+                            .controlSize(.small)
+                            .disabled(!indexService.isEnabled && indexService.snapshotByteCount == 0 && indexService.indexedCount == 0)
+                        }
+                    }
+
+                    if indexService.isEnabled && !indexService.hasFullDiskAccess {
+                        Text("尚未授予「完全磁盘访问」权限，部分目录（如桌面、文稿、下载）可能无法搜到")
+                            .font(.system(size: 12))
+                            .foregroundColor(FRTheme.warnText)
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, 10)
+                    }
+                }
+
+                if indexService.isEnabled {
+                    FRDivider()
+                    FRRow(title: Text("包含隐藏目录内容"),
+                          subtitle: Text("默认开启并自动跳过常见缓存目录，关闭可进一步减小索引体积")) {
+                        FRSwitch(label: "包含隐藏目录内容", isOn: Binding(
+                            get: { indexService.includeHiddenDirectories },
+                            set: { indexService.setIncludeHiddenDirectories($0) }))
+                    }
+                }
+
+                FRDivider()
+
+                FRRow(title: Text("快速搜索全局快捷键"),
                       subtitle: Text("可在其他应用中用同一快捷键唤起")) {
-                    FRSwitch(label: "打开路径快捷键全局生效", isOn: Binding(
+                    FRSwitch(label: "快速搜索快捷键全局生效", isOn: Binding(
                         get: { globalShortcut.isEnabled },
                         set: { setGlobalShortcut($0) }))
                 }
@@ -83,9 +145,15 @@ struct FeaturesTab: View {
                         .padding(.horizontal, 16)
                         .padding(.bottom, 10)
                 }
+            }
+        }
+    }
 
-                FRDivider()
+    // MARK: 访达增强
 
+    private var enhancementsSection: some View {
+        FRSection("访达增强") {
+            FRCard {
                 // 其他访达扩展（如 Keka、Pearcleaner）可能占用角标显示权，导致剪切角标不显示。开启后，仅当所在目录有已剪切的文件时，FinderRight 才会短暂重启这些扩展以取回显示权（每次访达启动至多一次）。
                 FRRow(title: Text("自动解决剪切角标冲突")) {
                     FRSwitch(label: "自动解决角标冲突", isOn: Binding(
@@ -113,7 +181,7 @@ struct FeaturesTab: View {
             return
         }
         let dialog = FRDialog(
-            title: NSLocalizedString("让打开路径快捷键全局生效？", comment: ""),
+            title: NSLocalizedString("让快速搜索快捷键全局生效？", comment: ""),
             message: NSLocalizedString("开启后，在其他应用中按下该组合也会打开 FinderRight，可能覆盖原有操作（包括打开、保存对话框中的按键）。无法检测所有应用的快捷键冲突；注册成功也不代表没有冲突。", comment: ""),
             symbol: "keyboard", tone: .warning,
             buttons: [NSLocalizedString("开启全局生效", comment: ""), NSLocalizedString("取消", comment: "")])

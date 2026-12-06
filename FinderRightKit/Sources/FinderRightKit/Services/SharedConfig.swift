@@ -66,6 +66,7 @@ public final class SharedConfig {
         static let appLanguage = "appLanguage"
         static let shortcuts = "shortcuts"
         static let globalOpenPathShortcut = "globalOpenPathShortcut"
+        static let fileSearchIndexEnabled = "fileSearchIndexEnabled"
         static let badgeOwnershipReclaim = "badgeOwnershipReclaim"
         static let copyPathFormat = "copyPathFormat"
         static let copyFileNameFormat = "copyFileNameFormat"
@@ -83,6 +84,8 @@ public final class SharedConfig {
         static let clipboardShowDetails = "clipboardShowDetails"
         static let screenshotEnabled = "screenshotEnabled"
         static let screenshotMode = "screenshotMode"
+        static let fileSearchIncludeHiddenDirs = "fileSearchIncludeHiddenDirs"
+        static let quickSearchWindowPinned = "quickSearchWindowPinned"
         /// 一次性迁移标记：图标风格默认值已按「老用户保持单色线条」处理过
         static let iconStyleDefaultMigrated = "iconStyleDefaultMigrated"
     }
@@ -264,6 +267,53 @@ public final class SharedConfig {
             lock.lock()
             defer { lock.unlock() }
             store[Keys.screenshotMode] = newValue.rawValue
+            save()
+        }
+    }
+
+    // MARK: - File Search
+
+    /// 是否开启本地文件名实时索引（默认开启）
+    public var fileSearchIndexEnabled: Bool {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return store[Keys.fileSearchIndexEnabled] as? Bool ?? true
+        }
+        set {
+            lock.lock()
+            defer { lock.unlock() }
+            store[Keys.fileSearchIndexEnabled] = newValue
+            save()
+        }
+    }
+
+    /// 是否深入索引以 `.` 开头的隐藏目录内部（默认开启，自动跳过常见碎文件缓存目录）
+    public var fileSearchIncludeHiddenDirs: Bool {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return store[Keys.fileSearchIncludeHiddenDirs] as? Bool ?? true
+        }
+        set {
+            lock.lock()
+            defer { lock.unlock() }
+            store[Keys.fileSearchIncludeHiddenDirs] = newValue
+            save()
+        }
+    }
+
+    /// 快速搜索面板是否固定（默认不固定：打开结果或失焦后自动关闭）
+    public var quickSearchWindowPinned: Bool {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return store[Keys.quickSearchWindowPinned] as? Bool ?? false
+        }
+        set {
+            lock.lock()
+            defer { lock.unlock() }
+            store[Keys.quickSearchWindowPinned] = newValue
             save()
         }
     }

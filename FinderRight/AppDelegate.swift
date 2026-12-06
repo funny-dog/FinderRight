@@ -9,7 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var onboardingWindow: NSWindow?
     var settingsWindow: NSWindow?
     var receivedLaunchURL = false
-    var directoryDialog: FRDialog?
+    var quickSearchController: QuickSearchController?
     /// 菜单打开期间随更新状态刷新标题（检查中 / 下载进度 / 安装中）
     weak var updateMenuItem: NSMenuItem?
 
@@ -57,6 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 再把设置里的快捷键同步成系统服务快捷键（覆盖升级前的旧状态），register 内会刷新服务缓存
         FinderShortcutInterceptor.applyDefaultShortcutsIfNeeded()
         GlobalDirectoryShortcut.shared.start { [weak self] in self?.openGoToDirectory() }
+        FileSearchIndexService.shared.start()
         ClipboardHistoryService.shared.start()
         GlobalClipboardShortcut.shared.start { ClipboardHistoryController.shared.toggleFromShortcut() }
         ScreenshotService.shared.start()
@@ -120,6 +121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         UndoCenter.shared.clear()
+        FileSearchIndexService.shared.prepareForTermination()
         ClipboardHistoryService.shared.prepareForTermination()
     }
 

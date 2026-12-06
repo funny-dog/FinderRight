@@ -256,8 +256,8 @@ public enum MenuTreeBuilder {
                 if isContainerLike {
                     items.append(.action(
                         id: MenuFeatureCatalog.goToDirectory,
-                        titleKey: "打开路径…",
-                        systemImage: "arrow.right.circle",
+                        titleKey: "快速搜索…",
+                        systemImage: "magnifyingglass",
                         tint: .cyan,
                         actionId: "goToDirectory",
                         shortcutId: "shortcut.goToDirectory"

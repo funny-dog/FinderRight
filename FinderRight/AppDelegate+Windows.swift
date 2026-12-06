@@ -67,117 +67,20 @@ extension AppDelegate {
     }
 
     func openGoToDirectory(initialPath: String = "", failure: String? = nil) {
-        if let directoryDialog {
-            directoryDialog.bringToFront()
+        if let quickSearchController {
+            quickSearchController.bringToFront(initialPath: initialPath, failure: failure)
             return
         }
 
-        let home = IPCBridge.realUserHomeDirectory.path
-        let dialog = FRDialog(
-            title: L("打开路径"),
-            message: failure ?? L("输入或粘贴文件、文件夹的路径（绝对路径或以 ~/ 开头）"),
-            symbol: "arrow.right.circle",
-            // 回车默认「在访达中显示」：文件会在所在文件夹中选中，文件夹直接打开
-            buttons: [L("在访达中显示"), L("打开"), L("取消")],
-            input: .text(initial: initialPath, placeholder: "/Users/… / ~/Documents/…",
-                         accessibilityLabel: L("文件或文件夹路径"),
-                         hint: { [weak self] input in self?.pathHint(for: input, home: home) }))
-        dialog.validate = { [weak self, weak dialog] index in
-            guard index != 2, let dialog else { return nil }
-            do {
-                _ = try DirectoryPath.resolve(dialog.text, home: home)
-                return nil
-            } catch let error as DirectoryPath.ValidationError {
-                return self?.L(error.rawValue)
-            } catch {
-                return error.localizedDescription
+        let controller = QuickSearchController(
+            initialPath: initialPath,
+            failure: failure,
+            onClose: { [weak self] in
+                self?.quickSearchController = nil
             }
-        }
-        let currentPID = NSRunningApplication.current.processIdentifier
-        let previousApp: NSRunningApplication? = {
-            guard let frontmost = NSWorkspace.shared.frontmostApplication,
-                  frontmost.processIdentifier != currentPID else { return nil }
-            return frontmost
-        }()
-        directoryDialog = dialog
-        // 后台应用的模态面板会触发 Dock 持续提醒，路径输入使用既有非模态接口。
-        dialog.show { [weak self, weak dialog] response in
-            guard let self, let dialog else { return }
-            self.directoryDialog = nil
-
-            let restorePreviousIfNeeded = {
-                guard let previousApp, !previousApp.isTerminated else { return }
-                let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
-                if frontPID == currentPID || frontPID == previousApp.processIdentifier {
-                    previousApp.activate(options: [.activateIgnoringOtherApps])
-                }
-            }
-
-            guard response == 0 || response == 1,
-                  let target = try? DirectoryPath.resolve(dialog.text, home: home) else {
-                restorePreviousIfNeeded()
-                return
-            }
-            let enteredPath = dialog.text
-            let reopenOnFailure: (Error?) -> Void = { [weak self] error in
-                guard let error else { return }
-                DispatchQueue.main.async {
-                    self?.openGoToDirectory(initialPath: enteredPath, failure: error.localizedDescription)
-                }
-            }
-            // 面板关闭时会恢复原应用焦点，等关闭事件处理完后再交接前台。
-            DispatchQueue.main.async {
-                let hasVisibleStandardWindow = self.settingsWindow?.isVisible == true
-                    || self.onboardingWindow?.isVisible == true
-                if !hasVisibleStandardWindow {
-                    NSApp.activate(ignoringOtherApps: true)
-                }
-                switch target {
-                case .file(let file) where response == 0:
-                    NSWorkspace.shared.activateFileViewerSelecting([file])
-                    NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder")
-                        .first?.activate(options: [.activateIgnoringOtherApps])
-                case .file(let file):
-                    // 与在访达中双击相同：交给该文件的默认 App
-                    let config = NSWorkspace.OpenConfiguration()
-                    config.activates = true
-                    NSWorkspace.shared.open(file, configuration: config) { _, error in
-                        reopenOnFailure(error)
-                    }
-                case .directory(let directory):
-                    guard let finder = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.finder") else {
-                        self.openGoToDirectory(initialPath: enteredPath, failure: self.L("无法打开目录，请检查访问权限"))
-                        return
-                    }
-                    let config = NSWorkspace.OpenConfiguration()
-                    config.activates = true
-                    NSWorkspace.shared.open([directory], withApplicationAt: finder, configuration: config) { app, error in
-                        reopenOnFailure(error)
-                        if error == nil {
-                            DispatchQueue.main.async {
-                                app?.activate(options: [.activateIgnoringOtherApps])
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    /// 输入框下方的实时识别：是文件还是文件夹、位于哪里
-    func pathHint(for input: String, home: String) -> FRDialog.Hint? {
-        guard !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        let abbreviate = { (path: String) -> String in
-            path == home || path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
-        }
-        switch try? DirectoryPath.resolve(input, home: home) {
-        case .file(let file):
-            return FRDialog.Hint(symbol: "doc", text: String(format: L("文件 · 位于 %@"), abbreviate(file.deletingLastPathComponent().path)), ok: true)
-        case .directory(let directory):
-            return FRDialog.Hint(symbol: "folder", text: String(format: L("文件夹 · %@"), abbreviate(directory.path)), ok: true)
-        case nil:
-            return FRDialog.Hint(symbol: "questionmark.circle", text: L("未找到这个路径"), ok: false)
-        }
+        )
+        quickSearchController = controller
+        controller.show()
     }
 
     /// 设置页「重新查看引导」：从头开始

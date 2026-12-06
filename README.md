@@ -32,7 +32,7 @@
 - 💻 **打开终端 / 编辑器** —— 在当前目录快速打开自定义终端或代码编辑器。
 - 📋 **复制路径 / 文件名 / 文件内容** —— 支持多种路径格式与可选扩展名，也能直接复制文件内容。
 - 💾 **查看磁盘占用** —— 在右键菜单顶部实时显示文件或文件夹大小，点击可查看子项占用排行，支持逐级进入子目录查看。
-- 📂 **打开路径** —— 默认按 ⇧⌘G 替代系统「前往文件夹」，粘贴路径即可定位或打开，也支持设为全局唤起。
+- 🔍 **快速搜索** —— 默认按 ⇧⌘G 替代系统「前往文件夹」，支持本机文件名实时搜索、路径直达与 Tab 补全，支持固定窗口与全局唤起。
 - 📁 **移动到 / 复制到** —— 一键将选中项送到常用目录，并支持按最近使用排序。
 - 🛠 **开发者工具**（默认关闭）—— 集成复制哈希、符号链接、项目相对路径、目录树、文件比较、本地 Git 状态和自定义命令，可单独开关与排序。
 - 🖼️ **图片快速转换 / 缩放** —— 选中图片时可批量转换格式（PNG / JPEG / HEIC）或按常用尺寸等比缩放，并支持撤销。
@@ -162,7 +162,7 @@ killall Finder
 
 iCloud Drive、Google Drive、OneDrive、Dropbox 等云盘是 macOS 的 File Provider 域，目录归云盘自己的扩展管理，第三方 Finder 扩展的右键菜单不会出现，完全磁盘访问也改变不了（见 [Keka #1327 中转述的 Apple DTS 答复](https://github.com/aonez/Keka/issues/1327)）。`/Applications`、`/Users/Shared` 等未注册目录同理。
 
-在这些位置，FinderRight 的操作改由 **右键 → 服务** 提供：复制路径 / 复制文件名 / 复制文件内容 / 复制 SHA-256 / 复制项目相对路径 / 复制目录树 / 创建符号链接 / 转换为 PNG / 转换为 JPEG / 转换为 HEIC / 打开路径 / 新建文件 / 移动到 / 复制到 / 打开终端 / 打开编辑器 / 剪切 / 粘贴到此文件夹 / 压缩 / 解压。
+在这些位置，FinderRight 的操作改由 **右键 → 服务** 提供：复制路径 / 复制文件名 / 复制文件内容 / 复制 SHA-256 / 复制项目相对路径 / 复制目录树 / 创建符号链接 / 转换为 PNG / 转换为 JPEG / 转换为 HEIC / 快速搜索 / 新建文件 / 移动到 / 复制到 / 打开终端 / 打开编辑器 / 剪切 / 粘贴到此文件夹 / 压缩 / 解压。
 
 - 粘贴：剪切后在目标目录空白处选「服务 → FinderRight：粘贴到此文件夹」；若空白处没有「服务」，可回到上一级右键目标文件夹。它移动的是 FinderRight 的剪切队列，而不是系统剪贴板。
 - 新建文件、移动到 / 复制到会先弹确认框；取消不会操作文件。
@@ -250,7 +250,7 @@ bash scripts/build.sh          # 产出 .app 与 DMG / ZIP
 - 💻 **Open in Terminal / Editor** — Open the current location directly in your preferred terminal or code editor.
 - 📋 **Copy Path / File Name / File Content** — Copy paths in multiple formats, file names with or without extensions, or file contents directly.
 - 💾 **Disk Usage** — View file or folder sizes right at the top of Finder’s right-click menu, with a drill-down breakdown of subfolders and direct children.
-- 📂 **Open Path** — Replace Go to Folder (⇧⌘G by default) to jump to or open any pasted path, with an option to invoke it globally.
+- 🔍 **Quick Search** — Replace Go to Folder (⇧⌘G by default) to search local files instantly by name, jump directly to paths with Tab completion, pin the window, or invoke it globally.
 - 📁 **Move To / Copy To** — Send selected items to favorite folders in one click, optionally sorted by recent use.
 - 🛠 **Developer Tools** (off by default) — Copy hashes, create symlinks, copy relative paths or directory trees, compare files, manage local Git status, and run custom commands, each toggleable and reorderable.
 - 🖼️ **Image Convert / Scale** — Batch convert selected images (PNG / JPEG / HEIC) or resize them proportionally to preset dimensions, with undo support.

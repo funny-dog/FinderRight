@@ -841,7 +841,7 @@
 
 // Global Open Path shortcut
 "全局生效" = "Use Globally";
-"可在其他应用中用同一快捷键唤起" = "Trigger Open Path from any app with the same shortcut";
+"可在其他应用中用同一快捷键唤起" = "Trigger Quick Search from any app with the same shortcut";
 "打开路径快捷键全局生效" = "Use the Open Path shortcut globally";
 "让打开路径快捷键全局生效？" = "Use the Open Path shortcut globally?";
 "开启后，在其他应用中按下该组合也会打开 FinderRight，可能覆盖原有操作（包括打开、保存对话框中的按键）。无法检测所有应用的快捷键冲突；注册成功也不代表没有冲突。" = "This combination will also open FinderRight from other apps and may override existing actions, including shortcuts in Open and Save dialogs. Conflicts with every app cannot be detected; successful registration does not guarantee there are no conflicts.";
@@ -1355,3 +1355,40 @@
 "清理 .DS_Store" = "Clean .DS_Store";
 "切换为紧凑侧边栏" = "Switch to Compact Sidebar";
 "切换为分组侧边栏" = "Switch to Grouped Sidebar";
+
+/* Quick Search */
+"快速搜索" = "Quick Search";
+"快速搜索…" = "Quick Search…";
+"按文件名极速搜索或输入路径直达" = "Search files by name or jump to a path";
+"快速搜索功能已关闭，请在设置中启用" = "Quick Search is disabled. Enable it in Settings.";
+"请先设置快速搜索的快捷键" = "Set a Quick Search shortcut first.";
+"文件名实时索引" = "Live Filename Index";
+"后台维护本机文件名索引，在快速搜索中按名称秒查" = "Maintains a local filename index in the background for instant search in Quick Search";
+"重新索引" = "Rebuild Index";
+"快速搜索全局快捷键" = "Global Quick Search Shortcut";
+"快速搜索快捷键全局生效" = "Use the Quick Search shortcut globally";
+"让快速搜索快捷键全局生效？" = "Use the Quick Search shortcut globally?";
+"输入文件名或路径（/、~/）…" = "Type a filename or path (/, ~/)…";
+"清空搜索框" = "Clear Search";
+"已停用实时索引，仅支持路径直达；可在设置中开启或点击下方开启" = "Live indexing is off; only direct path navigation is active.";
+"开启实时索引" = "Enable Live Index";
+"未找到匹配文件" = "No matching files";
+"尚未授予「完全磁盘访问」权限，部分目录（如桌面、文稿、下载）可能无法搜到" = "Full Disk Access is not granted; protected folders like Desktop, Documents, and Downloads may be omitted";
+"授权权限" = "Grant Access";
+"正在建索引…" = "Indexing…";
+"快捷目录" = "Quick Folders";
+"路径直达" = "Go to Path";
+"索引已关闭" = "Index Off";
+"正在加载索引…" = "Loading index…";
+"已索引 %d 项" = "%d items indexed";
+"正在索引 %d 项…" = "Indexing %d items…";
+"包含隐藏目录内容" = "Include Hidden Directories";
+"Tab 补全" = "Tab to complete";
+"⌘C 复制路径" = "⌘C Copy Path";
+"已固定：打开或失焦后保持打开" = "Pinned: stays open after opening items or losing focus";
+"未固定：打开或失焦后自动关闭" = "Unpinned: closes automatically after opening items or losing focus";
+"固定快速搜索窗口" = "Pin Quick Search Window";
+"未索引以 . 开头的隐藏目录" = "Dot-prefixed hidden directories are currently excluded";
+"磁盘快照 %@ · 内存占用 %@" = "Disk snapshot %1$@ · Memory %2$@";
+"清除索引" = "Clear Index";
+"默认开启并自动跳过常见缓存目录，关闭可进一步减小索引体积" = "Enabled by default while skipping common cache folders; turn off to reduce index size further";

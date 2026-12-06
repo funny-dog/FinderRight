@@ -19,6 +19,7 @@
 "文件大小超过限制" = "File size exceeds limit";
 "无法读取文件内容" = "Cannot read file content";
 "打开路径…" = "Open Path…";
+"快速搜索…" = "Quick Search…";
 "打开终端" = "Open in Terminal";
 "打开编辑器" = "Open in Editor";
 "剪切" = "Cut";

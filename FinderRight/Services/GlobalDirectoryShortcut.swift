@@ -47,7 +47,7 @@ final class GlobalDirectoryShortcut: ObservableObject {
         isEnabled = config.globalOpenPathShortcut
         guard isEnabled else { unregister(); return }
         guard let shortcut = config.shortcut(forActionId: FinderKeyTakeover.goToDirectoryActionId) else {
-            fail(NSLocalizedString("请先设置打开路径的快捷键", comment: ""))
+            fail(NSLocalizedString("请先设置快速搜索的快捷键", comment: ""))
             return
         }
         guard !isRecording else { unregister(); return }

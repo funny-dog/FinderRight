@@ -100,7 +100,7 @@ struct ClipboardHistoryView: View {
             }
             .disabled(service.items.isEmpty)
 
-            headerIconButton(
+            FRHeaderIconButton(
                 systemName: "sidebar.right",
                 isOn: service.showDetails,
                 helpKey: service.showDetails ? "隐藏详情" : "显示详情",
@@ -111,7 +111,7 @@ struct ClipboardHistoryView: View {
                 ClipboardHistoryController.shared.updateLayout(showDetails: next, animated: true)
             }
 
-            headerIconButton(
+            FRHeaderIconButton(
                 systemName: service.isPinned ? "pin.fill" : "pin",
                 isOn: service.isPinned,
                 helpKey: service.isPinned ? "已固定：复制或拖动后保持打开" : "未固定：复制或拖动后自动关闭",
@@ -126,22 +126,6 @@ struct ClipboardHistoryView: View {
         .padding(.trailing, 12)
         .padding(.vertical, 8)
         .frame(height: 40)
-    }
-
-    private func headerIconButton(
-        systemName: String,
-        isOn: Bool,
-        helpKey: String,
-        accessibilityLabelKey: LocalizedStringKey,
-        action: @escaping () -> Void
-    ) -> some View {
-        ClipboardHeaderIconButton(
-            systemName: systemName,
-            isOn: isOn,
-            helpKey: helpKey,
-            accessibilityLabelKey: accessibilityLabelKey,
-            action: action
-        )
     }
 
     // MARK: - 主体区域
@@ -236,40 +220,5 @@ enum ClipboardHistoryHelpers {
             return NSWorkspace.shared.icon(for: utType)
         }
         return NSWorkspace.shared.icon(for: .item)
-    }
-}
-
-private struct ClipboardHeaderIconButton: View {
-    let systemName: String
-    let isOn: Bool
-    let helpKey: String
-    let accessibilityLabelKey: LocalizedStringKey
-    let action: () -> Void
-
-    @FRState private var isHovering = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: systemName)
-                .font(.system(size: 11.5, weight: .semibold))
-                .foregroundColor(isOn || isHovering ? FRTheme.accentText : FRTheme.text)
-                .frame(width: 26, height: 24)
-                .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(isOn ? FRTheme.selection : (isHovering ? FRTheme.dropdownHoverFill : FRTheme.field))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(isOn ? FRTheme.accentText.opacity(0.5) : (isHovering ? FRTheme.accentText.opacity(0.35) : FRTheme.fieldBorder), lineWidth: 1)
-                )
-                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .onHover { isHovering = $0 }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isHovering)
-        .help(Text(LocalizedStringKey(helpKey)))
-        .accessibilityLabel(Text(accessibilityLabelKey))
-        .accessibilityValue(Text(LocalizedStringKey(isOn ? "已开启" : "已关闭")))
     }
 }

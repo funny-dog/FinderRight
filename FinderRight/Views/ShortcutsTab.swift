@@ -13,7 +13,7 @@ struct ShortcutsTab: View {
             ("shortcut.copyPath",     "复制路径",       "link"),
             ("shortcut.copyFileName", "复制文件名",     "character.cursor.ibeam"),
             ("shortcut.copyFileContent", "复制文件内容", "doc.plaintext"),
-            ("shortcut.goToDirectory", "打开路径…",     "arrow.right.circle"),
+            ("shortcut.goToDirectory", "快速搜索…",     "magnifyingglass"),
             ("shortcut.openTerminal", "打开终端",       "terminal"),
             ("shortcut.openEditor",   "打开编辑器",     "curlybraces"),
             ("shortcut.cut",          "剪切",           "scissors"),

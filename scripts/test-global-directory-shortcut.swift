@@ -29,20 +29,32 @@ struct GlobalDirectoryShortcutTests {
         let application = DialogTestApplication.shared as! DialogTestApplication
         application.setActivationPolicy(.prohibited)
         let delegate = AppDelegate()
-        weak var releasedDialog: FRDialog?
+        weak var releasedController: QuickSearchController?
         autoreleasepool {
             delegate.openGoToDirectory(initialPath: "/")
-            precondition(application.modalCalls == 0 && NSApp.modalWindow == nil, "打开路径不能进入后台模态循环")
-            guard let dialog = delegate.directoryDialog else { preconditionFailure("非模态输入框应保持可用") }
-            releasedDialog = dialog
+            precondition(application.modalCalls == 0 && NSApp.modalWindow == nil, "快速搜索不能进入后台模态循环")
+            guard let controller = delegate.quickSearchController else { preconditionFailure("非模态搜索面板应保持可用") }
+            releasedController = controller
             delegate.openGoToDirectory()
-            precondition(delegate.directoryDialog === dialog, "重复唤起应复用输入框")
-            dialog.windowWillClose(Notification(name: NSWindow.willCloseNotification))
-            precondition(delegate.directoryDialog == nil, "取消后应清除输入框状态")
+            precondition(delegate.quickSearchController === controller, "重复唤起应复用搜索面板")
+            let copyPasteboard = NSPasteboard.withUniqueName()
+            defer { copyPasteboard.releaseGlobally() }
+            let sampleItem = QuickSearchResultItem(
+                path: "/tmp/demo.txt",
+                name: "demo.txt",
+                displayParentPath: "/tmp",
+                isDirectory: false,
+                kind: .indexedMatch
+            )
+            precondition(controller.copyPath(sampleItem, to: copyPasteboard), "快速搜索复制路径应写入剪贴板成功")
+            let copiedPath = copyPasteboard.string(forType: .string) ?? ""
+            precondition(copiedPath.contains("demo.txt"), "剪贴板应包含复制的文件路径，实际：\(copiedPath)")
+            controller.windowWillClose(Notification(name: NSWindow.willCloseNotification))
+            precondition(delegate.quickSearchController == nil, "取消后应清除搜索面板状态")
         }
-        precondition(releasedDialog == nil, "关闭后不能因校验闭包引用而泄漏")
-        precondition(application.attentionRequests == 0, "显示路径输入框不应请求 Dock 提醒")
-        print("✓ 路径输入框：非模态、重复唤起、取消清理与释放检查通过")
+        precondition(releasedController == nil, "关闭后不能因闭包引用而泄漏")
+        precondition(application.attentionRequests == 0, "显示快速搜索面板不应请求 Dock 提醒")
+        print("✓ 快速搜索面板：非模态、重复唤起、取消清理与释放检查通过")
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -114,22 +126,26 @@ struct GlobalDirectoryShortcutTests {
         print("✓ 全局打开路径：默认关闭、事件派发、重复刷新、录制暂停、改键、关闭、冲突和清除检查通过")
 
         let menu = NSMenu()
-        func toolItems() -> (clipboard: NSMenuItem, screenshot: NSMenuItem) {
+        func toolItems() -> (quickSearch: NSMenuItem, clipboard: NSMenuItem, screenshot: NSMenuItem) {
             menu.removeAllItems()
             delegate.populate(menu, clipboardEnabled: true, screenshotEnabled: true, config: config)
-            guard let clipboard = menu.items.first(where: { $0.action == #selector(AppDelegate.openClipboardHistory) }),
+            guard let quickSearch = menu.items.first(where: { $0.action == #selector(AppDelegate.openQuickSearch) }),
+                  let clipboard = menu.items.first(where: { $0.action == #selector(AppDelegate.openClipboardHistory) }),
                   let screenshot = menu.items.first(where: { $0.action == #selector(AppDelegate.triggerScreenshot) }) else {
-                preconditionFailure("状态栏菜单应包含剪贴板与截图菜单项")
+                preconditionFailure("状态栏菜单应包含快速搜索、剪贴板与截图菜单项")
             }
-            return (clipboard, screenshot)
+            return (quickSearch, clipboard, screenshot)
         }
 
         let initialItems = toolItems()
+        precondition(initialItems.quickSearch.keyEquivalent == "" && initialItems.quickSearch.keyEquivalentModifierMask.isEmpty,
+                     "未设置快速搜索快捷键时菜单项右侧不应显示快捷键")
         precondition(initialItems.clipboard.keyEquivalent == "" && initialItems.clipboard.keyEquivalentModifierMask.isEmpty,
                      "未设置剪贴板快捷键时菜单项右侧不应显示快捷键")
         precondition(initialItems.screenshot.keyEquivalent == "" && initialItems.screenshot.keyEquivalentModifierMask.isEmpty,
                      "未设置截图快捷键时菜单项右侧不应显示快捷键")
         let targetSelectors: [Selector] = [
+            #selector(AppDelegate.openQuickSearch),
             #selector(AppDelegate.openClipboardHistory),
             #selector(AppDelegate.triggerScreenshot),
             #selector(AppDelegate.openSettings),
@@ -143,10 +159,15 @@ struct GlobalDirectoryShortcutTests {
                          "状态栏静态菜单文案不应带省略号：\(item.title)")
         }
 
+        let quickSearchShortcut = ActionShortcut(key: "G", modifiers: Int(NSEvent.ModifierFlags([.command, .shift]).rawValue))
+        config.setShortcut(quickSearchShortcut, forActionId: FinderKeyTakeover.goToDirectoryActionId)
         let clipboardShortcut = ActionShortcut(key: "V", modifiers: Int(NSEvent.ModifierFlags([.command, .option]).rawValue))
         config.setShortcut(clipboardShortcut, forActionId: FinderKeyTakeover.clipboardActionId)
         config.setShortcut(FinderKeyTakeover.defaultScreenshotShortcut, forActionId: FinderKeyTakeover.screenshotActionId)
         let configuredItems = toolItems()
+        precondition(configuredItems.quickSearch.keyEquivalent == "g"
+                     && configuredItems.quickSearch.keyEquivalentModifierMask == [.command, .shift],
+                     "快速搜索菜单项应显示用户设置的 ⇧⌘G 快捷键")
         precondition(configuredItems.clipboard.keyEquivalent == "v"
                      && configuredItems.clipboard.keyEquivalentModifierMask == [.command, .option],
                      "剪贴板菜单项应显示用户设置的 ⌥⌘V 快捷键")

@@ -198,7 +198,7 @@ public enum MenuFeatureCatalog {
                     serviceDeclaration: ServiceMenuDeclaration(message: "copyFileName", menuItemTitle: "FinderRight: Copy File Name")),
         MenuFeature(id: copyFileContent, nameKey: "复制文件内容", descriptionKey: "复制单选文本文件内容", systemImage: "doc.plaintext", tint: .teal,
                     serviceDeclaration: ServiceMenuDeclaration(message: "copyFileContent", menuItemTitle: "FinderRight: Copy File Content")),
-        MenuFeature(id: goToDirectory, nameKey: "打开路径…",     descriptionKey: "按路径在访达中显示或打开", systemImage: "arrow.right.circle", tint: .cyan,
+        MenuFeature(id: goToDirectory, nameKey: "快速搜索…",     descriptionKey: "按文件名极速搜索或输入路径直达", systemImage: "magnifyingglass", tint: .cyan,
                     serviceDeclaration: ServiceMenuDeclaration(message: "goToDirectory", menuItemTitle: "FinderRight: Go to Folder…")),
         MenuFeature(id: openTerminal, nameKey: "打开终端",       descriptionKey: "使用默认终端打开当前目录",   systemImage: "terminal", tint: .graphite,
                     serviceDeclaration: ServiceMenuDeclaration(message: "openTerminal", menuItemTitle: "FinderRight: Open in Terminal")),

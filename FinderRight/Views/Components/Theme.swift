@@ -1055,6 +1055,42 @@ struct FRIconButton: View {
     }
 }
 
+/// 顶栏切换图标按钮：统一固定/详情切换态视觉样式（带外框与选中高亮）
+struct FRHeaderIconButton: View {
+    let systemName: String
+    let isOn: Bool
+    let helpKey: String
+    let accessibilityLabelKey: LocalizedStringKey
+    let action: () -> Void
+
+    @FRState private var isHovering = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundColor(isOn || isHovering ? FRTheme.accentText : FRTheme.text)
+                .frame(width: 26, height: 24)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(isOn ? FRTheme.selection : (isHovering ? FRTheme.dropdownHoverFill : FRTheme.field))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(isOn ? FRTheme.accentText.opacity(0.5) : (isHovering ? FRTheme.accentText.opacity(0.35) : FRTheme.fieldBorder), lineWidth: 1)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovering = $0 }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isHovering)
+        .help(Text(LocalizedStringKey(helpKey)))
+        .accessibilityLabel(Text(accessibilityLabelKey))
+        .accessibilityValue(Text(LocalizedStringKey(isOn ? "已开启" : "已关闭")))
+    }
+}
+
 extension View {
     /// 拖拽排序目标行反馈：轻柔高亮 + 顶部 2pt 强调色插入指示线
     func frDropTarget(_ isTargeted: Bool) -> some View {

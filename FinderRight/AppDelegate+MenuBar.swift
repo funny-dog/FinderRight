@@ -47,6 +47,13 @@ extension AppDelegate {
         menu.addItem(.separator())
 
         var addedToolItem = false
+        if config.isActionEnabled(MenuFeatureCatalog.goToDirectory) {
+            let quickSearch = NSMenuItem(title: L("快速搜索"), action: #selector(openQuickSearch), keyEquivalent: "")
+            quickSearch.target = self
+            Self.applyShortcut(FinderKeyTakeover.goToDirectoryActionId, to: quickSearch, config: config)
+            menu.addItem(quickSearch)
+            addedToolItem = true
+        }
         if clipboardEnabled {
             let clipboard = NSMenuItem(title: L("剪贴板"), action: #selector(openClipboardHistory), keyEquivalent: "")
             clipboard.target = self
@@ -194,6 +201,10 @@ extension AppDelegate {
                              OperationRecord.truncatedSubject(record.subject),
                              OperationHistoryPresentation.failureSummary(record))
         ClipboardToast.show(message: message, style: record.results.isEmpty ? .failure : .partial)
+    }
+
+    @objc func openQuickSearch() {
+        openGoToDirectory()
     }
 
     @objc func openClipboardHistory() {
