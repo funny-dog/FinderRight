@@ -624,6 +624,73 @@ enum MiscTests {
             try assertTrue(buildUpgrade.isAppUpdated, "构建号变化视为更新")
         }
 
+        runTest("AppUpdateTracker：更新日志 New 徽章判定") {
+            let freshInstall = AppUpdateTracker.shouldMarkChangelogUnread(
+                lastRecordedVersion: nil,
+                currentVersion: "1.14.2",
+                hasCompletedOnboarding: false,
+                hasChangelogEntry: true
+            )
+            try assertTrue(!freshInstall, "全新安装不亮 New 徽章")
+
+            let legacyUpgrade = AppUpdateTracker.shouldMarkChangelogUnread(
+                lastRecordedVersion: nil,
+                currentVersion: "1.14.2",
+                hasCompletedOnboarding: true,
+                hasChangelogEntry: true
+            )
+            try assertTrue(legacyUpgrade, "老用户首次升到带徽章的版本时点亮 New")
+
+            let legacyWithoutEntry = AppUpdateTracker.shouldMarkChangelogUnread(
+                lastRecordedVersion: nil,
+                currentVersion: "1.14.2",
+                hasCompletedOnboarding: true,
+                hasChangelogEntry: false
+            )
+            try assertTrue(!legacyWithoutEntry, "缺少当前版本日志时不亮 New")
+
+            let upgraded = AppUpdateTracker.shouldMarkChangelogUnread(
+                lastRecordedVersion: "1.14.2",
+                currentVersion: "1.14.3",
+                hasCompletedOnboarding: true,
+                hasChangelogEntry: true
+            )
+            try assertTrue(upgraded, "跨版本升级时点亮 New")
+
+            let sameVersion = AppUpdateTracker.shouldMarkChangelogUnread(
+                lastRecordedVersion: "1.14.3",
+                currentVersion: "1.14.3",
+                hasCompletedOnboarding: true,
+                hasChangelogEntry: true
+            )
+            try assertTrue(!sameVersion, "同版本重启或仅构建号变化不亮 New")
+
+            let downgraded = AppUpdateTracker.shouldMarkChangelogUnread(
+                lastRecordedVersion: "1.14.3",
+                currentVersion: "1.14.2",
+                hasCompletedOnboarding: true,
+                hasChangelogEntry: true
+            )
+            try assertTrue(!downgraded, "降级回滚不亮 New")
+
+            try assertTrue(
+                AppUpdateTracker.shouldShowChangelogBadge(unreadVersion: "1.14.3", currentVersion: "1.14.3", hasChangelogEntry: true),
+                "未读版本匹配且存在日志时展示 New"
+            )
+            try assertTrue(
+                !AppUpdateTracker.shouldShowChangelogBadge(unreadVersion: "1.14.2", currentVersion: "1.14.3", hasChangelogEntry: true),
+                "未读版本与当前版本不一致时不展示 New"
+            )
+            try assertTrue(
+                !AppUpdateTracker.shouldShowChangelogBadge(unreadVersion: nil, currentVersion: "1.14.3", hasChangelogEntry: true),
+                "无未读版本时不展示 New"
+            )
+            try assertTrue(
+                !AppUpdateTracker.shouldShowChangelogBadge(unreadVersion: "1.14.3", currentVersion: "1.14.3", hasChangelogEntry: false),
+                "当前版本缺少日志条目时不展示 New"
+            )
+        }
+
         runTest("ChangelogCatalog：版本列表有序且每个版本包含更新条目") {
             let list = ChangelogCatalog.entries
             try assertTrue(!list.isEmpty, "更新日志条目不为空")

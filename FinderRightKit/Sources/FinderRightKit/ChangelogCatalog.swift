@@ -41,7 +41,8 @@ public struct ChangelogRelease: Equatable, Sendable {
 
 /// 内置的更新日志目录（支持离线浏览，按版本倒序排列）
 public enum ChangelogCatalog {
-    public static let releasesURL = URL(string: "https://github.com/funny-dog/FinderRight/releases")!
+    public static let repositoryURL = URL(string: "https://github.com/\(UpdatePolicy.repoOwner)/\(UpdatePolicy.repoName)")!
+    public static let releasesURL = repositoryURL.appendingPathComponent("releases")
 
     public static let entries: [ChangelogRelease] = [
         ChangelogRelease(

@@ -5,14 +5,23 @@ import FinderRightKit
 /// 简洁窗口；较长的授权与错误提示可滚动查看。
 struct CompactSettingsView: View {
     var isActive: Bool = true
+    var hasUnreadChangelog: Bool = false
     let onOpenPermissions: () -> Void
+    let onOpenChangelog: () -> Void
 
     @FRState private var isExtensionEnabled: Bool = FinderExtensionChecker.fastCheck
     @FRState private var menuIconStyle: MenuIconStyle = SharedConfig.shared.menuIconStyle
 
-    init(isActive: Bool = true, onOpenPermissions: @escaping () -> Void) {
+    init(
+        isActive: Bool = true,
+        hasUnreadChangelog: Bool = false,
+        onOpenPermissions: @escaping () -> Void,
+        onOpenChangelog: @escaping () -> Void = {}
+    ) {
         self.isActive = isActive
+        self.hasUnreadChangelog = hasUnreadChangelog
         self.onOpenPermissions = onOpenPermissions
+        self.onOpenChangelog = onOpenChangelog
     }
 
     var body: some View {
@@ -114,9 +123,18 @@ struct CompactSettingsView: View {
             appIconView
 
             VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: "FinderRight")
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundColor(FRTheme.text)
+                HStack(spacing: 6) {
+                    Text(verbatim: "FinderRight")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundColor(FRTheme.text)
+                    if hasUnreadChangelog {
+                        Button(action: onOpenChangelog) {
+                            FRChip(text: Text(verbatim: "New"), kind: .accent)
+                        }
+                        .buttonStyle(.plain)
+                        .help("查看新版更新日志")
+                    }
+                }
 
                 HStack(spacing: 6) {
                     Text("访达扩展")

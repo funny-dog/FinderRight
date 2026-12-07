@@ -5,6 +5,7 @@ import FinderRightKit
 /// 更新日志弹窗：展示各版本核心更新说明，支持离线秒开与 GitHub Releases 完整历史跳转。
 struct ChangelogSheet: View {
     @Binding var isPresented: Bool
+    @ObservedObject private var changelogBadge = ChangelogBadgeStore.shared
 
     private let currentVersion = UpdateChecker.shared.currentAppVersion
 
@@ -42,6 +43,10 @@ struct ChangelogSheet: View {
             }
             .frame(maxHeight: 380)
 
+            if !changelogBadge.isStarPromptDismissed {
+                starSupportBanner
+            }
+
             // 底栏 Footer
             HStack {
                 Button {
@@ -58,6 +63,46 @@ struct ChangelogSheet: View {
         .padding(22)
         .frame(width: 520)
         .frWindowBackground()
+        .onAppear {
+            changelogBadge.markChangelogRead()
+        }
+    }
+
+    private var starSupportBanner: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "star.fill")
+                .font(.system(size: 13))
+                .foregroundColor(FRTheme.accentText)
+
+            Text("个人维护不易，觉得顺手的话点个 Star 支持一下")
+                .font(.system(size: 12))
+                .foregroundColor(FRTheme.text)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Spacer(minLength: 4)
+
+            Button {
+                NSWorkspace.shared.open(ChangelogCatalog.repositoryURL)
+                changelogBadge.dismissStarPrompt()
+            } label: {
+                Label("去点个 Star", systemImage: "star")
+            }
+            .buttonStyle(.frPrimary)
+
+            FRIconButton(systemName: "xmark", help: LocalizedStringKey("不再提示")) {
+                changelogBadge.dismissStarPrompt()
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(FRTheme.card)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(FRTheme.accent.opacity(0.28), lineWidth: 1)
+        )
     }
 
     private func releaseCard(for release: ChangelogRelease) -> some View {

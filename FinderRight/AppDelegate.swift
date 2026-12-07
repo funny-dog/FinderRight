@@ -49,6 +49,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         SharedConfig.shared.appTheme = FRThemeID.current
 
         RecentOperations.shared.setCapacity(UserDefaults.standard.object(forKey: RecentOperations.capacityKey) as? Int ?? 100)
+        ChangelogBadgeStore.shared.evaluateOnLaunch(
+            hasCompletedOnboarding: UserDefaults.standard.bool(forKey: "hasCompletedOnboarding")
+        )
         setupStatusItem()
 
         // 注册 macOS Services：让右键操作在 iCloud / Google Drive 等 File Provider

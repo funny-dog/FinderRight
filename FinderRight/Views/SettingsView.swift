@@ -61,9 +61,12 @@ struct SettingsView: View {
 
     @ObservedObject private var navigation = SettingsNavigation.shared
     @ObservedObject private var presentation = SettingsPresentation.shared
+    @ObservedObject private var changelogBadge = ChangelogBadgeStore.shared
     @AppStorage(FRThemeID.storageKey) private var themeRaw = FRThemeID.midnight.rawValue
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FRState private var hasLoadedFullLayout = !SettingsPresentation.shared.isCompact
+    @FRState private var showingChangelog = false
+    @FRState private var pendingChangelogAfterExpand = false
 
     var body: some View {
         let showCompact = presentation.isCompact
@@ -76,10 +79,15 @@ struct SettingsView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay(alignment: .topTrailing) {
                 ZStack(alignment: .topTrailing) {
-                    CompactSettingsView(isActive: presentation.isCompact && !presentation.isTransitioning) {
-                        navigation.selectedTab = .permissions
-                        presentation.showFullSettings()
-                    }
+                    CompactSettingsView(
+                        isActive: presentation.isCompact && !presentation.isTransitioning,
+                        hasUnreadChangelog: changelogBadge.hasUnreadChangelog,
+                        onOpenPermissions: {
+                            navigation.selectedTab = .permissions
+                            presentation.showFullSettings()
+                        },
+                        onOpenChangelog: openChangelog
+                    )
                     .frame(width: SettingsWindowLayout.compactSize.width,
                            height: SettingsWindowLayout.compactSize.height)
                     .scaleEffect(showCompact ? 1 : 0.98, anchor: .topTrailing)
@@ -125,15 +133,44 @@ struct SettingsView: View {
                     hasLoadedFullLayout = true
                 }
             }
+            .onChange(of: presentation.isTransitioning) { transitioning in
+                if !transitioning, pendingChangelogAfterExpand {
+                    pendingChangelogAfterExpand = false
+                    if !presentation.isCompact {
+                        showingChangelog = true
+                    }
+                }
+            }
+            .sheet(isPresented: $showingChangelog) {
+                ChangelogSheet(isPresented: $showingChangelog)
+            }
             // 主题色变化时整棵视图重建，让所有动态颜色按新主题重新取值
             .id(themeRaw)
             .frWindowBackground()
             .ignoresSafeArea()
     }
 
+    private func openChangelog() {
+        changelogBadge.markChangelogRead()
+        guard presentation.isCompact else {
+            showingChangelog = true
+            return
+        }
+        presentation.showFullSettings()
+        if presentation.isTransitioning {
+            pendingChangelogAfterExpand = true
+        } else {
+            showingChangelog = true
+        }
+    }
+
     private var fullLayout: some View {
         HStack(spacing: 0) {
-            SettingsSidebar(selection: $navigation.selectedTab)
+            SettingsSidebar(
+                selection: $navigation.selectedTab,
+                hasUnreadChangelog: changelogBadge.hasUnreadChangelog,
+                onOpenChangelog: openChangelog
+            )
 
             Rectangle()
                 .fill(FRTheme.border)
@@ -168,6 +205,8 @@ struct SettingsView: View {
 
 private struct SettingsSidebar: View {
     @Binding var selection: SettingsView.SettingsTab
+    let hasUnreadChangelog: Bool
+    let onOpenChangelog: () -> Void
     @AppStorage("compactSidebar") private var isCompactSidebar = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -228,9 +267,11 @@ private struct SettingsSidebar: View {
                 .padding(.bottom, 6)
 
             HStack {
-                Text(verbatim: "v\(UpdateChecker.shared.currentAppVersion)")
-                    .font(.system(size: 11.5, design: .monospaced))
-                    .foregroundColor(FRTheme.mute)
+                SidebarVersionButton(
+                    version: UpdateChecker.shared.currentAppVersion,
+                    hasUnreadChangelog: hasUnreadChangelog,
+                    action: onOpenChangelog
+                )
                 Spacer(minLength: 0)
                 FRIconButton(
                     systemName: isCompactSidebar ? "list.bullet.indent" : "list.bullet",
@@ -245,13 +286,46 @@ private struct SettingsSidebar: View {
                     }
                 }
             }
-            .padding(.leading, 20)
+            .padding(.leading, 14)
             .padding(.trailing, 14)
             .padding(.bottom, 10)
         }
         .frame(width: 200)
         .frame(maxHeight: .infinity)
         .frSidebarBackground()
+    }
+}
+
+private struct SidebarVersionButton: View {
+    let version: String
+    let hasUnreadChangelog: Bool
+    let action: () -> Void
+
+    @FRState private var isHovering = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Text(verbatim: "v\(version)")
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .foregroundColor(isHovering ? FRTheme.text : FRTheme.mute)
+                if hasUnreadChangelog {
+                    FRChip(text: Text(verbatim: "New"), kind: .accent)
+                }
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(isHovering ? FRTheme.hover : Color.clear)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovering = $0 }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isHovering)
+        .help(hasUnreadChangelog ? LocalizedStringKey("查看新版更新日志") : LocalizedStringKey("查看更新日志"))
     }
 }
 

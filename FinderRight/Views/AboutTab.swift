@@ -59,7 +59,7 @@ struct AboutTab: View {
                                 subtitle: "源码与版本发布",
                                 trailingSymbol: "arrow.up.right"
                             ) {
-                                NSWorkspace.shared.open(URL(string: "https://github.com/funny-dog/FinderRight")!)
+                                NSWorkspace.shared.open(ChangelogCatalog.repositoryURL)
                             }
                             AboutGridCard(
                                 icon: "safari",
@@ -126,7 +126,8 @@ struct AboutTab: View {
     @ViewBuilder
     private var starButton: some View {
         let base = Button {
-            NSWorkspace.shared.open(URL(string: "https://github.com/funny-dog/FinderRight")!)
+            NSWorkspace.shared.open(ChangelogCatalog.repositoryURL)
+            ChangelogBadgeStore.shared.dismissStarPrompt()
         } label: {
             Label("GitHub Star", systemImage: "star.fill")
         }

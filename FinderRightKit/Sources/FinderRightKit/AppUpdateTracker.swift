@@ -55,4 +55,31 @@ public enum AppUpdateTracker {
             previousBuild: lastBuild
         )
     }
+
+    /// 评估本次启动是否点亮更新日志「New」徽章。
+    /// - 全新安装（未记录历史版本且未完成引导）：不亮，仅记录当前版本。
+    /// - 存量老用户首次升到带此功能的版本（未记录历史版本但已完成引导）：若当前版本有更新日志，点亮。
+    /// - 跨版本升级（`currentVersion > lastRecordedVersion`）：若当前版本有更新日志，点亮。
+    /// - 同版本、仅构建号变化、降级回滚或缺少对应日志：不亮。
+    public static func shouldMarkChangelogUnread(
+        lastRecordedVersion: String?,
+        currentVersion: String,
+        hasCompletedOnboarding: Bool,
+        hasChangelogEntry: Bool
+    ) -> Bool {
+        guard hasChangelogEntry else { return false }
+        guard let lastRecordedVersion else {
+            return hasCompletedOnboarding
+        }
+        return VersionComparator.compareVersions(currentVersion, lastRecordedVersion) == .orderedDescending
+    }
+
+    /// 根据持久化中的未读版本号判断当前界面是否应展示「New」徽章。
+    public static func shouldShowChangelogBadge(
+        unreadVersion: String?,
+        currentVersion: String,
+        hasChangelogEntry: Bool
+    ) -> Bool {
+        hasChangelogEntry && unreadVersion == currentVersion
+    }
 }

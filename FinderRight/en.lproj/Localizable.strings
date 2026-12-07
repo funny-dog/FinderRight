@@ -888,6 +888,11 @@
 "当前版本" = "Current";
 "在 GitHub Releases 查看完整历史" = "View Full History on GitHub Releases";
 "查看版本更新说明" = "View release notes";
+"查看更新日志" = "View What's New";
+"查看新版更新日志" = "View what's new in this version";
+"个人维护不易，觉得顺手的话点个 Star 支持一下" = "Independently maintained. If FinderRight helps, a GitHub Star keeps updates going.";
+"去点个 Star" = "Star on GitHub";
+"不再提示" = "Dismiss";
 "新增" = "New";
 "优化" = "Improved";
 "修复" = "Fixed";
