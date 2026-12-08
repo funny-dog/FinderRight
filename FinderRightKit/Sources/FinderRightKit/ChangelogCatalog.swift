@@ -46,6 +46,16 @@ public enum ChangelogCatalog {
 
     public static let entries: [ChangelogRelease] = [
         ChangelogRelease(
+            version: "1.14.3",
+            date: "2026-12-08",
+            items: [
+                ChangelogEntry(type: .feature, textKey: "将「打开路径」升级为「快速搜索」：支持本机文件名实时索引与秒查、多词与扩展名过滤、路径直达与 Tab 补全、⌘C 复制路径及当前会话临时固定窗口"),
+                ChangelogEntry(type: .feature, textKey: "快速查看增强：压缩包底栏汇总文件总数与解压后总大小"),
+                ChangelogEntry(type: .improvement, textKey: "设置窗口侧边栏支持在分组与紧凑布局间一键切换"),
+                ChangelogEntry(type: .improvement, textKey: "版本更新后在设置窗口展示更新日志「New」徽章")
+            ]
+        ),
+        ChangelogRelease(
             version: "1.14.2",
             date: "2026-12-02",
             items: [

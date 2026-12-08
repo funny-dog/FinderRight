@@ -1127,6 +1127,12 @@
 "正在粘贴，请完成后再清空剪切队列" = "Paste is in progress. Please wait until it finishes before clearing the cut queue.";
 "清空剪切队列失败：%@" = "Failed to clear cut queue: %@";
 
+/* v1.14.3 更新日志 */
+"将「打开路径」升级为「快速搜索」：支持本机文件名实时索引与秒查、多词与扩展名过滤、路径直达与 Tab 补全、⌘C 复制路径及当前会话临时固定窗口" = "Upgraded Open Path to Quick Search with live local filename indexing, multi-term and extension filtering, direct path navigation with Tab completion, ⌘C copy path, and per-session window pinning";
+"快速查看增强：压缩包底栏汇总文件总数与解压后总大小" = "Enhanced Quick Look: archive footers now summarize total file count and uncompressed size";
+"设置窗口侧边栏支持在分组与紧凑布局间一键切换" = "Added a toggle to switch the Settings sidebar between grouped and compact layouts";
+"版本更新后在设置窗口展示更新日志「New」徽章" = "Added a New badge in Settings after app updates";
+
 /* v1.14.2 更新日志 */
 "自定义命令新增常用预设模板，支持自选图标与配色（默认跟随主题），并支持开启「静默运行」（后台执行轻提示、失败可查看输出）及记入操作历史" = "Added built-in presets, custom icons and colors (matching the theme by default), optional silent execution (background run with toast feedback and output inspection on failure), and Operation History logging for custom commands";
 "轻量剪贴板支持键盘上下切换、回车复制、Delete 删除，并新增单条删除与一键清空操作" = "Added Up/Down arrow navigation, Return to copy, Delete to remove, per-item delete, and one-click Clear All to Lightweight Clipboard";
