@@ -228,11 +228,7 @@ public enum DiskUsage {
     }
 
     static func trimTrailingSlash(_ path: String) -> String {
-        var result = path
-        while result.count > 1, result.hasSuffix("/") {
-            result.removeLast()
-        }
-        return result
+        PathFormatter.trimmingTrailingSlashes(path)
     }
 
     // MARK: - 单文件

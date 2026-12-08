@@ -84,6 +84,7 @@ final class FileSearchIndexService: ObservableObject {
     private let generationLock = NSLock()
     private var buildGeneration: UInt64 = 0
     private var started = false
+    private var enabledSetting: Bool
     private var includeHiddenSetting: Bool
 
     private let workQueue = DispatchQueue(label: "com.finderright.app.fileSearchIndex.work", qos: .utility)
@@ -103,6 +104,7 @@ final class FileSearchIndexService: ObservableObject {
         let includeHidden = config.fileSearchIncludeHiddenDirs
         self.isEnabled = enabled
         self.includeHiddenDirectories = includeHidden
+        self.enabledSetting = enabled
         self.includeHiddenSetting = includeHidden
         self.state = enabled ? .loadingCache : .disabled
         self.snapshotByteCount = Self.diskSnapshotSize(at: self.snapshotURL)
@@ -120,6 +122,7 @@ final class FileSearchIndexService: ObservableObject {
         let enabled = config.fileSearchIndexEnabled
         let includeHidden = config.fileSearchIncludeHiddenDirs
         generationLock.lock()
+        enabledSetting = enabled
         includeHiddenSetting = includeHidden
         generationLock.unlock()
 
@@ -138,6 +141,9 @@ final class FileSearchIndexService: ObservableObject {
 
     func setEnabled(_ enabled: Bool) {
         config.fileSearchIndexEnabled = enabled
+        generationLock.lock()
+        enabledSetting = enabled
+        generationLock.unlock()
         DispatchQueue.main.async {
             self.isEnabled = enabled
         }
@@ -224,6 +230,12 @@ final class FileSearchIndexService: ObservableObject {
         return buildGeneration
     }
 
+    private func currentEnabled() -> Bool {
+        generationLock.lock()
+        defer { generationLock.unlock() }
+        return enabledSetting
+    }
+
     private func currentIncludeHidden() -> Bool {
         generationLock.lock()
         defer { generationLock.unlock() }
@@ -263,15 +275,7 @@ final class FileSearchIndexService: ObservableObject {
                 self.isDirty = false
                 self.lastSnapshotSaveDate = Date()
             }
-            let count = restored.index.activeCount
-            let memBytes = restored.index.estimatedMemoryBytes
-            let diskBytes = Self.diskSnapshotSize(at: snapshotURL)
-            DispatchQueue.main.async {
-                self.indexedCount = count
-                self.snapshotByteCount = diskBytes
-                self.estimatedMemoryBytes = memBytes
-                self.state = .ready(count: count, lastUpdated: Date())
-            }
+            publishReadyState(index: restored.index, generation: generation)
             startEventStream(since: restored.lastEventId)
             return
         }
@@ -319,8 +323,13 @@ final class FileSearchIndexService: ObservableObject {
         }
         persistSnapshotIfDirty(force: true)
 
-        let count = built.activeCount
-        let memBytes = built.estimatedMemoryBytes
+        publishReadyState(index: built, generation: generation)
+        startEventStream(since: startEventId)
+    }
+
+    private func publishReadyState(index: FileSearchIndex, generation: UInt64) {
+        let count = index.activeCount
+        let memBytes = index.estimatedMemoryBytes
         let diskBytes = Self.diskSnapshotSize(at: snapshotURL)
         DispatchQueue.main.async {
             guard self.currentGeneration() == generation else { return }
@@ -329,7 +338,6 @@ final class FileSearchIndexService: ObservableObject {
             self.estimatedMemoryBytes = memBytes
             self.state = .ready(count: count, lastUpdated: Date())
         }
-        startEventStream(since: startEventId)
     }
 
     private func stopAndClear(removeSnapshot: Bool) {
@@ -368,24 +376,23 @@ final class FileSearchIndexService: ObservableObject {
 
     private func stopEventStreamSync() {
         fsEventQueue.sync {
-            if let stream = self.eventStream {
-                FSEventStreamStop(stream)
-                FSEventStreamInvalidate(stream)
-                FSEventStreamRelease(stream)
-                self.eventStream = nil
-            }
-            self.pendingEventPaths.removeAll()
-            self.pendingDrainScheduled = false
+            self.teardownEventStreamOnQueue()
         }
     }
 
-    private func installEventStreamOnQueue(since eventId: UInt64) {
-        if let existing = eventStream {
-            FSEventStreamStop(existing)
-            FSEventStreamInvalidate(existing)
-            FSEventStreamRelease(existing)
+    private func teardownEventStreamOnQueue() {
+        if let stream = eventStream {
+            FSEventStreamStop(stream)
+            FSEventStreamInvalidate(stream)
+            FSEventStreamRelease(stream)
             eventStream = nil
         }
+        pendingEventPaths.removeAll()
+        pendingDrainScheduled = false
+    }
+
+    private func installEventStreamOnQueue(since eventId: UInt64) {
+        teardownEventStreamOnQueue()
         guard !roots.isEmpty else { return }
 
         var context = FSEventStreamContext(
@@ -424,7 +431,7 @@ final class FileSearchIndexService: ObservableObject {
     }
 
     private func handleFSEvents(paths: [String], flags: [FSEventStreamEventFlags], ids: [FSEventStreamEventId]) {
-        guard isEnabled else { return }
+        guard currentEnabled() else { return }
         let includeHidden = currentIncludeHidden()
 
         let rebuildFlags = FSEventStreamEventFlags(
@@ -534,12 +541,15 @@ final class FileSearchIndexService: ObservableObject {
     }
 
     private func scheduleDebouncedFullRebuild() {
-        pendingFullRebuildWork?.cancel()
-        let item = DispatchWorkItem { [weak self] in
-            self?.rebuildIndex()
+        workQueue.async { [weak self] in
+            guard let self, self.currentEnabled() else { return }
+            self.pendingFullRebuildWork?.cancel()
+            let item = DispatchWorkItem { [weak self] in
+                self?.rebuildIndex()
+            }
+            self.pendingFullRebuildWork = item
+            self.workQueue.asyncAfter(deadline: .now() + 2.0, execute: item)
         }
-        pendingFullRebuildWork = item
-        workQueue.asyncAfter(deadline: .now() + 2.0, execute: item)
     }
 
     private func persistSnapshotIfDirty(force: Bool) {

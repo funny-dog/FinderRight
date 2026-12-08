@@ -365,7 +365,6 @@
 "解压出错" = "Extraction Error";
 "粘贴文件失败" = "Paste Failed";
 "复制文件名功能已关闭，请在设置中启用" = "Copy File Name is disabled. Enable it in Settings.";
-"打开路径功能已关闭，请在设置中启用" = "Open Path is disabled. Enable it in Settings.";
 "无法写入剪贴板" = "Unable to write to the clipboard.";
 "请从访达调用粘贴服务" = "Please invoke the paste service from Finder.";
 "请从访达调用剪切服务" = "Please invoke the cut service from Finder.";
@@ -463,10 +462,6 @@
 "多选每行一项，同步用于「服务」菜单。" = "One per line; also used by Services.";
 
 /* Settings: menu order */
-"打开路径…" = "Open Path…";
-"文件或文件夹路径" = "File or folder path";
-"按路径在访达中显示或打开" = "Reveal or open a path in Finder";
-"输入或粘贴文件、文件夹的路径（绝对路径或以 ~/ 开头）" = "Type or paste the path of a file or folder (absolute, or starting with ~/)";
 "在访达中显示" = "Show in Finder";
 "请输入有效的绝对路径或以 ~/ 开头的路径" = "Enter a valid absolute path or a path starting with ~/";
 "路径不存在或无法访问" = "The path does not exist or cannot be accessed";
@@ -580,9 +575,6 @@
 "请输入解压密码。" = "Enter the password to extract it.";
 "密码错误，请重新输入。" = "Incorrect password. Please try again.";
 "解压" = "Extract";
-"打开路径" = "Open Path";
-"文件 · 位于 %@" = "File · in %@";
-"文件夹 · %@" = "Folder · %@";
 "未找到这个路径" = "Path not found";
 "密码" = "Password";
 "预览增强" = "Enhanced previews";
@@ -839,14 +831,10 @@
 "重启访达以刷新服务菜单" = "Relaunch Finder to refresh Services";
 "重启访达以刷新缓存（会关闭访达窗口）" = "Relaunch Finder to refresh cache (closes Finder windows)";
 
-// Global Open Path shortcut
-"全局生效" = "Use Globally";
+// Global Quick Search shortcut
 "可在其他应用中用同一快捷键唤起" = "Trigger Quick Search from any app with the same shortcut";
-"打开路径快捷键全局生效" = "Use the Open Path shortcut globally";
-"让打开路径快捷键全局生效？" = "Use the Open Path shortcut globally?";
 "开启后，在其他应用中按下该组合也会打开 FinderRight，可能覆盖原有操作（包括打开、保存对话框中的按键）。无法检测所有应用的快捷键冲突；注册成功也不代表没有冲突。" = "This combination will also open FinderRight from other apps and may override existing actions, including shortcuts in Open and Save dialogs. Conflicts with every app cannot be detected; successful registration does not guarantee there are no conflicts.";
 "开启全局生效" = "Enable Globally";
-"请先设置打开路径的快捷键" = "Set an Open Path shortcut first.";
 "当前键盘布局无法使用这个快捷键，请重新录制" = "This shortcut is unavailable in the current keyboard layout. Record it again.";
 "该组合不能用作全局快捷键，或已被系统使用，请重新录制" = "This combination cannot be used globally or is already used by the system. Record another shortcut.";
 "无法注册全局快捷键（错误 %d），请换一个组合。其他应用可能已注册此快捷键。" = "Could not register the global shortcut (error %d). Choose another combination; another app may have registered this shortcut.";
@@ -887,7 +875,6 @@
 "FinderRight 的功能演进与最新改进" = "Evolution and improvements in FinderRight";
 "当前版本" = "Current";
 "在 GitHub Releases 查看完整历史" = "View Full History on GitHub Releases";
-"查看版本更新说明" = "View release notes";
 "查看更新日志" = "View What's New";
 "查看新版更新日志" = "View what's new in this version";
 "个人维护不易，觉得顺手的话点个 Star 支持一下" = "Independently maintained. If FinderRight helps, a GitHub Star keeps updates going.";
@@ -1344,7 +1331,6 @@
 "访达增强" = "Finder Enhancements";
 "前往设置" = "Open Settings";
 "批量" = "Batch";
-"打开路径全局快捷键" = "Global Go to Path Shortcut";
 "自动解决剪切角标冲突" = "Resolve Cut Badge Conflicts Automatically";
 "所选项目已在目标文件夹中" = "Selected items are already in the destination folder";
 "无法打开所选终端" = "Unable to open the selected terminal";

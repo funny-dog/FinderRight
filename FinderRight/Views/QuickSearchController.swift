@@ -469,6 +469,7 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
 
         let work = DispatchWorkItem { [weak self] in
             guard let self, !self.isQueryCancelled(gen) else { return }
+            let hasConfigured = QuickSearchEngine.hasExistingFavoriteDirectories(favorites)
             let result = QuickSearchEngine.search(
                 query: rawQuery,
                 home: home,
@@ -482,6 +483,7 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
             )
             DispatchQueue.main.async { [weak self] in
                 guard let self, !self.isClosing, !self.isQueryCancelled(gen) else { return }
+                self.viewModel.hasConfiguredFavorites = hasConfigured
                 self.viewModel.mode = result.mode
                 self.viewModel.items = result.items
                 if let currentSelected = self.viewModel.selectedId,
@@ -520,24 +522,14 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
     // MARK: - 结果动作
 
     private func revealInFinder(_ item: QuickSearchResultItem) {
-        let url = URL(fileURLWithPath: item.path, isDirectory: item.isDirectory)
-        let enteredQuery = viewModel.query
-        if !viewModel.isPinned {
-            close(restoreFocus: false)
-        }
-
-        DispatchQueue.main.async {
-            if item.isDirectory && !item.isPackage {
-                self.openDirectoryInFinder(url, fallbackQuery: enteredQuery)
-            } else {
-                NSWorkspace.shared.activateFileViewerSelecting([url])
-                NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder")
-                    .first?.activate(options: [.activateIgnoringOtherApps])
-            }
-        }
+        performAction(on: item, openDirectly: false)
     }
 
     private func openItem(_ item: QuickSearchResultItem) {
+        performAction(on: item, openDirectly: true)
+    }
+
+    private func performAction(on item: QuickSearchResultItem, openDirectly: Bool) {
         let url = URL(fileURLWithPath: item.path, isDirectory: item.isDirectory)
         let enteredQuery = viewModel.query
         if !viewModel.isPinned {
@@ -547,7 +539,7 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
         DispatchQueue.main.async {
             if item.isDirectory && !item.isPackage {
                 self.openDirectoryInFinder(url, fallbackQuery: enteredQuery)
-            } else {
+            } else if openDirectly {
                 let openConfig = NSWorkspace.OpenConfiguration()
                 openConfig.activates = true
                 NSWorkspace.shared.open(url, configuration: openConfig) { _, error in
@@ -560,6 +552,10 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
                         }
                     }
                 }
+            } else {
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+                NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder")
+                    .first?.activate(options: [.activateIgnoringOtherApps])
             }
         }
     }
@@ -613,9 +609,7 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
     private func openFullDiskAccessSettings() {
         close(restoreFocus: false)
         DispatchQueue.main.async {
-            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
-                NSWorkspace.shared.open(url)
-            }
+            FullDiskAccessChecker.openSettings()
         }
     }
 }

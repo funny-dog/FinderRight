@@ -8,15 +8,28 @@ public enum FileSearchIndexPolicy {
 
     /// 默认索引目录（按顺序过滤出实际存在的非符号链接目录并去重）
     public static func defaultRoots(home: String) -> [String] {
-        let candidates = [home, "/Applications", "/System/Applications"]
+        resolveExistingRootDirectories([home, "/Applications", "/System/Applications"]).map(\.path)
+    }
+
+    @inline(__always)
+    public static func joinPath(_ parent: String, _ name: String) -> String {
+        parent == "/" ? "/\(name)" : "\(parent)/\(name)"
+    }
+
+    @inline(__always)
+    public static func pathPrefix(for root: String) -> String {
+        root == "/" ? "/" : root + "/"
+    }
+
+    static func resolveExistingRootDirectories(_ candidates: [String]) -> [(path: String, device: dev_t)] {
         var seen = Set<String>()
-        var result: [String] = []
+        var result: [(path: String, device: dev_t)] = []
         for raw in candidates {
             let path = normalizePath(raw)
             guard !path.isEmpty, seen.insert(path).inserted else { continue }
             var st = stat()
             guard lstat(path, &st) == 0, (st.st_mode & S_IFMT) == S_IFDIR else { continue }
-            result.append(path)
+            result.append((path, st.st_dev))
         }
         return result
     }
@@ -93,13 +106,13 @@ public enum FileSearchIndexPolicy {
         let normalizedHome = normalizePath(home)
         let normalizedRoots = roots.map(normalizePath)
         guard let matchedRoot = normalizedRoots.first(where: {
-            normalized == $0 || normalized.hasPrefix($0 == "/" ? "/" : $0 + "/")
+            normalized == $0 || normalized.hasPrefix(pathPrefix(for: $0))
         }) else {
             return false
         }
         if normalized == matchedRoot { return true }
 
-        let prefixLen = matchedRoot == "/" ? 1 : matchedRoot.count + 1
+        let prefixLen = pathPrefix(for: matchedRoot).count
         let relative = String(normalized.dropFirst(prefixLen))
         let components = relative.split(separator: "/").map(String.init)
         guard components.count <= maxDepth else { return false }
@@ -115,18 +128,13 @@ public enum FileSearchIndexPolicy {
             ) {
                 return false
             }
-            currentParent = currentParent == "/" ? "/\(component)" : "\(currentParent)/\(component)"
+            currentParent = joinPath(currentParent, component)
         }
         return true
     }
 
     public static func normalizePath(_ path: String) -> String {
-        guard path.count > 1 else { return path }
-        var result = path
-        while result.count > 1 && result.hasSuffix("/") {
-            result.removeLast()
-        }
-        return result
+        PathFormatter.trimmingTrailingSlashes(path)
     }
 }
 
@@ -481,17 +489,9 @@ public final class FileSearchIndex {
         onProgress: ((Int) -> Void)? = nil
     ) -> FileSearchIndex? {
         let normalizedHome = FileSearchIndexPolicy.normalizePath(home)
-        var uniqueRoots: [String] = []
-        var uniqueDevices: [dev_t] = []
-        var seenRoots = Set<String>()
-        for raw in roots {
-            let p = FileSearchIndexPolicy.normalizePath(raw)
-            guard !p.isEmpty, seenRoots.insert(p).inserted else { continue }
-            var st = stat()
-            guard lstat(p, &st) == 0, (st.st_mode & S_IFMT) == S_IFDIR else { continue }
-            uniqueRoots.append(p)
-            uniqueDevices.append(st.st_dev)
-        }
+        let resolvedRoots = FileSearchIndexPolicy.resolveExistingRootDirectories(roots)
+        let uniqueRoots = resolvedRoots.map(\.path)
+        let uniqueDevices = resolvedRoots.map(\.device)
 
         let index = FileSearchIndex(
             roots: uniqueRoots,
@@ -562,10 +562,10 @@ public final class FileSearchIndex {
                     let overBudget = totalEstimated >= maxNodes
                     lock.unlock()
 
-                    if overBudget {
+                    func releaseWorker(isHiddenBranch: Bool) {
                         lock.lock()
                         activeWorkers -= 1
-                        if !task.isHiddenBranch { activeVisibleWorkers -= 1 }
+                        if !isHiddenBranch { activeVisibleWorkers -= 1 }
                         let wakeAll = visibleQueue.isEmpty && activeVisibleWorkers == 0
                         lock.unlock()
                         if wakeAll {
@@ -573,6 +573,10 @@ public final class FileSearchIndex {
                         } else {
                             workerSemaphore.signal()
                         }
+                    }
+
+                    if overBudget {
+                        releaseWorker(isHiddenBranch: task.isHiddenBranch)
                         continue
                     }
 
@@ -594,7 +598,7 @@ public final class FileSearchIndex {
                                 home: normalizedHome,
                                 includeHiddenDirectories: includeHiddenDirectories
                             ) {
-                                let childPath = task.path == "/" ? "/\(entry.name)" : "\(task.path)/\(entry.name)"
+                                let childPath = FileSearchIndexPolicy.joinPath(task.path, entry.name)
                                 let childHidden = task.isHiddenBranch || entry.name.hasPrefix(".")
                                 let pending = PendingDir(
                                     rootIdx: task.rootIdx,
@@ -631,16 +635,7 @@ public final class FileSearchIndex {
                             onProgress?(snapshotCount)
                         }
                     } else {
-                        lock.lock()
-                        activeWorkers -= 1
-                        if !task.isHiddenBranch { activeVisibleWorkers -= 1 }
-                        let wakeAll = visibleQueue.isEmpty && activeVisibleWorkers == 0
-                        lock.unlock()
-                        if wakeAll {
-                            for _ in 0..<workerCount { workerSemaphore.signal() }
-                        } else {
-                            workerSemaphore.signal()
-                        }
+                        releaseWorker(isHiddenBranch: task.isHiddenBranch)
                     }
                 }
 
@@ -688,8 +683,7 @@ public final class FileSearchIndex {
                     )
                     if entry.isDirectory && !entry.isSymlink && !entry.isPackage,
                        (entry.device == 0 || entry.device == rootDev) {
-                        let childPath = batch.dirPath == "/" ? "/\(entry.name)" : "\(batch.dirPath)/\(entry.name)"
-                        dirNodeMap[childPath] = childIdx
+                        dirNodeMap[FileSearchIndexPolicy.joinPath(batch.dirPath, entry.name)] = childIdx
                     }
                 }
             }
@@ -710,7 +704,7 @@ public final class FileSearchIndex {
             guard (nodes[r].flags & NodeFlag.isDeleted) == 0 else { continue }
             let rootPath = nodeName(at: r)
             if normalized == rootPath { return rootIdx }
-            let prefix = rootPath == "/" ? "/" : rootPath + "/"
+            let prefix = FileSearchIndexPolicy.pathPrefix(for: rootPath)
             guard normalized.hasPrefix(prefix) else { continue }
             let rel = normalized.dropFirst(prefix.count)
             let parts = rel.split(separator: "/").map(String.init)
@@ -781,7 +775,7 @@ public final class FileSearchIndex {
         }
 
         let matchedRootIdx = roots.map(FileSearchIndexPolicy.normalizePath).firstIndex {
-            normalized == $0 || normalized.hasPrefix($0 == "/" ? "/" : $0 + "/")
+            normalized == $0 || normalized.hasPrefix(FileSearchIndexPolicy.pathPrefix(for: $0))
         }
         let expectedDevice: dev_t? = matchedRootIdx.flatMap { idx in
             idx < rootDevices.count ? rootDevices[idx] : nil
@@ -794,46 +788,43 @@ public final class FileSearchIndex {
             return nil
         }
 
+        func appendChildDirectories(
+            from dirEntries: [BulkDirectoryScanner.Entry],
+            parentPath: String,
+            childDepth: Int,
+            skipExisting: Bool,
+            to stack: inout [(String, Int)]
+        ) {
+            for entry in dirEntries where entry.isDirectory && !entry.isSymlink {
+                if let expectedDevice, expectedDevice != 0, entry.device != 0, entry.device != expectedDevice {
+                    continue
+                }
+                if skipExisting && existingChildDirNames.contains(entry.name) {
+                    continue
+                }
+                if FileSearchIndexPolicy.shouldDescend(
+                    intoDirectoryNamed: entry.name,
+                    parentPath: parentPath,
+                    depth: childDepth,
+                    home: home,
+                    includeHiddenDirectories: includeHiddenDirectories
+                ) {
+                    stack.append((FileSearchIndexPolicy.joinPath(parentPath, entry.name), childDepth))
+                }
+            }
+        }
+
         var newSubtrees: [String: [BulkDirectoryScanner.Entry]] = [:]
         var stack: [(String, Int)] = []
         let baseDepth = depthOf(normalized, roots: roots)
-        for entry in entries where entry.isDirectory && !entry.isSymlink {
-            if let expectedDevice, expectedDevice != 0, entry.device != 0, entry.device != expectedDevice {
-                continue
-            }
-            if !existingChildDirNames.contains(entry.name),
-               FileSearchIndexPolicy.shouldDescend(
-                   intoDirectoryNamed: entry.name,
-                   parentPath: normalized,
-                   depth: baseDepth + 1,
-                   home: home,
-                   includeHiddenDirectories: includeHiddenDirectories
-               ) {
-                let childPath = normalized == "/" ? "/\(entry.name)" : "\(normalized)/\(entry.name)"
-                stack.append((childPath, baseDepth + 1))
-            }
-        }
+        appendChildDirectories(from: entries, parentPath: normalized, childDepth: baseDepth + 1, skipExisting: true, to: &stack)
 
         var visitedDirs = 0
         while let (subPath, depth) = stack.popLast(), visitedDirs < 20_000 {
             visitedDirs += 1
             guard let subEntries = BulkDirectoryScanner.entries(atPath: subPath) else { continue }
             newSubtrees[subPath] = subEntries
-            for entry in subEntries where entry.isDirectory && !entry.isSymlink {
-                if let expectedDevice, expectedDevice != 0, entry.device != 0, entry.device != expectedDevice {
-                    continue
-                }
-                if FileSearchIndexPolicy.shouldDescend(
-                    intoDirectoryNamed: entry.name,
-                    parentPath: subPath,
-                    depth: depth + 1,
-                    home: home,
-                    includeHiddenDirectories: includeHiddenDirectories
-                ) {
-                    let childPath = subPath == "/" ? "/\(entry.name)" : "\(subPath)/\(entry.name)"
-                    stack.append((childPath, depth + 1))
-                }
-            }
+            appendChildDirectories(from: subEntries, parentPath: subPath, childDepth: depth + 1, skipExisting: false, to: &stack)
         }
 
         return .present(path: normalized, entries: entries, newSubtrees: newSubtrees)
@@ -842,7 +833,7 @@ public final class FileSearchIndex {
     private static func depthOf(_ path: String, roots: [String]) -> Int {
         for root in roots.map(FileSearchIndexPolicy.normalizePath) {
             if path == root { return 0 }
-            let prefix = root == "/" ? "/" : root + "/"
+            let prefix = FileSearchIndexPolicy.pathPrefix(for: root)
             if path.hasPrefix(prefix) {
                 return path.dropFirst(prefix.count).split(separator: "/").count
             }
@@ -928,8 +919,7 @@ public final class FileSearchIndex {
                     mtime: entry.modTime
                 )
                 if entry.isDirectory && !entry.isSymlink && !entry.isPackage {
-                    let childPath = path == "/" ? "/\(entry.name)" : "\(path)/\(entry.name)"
-                    attachSubtree(parentIdx: addedIdx, path: childPath, newSubtrees: newSubtrees)
+                    attachSubtree(parentIdx: addedIdx, path: FileSearchIndexPolicy.joinPath(path, entry.name), newSubtrees: newSubtrees)
                 }
             }
 
@@ -956,8 +946,7 @@ public final class FileSearchIndex {
         for entry in entries {
             let childIdx = appendNode(parent: parentIdx, name: entry.name, flags: Self.nodeFlags(for: entry), mtime: entry.modTime)
             if entry.isDirectory && !entry.isSymlink && !entry.isPackage {
-                let childPath = path == "/" ? "/\(entry.name)" : "\(path)/\(entry.name)"
-                attachSubtree(parentIdx: childIdx, path: childPath, newSubtrees: newSubtrees)
+                attachSubtree(parentIdx: childIdx, path: FileSearchIndexPolicy.joinPath(path, entry.name), newSubtrees: newSubtrees)
             }
         }
     }
@@ -1111,6 +1100,27 @@ public final class FileSearchIndex {
             }
         }
 
+        @inline(__always)
+        func findToken(
+            _ tokenIdx: Int,
+            haystack: UnsafePointer<UInt8>,
+            length: Int,
+            pureASCII: Bool
+        ) -> Int? {
+            if tokenNeedsUnicodeCaseFold[tokenIdx] && !pureASCII {
+                return Self.findSubstringUnicodeCaseInsensitive(
+                    haystack: haystack,
+                    haystackLen: length,
+                    needleToken: parsed.nameTokens[tokenIdx]
+                )
+            }
+            return Self.findSubstringFoldedASCII(
+                haystack: haystack,
+                haystackLen: length,
+                needleLower: nameTokenBytes[tokenIdx]
+            )
+        }
+
         func scanRange(
             start: Int,
             end: Int,
@@ -1159,18 +1169,7 @@ public final class FileSearchIndex {
 
                 if tokenCount > 0 {
                     for tIdx in 0..<tokenCount {
-                        let token = nameTokenBytes[tIdx]
-                        let pos: Int?
-                        if tokenNeedsUnicodeCaseFold[tIdx] && !nodePureASCII {
-                            pos = Self.findSubstringUnicodeCaseInsensitive(
-                                haystack: namePtr,
-                                haystackLen: nLen,
-                                needleToken: parsed.nameTokens[tIdx]
-                            )
-                        } else {
-                            pos = Self.findSubstringFoldedASCII(haystack: namePtr, haystackLen: nLen, needleLower: token)
-                        }
-                        if let pos {
+                        if let pos = findToken(tIdx, haystack: namePtr, length: nLen, pureASCII: nodePureASCII) {
                             matchedCountInName += 1
                             if pos < firstMatchPos { firstMatchPos = pos }
                             if tIdx < 64 {
@@ -1192,7 +1191,6 @@ public final class FileSearchIndex {
                                 : (overflowMatched?[tIdx] ?? false)
                             if alreadyInName { continue }
 
-                            let token = nameTokenBytes[tIdx]
                             var ancestorMatched = false
                             var p = node.parent
                             var steps = 0
@@ -1203,21 +1201,7 @@ public final class FileSearchIndex {
                                 if pOff + pLen <= bytesTotal {
                                     let pPtr = bytesBase.advanced(by: pOff)
                                     let pASCII = (pNode.asciiFlags & ASCIIFlag.pureASCII) != 0
-                                    let hit: Bool
-                                    if tokenNeedsUnicodeCaseFold[tIdx] && !pASCII {
-                                        hit = Self.findSubstringUnicodeCaseInsensitive(
-                                            haystack: pPtr,
-                                            haystackLen: pLen,
-                                            needleToken: parsed.nameTokens[tIdx]
-                                        ) != nil
-                                    } else {
-                                        hit = Self.findSubstringFoldedASCII(
-                                            haystack: pPtr,
-                                            haystackLen: pLen,
-                                            needleLower: token
-                                        ) != nil
-                                    }
-                                    if hit {
+                                    if findToken(tIdx, haystack: pPtr, length: pLen, pureASCII: pASCII) != nil {
                                         ancestorMatched = true
                                         break
                                     }

@@ -19,7 +19,7 @@ struct FullDiskAccessView: View {
                 "3. 打开 FinderRight 旁边的开关",
                 "4. 回到此处点击「重新检测」",
             ],
-            onOpen: openFullDiskAccessSettings,
+            onOpen: FullDiskAccessChecker.openSettings,
             onRecheck: { hasFDA = FullDiskAccessChecker.check() }
         )
         .onAppear {
@@ -29,12 +29,6 @@ struct FullDiskAccessView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             hasFDA = FullDiskAccessChecker.check()
         }
-    }
-
-    private func openFullDiskAccessSettings() {
-        // 通过 x-apple.systempreferences URL scheme 直接打开 FDA 设置面板
-        let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!
-        NSWorkspace.shared.open(url)
     }
 }
 
@@ -64,5 +58,11 @@ enum FullDiskAccessChecker {
             }
         }
         return false
+    }
+
+    static func openSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
+            NSWorkspace.shared.open(url)
+        }
     }
 }

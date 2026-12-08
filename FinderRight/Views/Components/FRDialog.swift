@@ -16,16 +16,8 @@ final class FRDialog: NSObject, NSWindowDelegate {
         case warning
     }
 
-    /// 输入框下方的实时提示，如「文件 · 位于 ~/Downloads」
-    struct Hint: Equatable {
-        let symbol: String
-        let text: String
-        let ok: Bool
-    }
-
     enum Input {
         case none
-        case text(initial: String, placeholder: String, accessibilityLabel: String, hint: ((String) -> Hint?)? = nil)
         case secure(placeholder: String)
         case choice([String], accessibilityLabel: String)
         case file(initialName: String, extensions: [String], allowsCustomExtension: Bool)
@@ -106,11 +98,6 @@ final class FRDialog: NSObject, NSWindowDelegate {
             }
         }
         fitContent(hosting)
-    }
-
-    /// 已在显示时再次触发：只把它提到前面
-    func bringToFront() {
-        panel.makeKeyAndOrderFront(nil)
     }
 
     /// 模态显示，返回按下的按钮下标（Esc 为 `cancelIndex`）
@@ -223,10 +210,9 @@ final class FRDialogModel: ObservableObject {
 
     @Published var message: String { didSet { onLayoutChange?() } }
     @Published var isError = false
-    @Published var text: String { didSet { updateHint() } }
+    @Published var text: String
     @Published var selected = 0 { didSet { if case .file = input { onLayoutChange?() } } }
     @Published var customExtension = ""
-    @Published private(set) var hint: FRDialog.Hint? { didSet { if hint != oldValue { onLayoutChange?() } } }
 
     var onPress: ((Int) -> Void)?
     var onLayoutChange: (() -> Void)?
@@ -239,14 +225,11 @@ final class FRDialogModel: ObservableObject {
         self.buttons = buttons
         self.input = input
         cancelIndex = buttons.count > 1 ? buttons.count - 1 : nil
-        if case .text(let initial, _, _, _) = input {
-            text = initial
-        } else if case .file(let initial, _, _) = input {
+        if case .file(let initial, _, _) = input {
             text = initial
         } else {
             text = ""
         }
-        updateHint()
     }
 
     var fileExtension: String? {
@@ -268,11 +251,6 @@ final class FRDialogModel: ObservableObject {
                 selected = extensions.count
             }
         }
-    }
-
-    private func updateHint() {
-        guard case .text(_, _, _, let provider?) = input else { return }
-        hint = provider(text)
     }
 }
 
@@ -303,15 +281,7 @@ private struct FRDialogView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
                 // 标明弹窗来源：从访达触发时用户看不到 FinderRight 的其他界面
-                HStack(spacing: 4) {
-                    Image(nsImage: NSApp.applicationIconImage)
-                        .resizable()
-                        .frame(width: 14, height: 14)
-                    Text("FinderRight")
-                        .font(.system(size: 11))
-                        .foregroundStyle(FRTheme.mute)
-                }
-                .accessibilityElement(children: .combine)
+                FRBrandBadge()
             }
 
             if !model.message.isEmpty {
@@ -366,27 +336,6 @@ private struct FRDialogView: View {
         switch model.input {
         case .none:
             EmptyView()
-        case .text(_, let placeholder, let label, _):
-            VStack(alignment: .leading, spacing: 6) {
-                FRTextFieldContainer(symbol: "folder", isFocused: focusedField == .primary, height: 32) {
-                    TextField("", text: $model.text, prompt: Text(placeholder))
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 13))
-                        .focused($focusedField, equals: .primary)
-                        .onSubmit { model.onPress?(0) }
-                        .accessibilityLabel(label)
-                }
-                if let hint = model.hint {
-                    HStack(spacing: 5) {
-                        Image(systemName: hint.symbol).accessibilityHidden(true)
-                        Text(hint.text).lineLimit(1).truncationMode(.middle)
-                    }
-                    .font(.system(size: 12))
-                    .foregroundStyle(hint.ok ? FRTheme.okText : FRTheme.mute)
-                    .padding(.horizontal, 2)
-                }
-            }
-            .padding(.top, 12)
         case .secure(let placeholder):
             FRTextFieldContainer(symbol: "key", isFocused: focusedField == .primary, height: 32) {
                 SecureField("", text: $model.text, prompt: Text(placeholder))

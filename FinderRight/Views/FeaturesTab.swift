@@ -107,7 +107,6 @@ struct FeaturesTab: View {
                             }
                             .buttonStyle(.frDestructive)
                             .controlSize(.small)
-                            .disabled(!indexService.isEnabled && indexService.snapshotByteCount == 0 && indexService.indexedCount == 0)
                         }
                     }
 

@@ -331,6 +331,37 @@ enum QuickSearchTests {
             try assertEqual(highlightedTexts, ["FinderRight", ".swift"], "相邻匹配 Finder+Right 应合并为一个区间")
         }
 
+        runTest("快速搜索：PathFormatter 与 DirectoryPath 统一路径清理、shell 转义单引号及常用目录存在性") {
+            try assertEqual(PathFormatter.trimmingTrailingSlashes("/"), "/")
+            try assertEqual(PathFormatter.trimmingTrailingSlashes("///"), "/")
+            try assertEqual(PathFormatter.trimmingTrailingSlashes(""), "")
+            try assertEqual(PathFormatter.trimmingTrailingSlashes("/Users/me///"), "/Users/me")
+
+            try assertEqual(PathFormatter.abbreviatingHome("/Users/me", home: "/Users/me///"), "~")
+            try assertEqual(PathFormatter.abbreviatingHome("/Users/me/Docs", home: "/Users/me/"), "~/Docs")
+            try assertEqual(PathFormatter.abbreviatingHome("/Users/me", home: ""), "/Users/me")
+
+            let home = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: home) }
+            let quotedDir = home.appendingPathComponent("Bob's Docs", isDirectory: true)
+            let nested = quotedDir.appendingPathComponent("Notes", isDirectory: true)
+            try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+
+            let shellEscaped = PathFormatter.shellQuoted(quotedDir.path + "/")
+            try assertEqual(DirectoryPath.expandedPath(for: shellEscaped, home: home.path + "/"), quotedDir.path + "/")
+            try assertEqual(DirectoryPath.expandedPath(for: "“\(quotedDir.path)”", home: home.path), quotedDir.path)
+
+            let quotedItems = QuickSearchEngine.pathItems(for: shellEscaped, home: home.path)
+            try assertEqual(quotedItems.first?.kind, .exactPath)
+            try assertEqual(quotedItems.first?.path, quotedDir.path)
+            try assertTrue(quotedItems.contains(where: { $0.kind == .pathCompletion && $0.name == "Notes" }),
+                           "shellQuoted 单引号路径应正确列出子目录补全")
+
+            let missingFav = home.appendingPathComponent("NotExists").path
+            try assertTrue(!QuickSearchEngine.hasExistingFavoriteDirectories([missingFav]))
+            try assertTrue(QuickSearchEngine.hasExistingFavoriteDirectories([missingFav, quotedDir.path]))
+        }
+
         runTest("快速搜索：SharedConfig 实时索引与隐藏目录开关默认值及重置") {
             let dir = makeTempDirectory()
             defer { try? FileManager.default.removeItem(at: dir) }

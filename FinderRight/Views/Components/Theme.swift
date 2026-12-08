@@ -1091,6 +1091,21 @@ struct FRHeaderIconButton: View {
     }
 }
 
+/// 顶栏来源标识：从访达或快捷键唤起独立面板时标明归属应用
+struct FRBrandBadge: View {
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable()
+                .frame(width: 14, height: 14)
+            Text("FinderRight")
+                .font(.system(size: 11))
+                .foregroundStyle(FRTheme.mute)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
 extension View {
     /// 拖拽排序目标行反馈：轻柔高亮 + 顶部 2pt 强调色插入指示线
     func frDropTarget(_ isTargeted: Bool) -> some View {

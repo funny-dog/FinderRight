@@ -11,6 +11,7 @@ final class QuickSearchViewModel: ObservableObject {
     @Published var items: [QuickSearchResultItem] = []
     @Published var selectedId: String?
     @Published var errorMessage: String?
+    @Published var hasConfiguredFavorites: Bool = false
     @Published var isIndexEnabled: Bool
     @Published var includeHiddenDirectories: Bool
     @Published var isPinned: Bool
@@ -94,12 +95,7 @@ private enum QuickSearchIconCache {
         } else if item.isPackage {
             image = NSWorkspace.shared.icon(forFile: item.path)
         } else {
-            let ext = (item.name as NSString).pathExtension
-            if !ext.isEmpty, let type = UTType(filenameExtension: ext) {
-                image = NSWorkspace.shared.icon(for: type)
-            } else {
-                image = NSWorkspace.shared.icon(forFile: item.path)
-            }
+            image = NSWorkspace.shared.icon(for: .data)
         }
         image.size = NSSize(width: 22, height: 22)
         cache.setObject(image, forKey: key)
@@ -182,15 +178,7 @@ struct QuickSearchView: View {
 
             Spacer(minLength: 8)
 
-            HStack(spacing: 4) {
-                Image(nsImage: NSApp.applicationIconImage)
-                    .resizable()
-                    .frame(width: 14, height: 14)
-                Text("FinderRight")
-                    .font(.system(size: 11))
-                    .foregroundStyle(FRTheme.mute)
-            }
-            .accessibilityElement(children: .combine)
+            FRBrandBadge()
 
             FRHeaderIconButton(
                 systemName: viewModel.isPinned ? "pin.fill" : "pin",
@@ -207,7 +195,7 @@ struct QuickSearchView: View {
     private var modeBadge: some View {
         switch viewModel.mode {
         case .favorites:
-            FRChip(text: Text(SharedConfig.shared.favoriteDirectories.isEmpty ? "快捷目录" : "常用目录"), kind: .neutral)
+            FRChip(text: Text(viewModel.hasConfiguredFavorites ? "常用目录" : "快捷目录"), kind: .neutral)
         case .path:
             FRChip(text: Text("路径直达"), kind: .accent)
         case .files:

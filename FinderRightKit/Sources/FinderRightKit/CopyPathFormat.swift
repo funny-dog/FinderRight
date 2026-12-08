@@ -37,16 +37,34 @@ public enum PathFormatter {
         return items.joined(separator: format == .shellEscaped ? " " : "\n")
     }
 
+    /// 剥离路径末尾多余的 `/`，保留根路径 `"/"` 与空串。
+    public static func trimmingTrailingSlashes(_ path: String) -> String {
+        guard path.count > 1 else { return path }
+        var result = path
+        while result.count > 1, result.hasSuffix("/") {
+            result.removeLast()
+        }
+        return result
+    }
+
+    /// 将处于用户主目录下的路径缩写为 `~` 开头；传入的 `home` 会先去除末尾斜杠。
+    public static func abbreviatingHome(_ path: String, home: String) -> String {
+        let normalizedHome = trimmingTrailingSlashes(home)
+        guard !normalizedHome.isEmpty else { return path }
+        if path == normalizedHome { return "~" }
+        if path.hasPrefix(normalizedHome + "/") {
+            return "~" + path.dropFirst(normalizedHome.count)
+        }
+        return path
+    }
+
     static func item(for url: URL, format: CopyPathFormat, home: String) -> String {
         let path = url.path
         switch format {
         case .absolute:
             return path
         case .tilde:
-            let home = home.hasSuffix("/") ? String(home.dropLast()) : home
-            if path == home { return "~" }
-            if path.hasPrefix(home + "/") { return "~" + path.dropFirst(home.count) }
-            return path
+            return abbreviatingHome(path, home: home)
         case .name:
             return url.lastPathComponent
         case .shellEscaped:

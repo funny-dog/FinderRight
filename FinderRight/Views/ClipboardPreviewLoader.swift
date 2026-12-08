@@ -71,12 +71,7 @@ enum ClipboardPreviewLoader {
     }
 
     static func abbreviateHome(_ path: String) -> String {
-        let home = IPCBridge.realUserHomeDirectory.path
-        if path == home { return "~" }
-        if path.hasPrefix(home + "/") {
-            return "~" + path.dropFirst(home.count)
-        }
-        return path
+        PathFormatter.abbreviatingHome(path, home: IPCBridge.realUserHomeDirectory.path)
     }
 
     static func isDirectory(_ url: URL) -> Bool {

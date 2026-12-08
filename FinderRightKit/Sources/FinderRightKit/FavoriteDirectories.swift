@@ -160,7 +160,8 @@ public enum FileTransferCheck: Equatable {
 
     /// 只做路径层面的判断（不访问文件系统），调用方需传入已规范化的绝对路径
     public static func check(source: String, destinationDirectory: String, mode: Mode) -> FileTransferCheck {
-        let src = trimmed(source), dest = trimmed(destinationDirectory)
+        let src = PathFormatter.trimmingTrailingSlashes(source)
+        let dest = PathFormatter.trimmingTrailingSlashes(destinationDirectory)
         if dest == src || dest.hasPrefix(src + "/") {
             return .destinationInsideSource
         }
@@ -168,9 +169,5 @@ public enum FileTransferCheck: Equatable {
             return .alreadyInDestination
         }
         return .ok
-    }
-
-    private static func trimmed(_ path: String) -> String {
-        path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
     }
 }

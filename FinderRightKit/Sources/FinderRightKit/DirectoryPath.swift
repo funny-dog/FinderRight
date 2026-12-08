@@ -34,15 +34,35 @@ public enum DirectoryPath {
         throw error
     }
 
-    private static func target(for input: String, home: String) throws -> Target {
-        let path: String
+    private static func expandTilde(_ input: String, home: String) -> String {
+        let normalizedHome = PathFormatter.trimmingTrailingSlashes(home)
         if input == "~" {
-            path = home
-        } else if input.hasPrefix("~/") {
-            path = home + input.dropFirst()
-        } else {
-            path = input
+            return normalizedHome
         }
+        if input.hasPrefix("~/") {
+            return normalizedHome + input.dropFirst()
+        }
+        return input
+    }
+
+    /// 对单条用户输入做统一清理：去首尾空白与排版引号，再经 shell 反转义或 `file://` 解析。
+    public static func normalizedInput(_ input: String) -> String {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let unquoted = unquotedTypographic(trimmed)
+        let candidates = FavoriteDirectories.candidatePaths(fromInput: unquoted)
+        return candidates.count == 1 ? candidates[0] : unquoted
+    }
+
+    /// 清理用户输入并展开 `~` 为绝对路径（不要求路径已存在，仅校验格式合法性）。
+    public static func expandedPath(for input: String, home: String) -> String? {
+        let normalized = normalizedInput(input)
+        let path = expandTilde(normalized, home: home)
+        guard path.hasPrefix("/"), !path.contains("\0") else { return nil }
+        return path
+    }
+
+    private static func target(for input: String, home: String) throws -> Target {
+        let path = expandTilde(input, home: home)
         guard path.hasPrefix("/"), !path.contains("\0") else { throw ValidationError.invalidPath }
 
         var isDirectory: ObjCBool = false

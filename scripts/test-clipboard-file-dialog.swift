@@ -57,12 +57,9 @@ struct ClipboardFileDialogChecks {
         image.selected = imageExtensions.count
         precondition(image.fileExtension == nil, "图片不能通过自定义后缀伪装格式")
 
-        let text = FRDialogModel(title: "", message: "", symbol: "folder", tone: .normal, buttons: ["打开"],
-                                 input: .text(initial: "~/Downloads", placeholder: "", accessibilityLabel: "路径"))
-        precondition(text.text == "~/Downloads" && text.fileExtension == nil)
         let choice = FRDialogModel(title: "", message: "", symbol: "doc", tone: .normal, buttons: ["创建"],
                                    input: .choice(["TXT", "Markdown"], accessibilityLabel: "类型"))
         precondition(choice.selected == 0 && choice.fileExtension == nil)
-        print("PASS: 剪贴板新建弹窗默认命名、固定类型、自定义后缀、图片限制及旧输入模式")
+        print("PASS: 剪贴板新建弹窗默认命名、固定类型、自定义后缀、图片限制及选项模式")
     }
 }

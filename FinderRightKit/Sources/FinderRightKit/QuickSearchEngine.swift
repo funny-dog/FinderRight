@@ -53,9 +53,10 @@ public enum QuickSearchEngine {
     public static func mode(for rawInput: String) -> QuickSearchMode {
         let trimmed = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty { return .favorites }
-        let cleaned = stripQuotes(trimmed)
+        let cleaned = DirectoryPath.normalizedInput(trimmed)
         let lower = cleaned.lowercased()
-        if cleaned == "~" || cleaned.hasPrefix("~/") || cleaned.hasPrefix("/") || lower.hasPrefix("file://") {
+        if cleaned == "~" || cleaned.hasPrefix("~/") || cleaned.hasPrefix("/")
+            || lower.hasPrefix("file://") || trimmed.lowercased().hasPrefix("file://") {
             return .path
         }
         return .files
@@ -128,6 +129,10 @@ public enum QuickSearchEngine {
         }
     }
 
+    public static func hasExistingFavoriteDirectories(_ favoriteDirectories: [String]) -> Bool {
+        !existingDirectories(from: favoriteDirectories).isEmpty
+    }
+
     private static func existingDirectories(from candidates: [String]) -> [String] {
         var seen = Set<String>()
         var result: [String] = []
@@ -174,7 +179,7 @@ public enum QuickSearchEngine {
             ))
         }
 
-        guard let expanded = expandedPathInput(rawInput, home: normalizedHome) else {
+        guard let expanded = DirectoryPath.expandedPath(for: rawInput, home: normalizedHome) else {
             return items
         }
 
@@ -262,7 +267,7 @@ public enum QuickSearchEngine {
         }
         guard let target = candidate else { return nil }
 
-        let prefersTilde = stripQuotes(rawInput.trimmingCharacters(in: .whitespacesAndNewlines)).hasPrefix("~")
+        let prefersTilde = DirectoryPath.normalizedInput(rawInput).hasPrefix("~")
         var display = prefersTilde ? abbreviatePath(target.path, home: normalizedHome) : target.path
         if target.isDirectory && !target.isPackage && !display.hasSuffix("/") {
             display += "/"
@@ -310,63 +315,6 @@ public enum QuickSearchEngine {
     }
 
     public static func abbreviatePath(_ path: String, home: String) -> String {
-        let normalizedHome = FileSearchIndexPolicy.normalizePath(home)
-        if path == normalizedHome { return "~" }
-        if !normalizedHome.isEmpty && path.hasPrefix(normalizedHome + "/") {
-            return "~" + path.dropFirst(normalizedHome.count)
-        }
-        return path
-    }
-
-    private static func expandedPathInput(_ rawInput: String, home: String) -> String? {
-        let trimmed = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        let unquoted = stripQuotes(trimmed)
-
-        if unquoted.lowercased().hasPrefix("file://"), let url = URL(string: unquoted), url.isFileURL {
-            return url.path
-        }
-
-        let unescaped = unescapeShellPath(unquoted)
-        if unescaped == "~" {
-            return home
-        }
-        if unescaped.hasPrefix("~/") {
-            return home + unescaped.dropFirst()
-        }
-        if unescaped.hasPrefix("/") {
-            return unescaped
-        }
-        return nil
-    }
-
-    private static func stripQuotes(_ text: String) -> String {
-        let pairs: [(Character, Character)] = [
-            ("\"", "\""), ("'", "'"), ("“", "”"), ("‘", "’"), ("「", "」")
-        ]
-        guard text.count >= 2, let first = text.first, let last = text.last,
-              pairs.contains(where: { $0.0 == first && $0.1 == last }) else {
-            return text
-        }
-        return String(text.dropFirst().dropLast()).trimmingCharacters(in: .whitespaces)
-    }
-
-    private static func unescapeShellPath(_ text: String) -> String {
-        guard text.contains("\\") else { return text }
-        var out = ""
-        out.reserveCapacity(text.count)
-        var escaped = false
-        for ch in text {
-            if escaped {
-                out.append(ch)
-                escaped = false
-            } else if ch == "\\" {
-                escaped = true
-            } else {
-                out.append(ch)
-            }
-        }
-        if escaped { out.append("\\") }
-        return out
+        PathFormatter.abbreviatingHome(path, home: home)
     }
 }
