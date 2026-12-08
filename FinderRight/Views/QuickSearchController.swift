@@ -134,7 +134,7 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
         self.viewModel = QuickSearchViewModel(
             initialQuery: initialPath,
             errorMessage: failure,
-            isPinned: config.quickSearchWindowPinned,
+            isPinned: false,
             indexService: indexService
         )
         self.panel = QuickSearchPanel(
@@ -388,10 +388,12 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
         close(restoreFocus: true)
     }
 
-    private func togglePin() {
-        let next = !viewModel.isPinned
-        viewModel.isPinned = next
-        config.quickSearchWindowPinned = next
+    var isPinned: Bool {
+        viewModel.isPinned
+    }
+
+    func togglePin() {
+        viewModel.isPinned.toggle()
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {

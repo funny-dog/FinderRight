@@ -85,7 +85,6 @@ public final class SharedConfig {
         static let screenshotEnabled = "screenshotEnabled"
         static let screenshotMode = "screenshotMode"
         static let fileSearchIncludeHiddenDirs = "fileSearchIncludeHiddenDirs"
-        static let quickSearchWindowPinned = "quickSearchWindowPinned"
         /// 一次性迁移标记：图标风格默认值已按「老用户保持单色线条」处理过
         static let iconStyleDefaultMigrated = "iconStyleDefaultMigrated"
     }
@@ -299,21 +298,6 @@ public final class SharedConfig {
             lock.lock()
             defer { lock.unlock() }
             store[Keys.fileSearchIncludeHiddenDirs] = newValue
-            save()
-        }
-    }
-
-    /// 快速搜索面板是否固定（默认不固定：打开结果或失焦后自动关闭）
-    public var quickSearchWindowPinned: Bool {
-        get {
-            lock.lock()
-            defer { lock.unlock() }
-            return store[Keys.quickSearchWindowPinned] as? Bool ?? false
-        }
-        set {
-            lock.lock()
-            defer { lock.unlock() }
-            store[Keys.quickSearchWindowPinned] = newValue
             save()
         }
     }

@@ -338,19 +338,15 @@ enum QuickSearchTests {
             let config = SharedConfig(fileURL: url)
             try assertTrue(config.fileSearchIndexEnabled, "实时索引默认开启")
             try assertTrue(config.fileSearchIncludeHiddenDirs, "包含隐藏目录默认开启")
-            try assertTrue(!config.quickSearchWindowPinned, "快速搜索固定默认关闭")
             config.fileSearchIndexEnabled = false
             config.fileSearchIncludeHiddenDirs = false
-            config.quickSearchWindowPinned = true
             let reloaded = SharedConfig(fileURL: url)
             try assertTrue(!reloaded.fileSearchIndexEnabled)
             try assertTrue(!reloaded.fileSearchIncludeHiddenDirs)
-            try assertTrue(reloaded.quickSearchWindowPinned)
             config.resetToDefaults()
             let reset = SharedConfig(fileURL: url)
             try assertTrue(reset.fileSearchIndexEnabled)
             try assertTrue(reset.fileSearchIncludeHiddenDirs)
-            try assertTrue(!reset.quickSearchWindowPinned)
         }
     }
 }

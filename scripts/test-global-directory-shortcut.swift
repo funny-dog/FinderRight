@@ -49,10 +49,22 @@ struct GlobalDirectoryShortcutTests {
             precondition(controller.copyPath(sampleItem, to: copyPasteboard), "快速搜索复制路径应写入剪贴板成功")
             let copiedPath = copyPasteboard.string(forType: .string) ?? ""
             precondition(copiedPath.contains("demo.txt"), "剪贴板应包含复制的文件路径，实际：\(copiedPath)")
+            precondition(!controller.isPinned, "快速搜索每次打开默认应为非固定状态")
+            controller.togglePin()
+            precondition(controller.isPinned, "切换固定按钮后当前会话应保持固定")
             controller.windowWillClose(Notification(name: NSWindow.willCloseNotification))
             precondition(delegate.quickSearchController == nil, "取消后应清除搜索面板状态")
         }
         precondition(releasedController == nil, "关闭后不能因闭包引用而泄漏")
+        autoreleasepool {
+            delegate.openGoToDirectory()
+            guard let reopened = delegate.quickSearchController else { preconditionFailure("再次唤起应创建搜索面板") }
+            releasedController = reopened
+            precondition(!reopened.isPinned, "关闭后再次打开应恢复为非固定状态")
+            reopened.windowWillClose(Notification(name: NSWindow.willCloseNotification))
+            precondition(delegate.quickSearchController == nil, "再次取消后应清除搜索面板状态")
+        }
+        precondition(releasedController == nil, "再次关闭后不能因闭包引用而泄漏")
         precondition(application.attentionRequests == 0, "显示快速搜索面板不应请求 Dock 提醒")
         print("✓ 快速搜索面板：非模态、重复唤起、取消清理与释放检查通过")
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
