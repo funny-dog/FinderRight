@@ -469,3 +469,125 @@ public struct ClipboardHistoryPersistence {
         }
     }
 }
+
+/// 剪贴板窗口在简略态与详情展开态之间切换的布局计算与状态编解码
+public enum ClipboardWindowLayout {
+    public struct ScreenBounds: Equatable {
+        public let frame: CGRect
+        public let visibleFrame: CGRect
+
+        public init(frame: CGRect, visibleFrame: CGRect) {
+            self.frame = frame
+            self.visibleFrame = visibleFrame
+        }
+    }
+
+    public struct TransitionResult: Equatable {
+        public let frame: CGRect
+        public let savedCompactFrame: CGRect?
+
+        public init(frame: CGRect, savedCompactFrame: CGRect?) {
+            self.frame = frame
+            self.savedCompactFrame = savedCompactFrame
+        }
+    }
+
+    /// 计算剪贴板窗口切换展开/收起后的目标 frame 与需保存的简略态位置尺寸。
+    public static func transitionFrame(
+        currentFrame: CGRect,
+        showDetails: Bool,
+        savedCompactFrame: CGRect?,
+        minFrameSize: CGSize,
+        targetFrameSize: CGSize,
+        screens: [ScreenBounds],
+        fallbackVisibleFrame: CGRect?
+    ) -> TransitionResult {
+        var frame = currentFrame
+        let nextSaved: CGRect?
+        let clampVisibleFrame: CGRect?
+
+        if showDetails {
+            nextSaved = savedCompactFrame ?? currentFrame
+            frame.size.width = max(minFrameSize.width, targetFrameSize.width)
+            frame.size.height = max(minFrameSize.height, max(currentFrame.height, targetFrameSize.height))
+            frame.origin.y = currentFrame.maxY - frame.size.height
+            clampVisibleFrame = fallbackVisibleFrame ?? matchingVisibleFrame(for: currentFrame, in: screens)
+        } else if let saved = savedCompactFrame {
+            nextSaved = nil
+            frame = saved
+            frame.size.width = max(minFrameSize.width, saved.width)
+            frame.size.height = max(minFrameSize.height, saved.height)
+            frame.origin.y = saved.maxY - frame.size.height
+            clampVisibleFrame = matchingVisibleFrame(for: frame, in: screens) ?? fallbackVisibleFrame
+        } else {
+            nextSaved = nil
+            frame.size.width = max(minFrameSize.width, targetFrameSize.width)
+            frame.size.height = max(minFrameSize.height, min(currentFrame.height, targetFrameSize.height))
+            frame.origin.y = currentFrame.maxY - frame.size.height
+            clampVisibleFrame = fallbackVisibleFrame ?? matchingVisibleFrame(for: currentFrame, in: screens)
+        }
+
+        if let visible = clampVisibleFrame {
+            frame = clamped(frame, to: visible, minSize: minFrameSize)
+        }
+        return TransitionResult(frame: frame, savedCompactFrame: nextSaved)
+    }
+
+    public static func encodeFrame(_ rect: CGRect) -> [Double] {
+        [Double(rect.origin.x), Double(rect.origin.y), Double(rect.size.width), Double(rect.size.height)]
+    }
+
+    public static func decodeFrame(_ raw: Any?) -> CGRect? {
+        let values: [Double]
+        if let doubles = raw as? [Double] {
+            values = doubles
+        } else if let numbers = raw as? [NSNumber] {
+            values = numbers.map(\.doubleValue)
+        } else {
+            return nil
+        }
+        guard values.count == 4, values.allSatisfy(\.isFinite) else { return nil }
+        let width = values[2]
+        let height = values[3]
+        guard width > 0, height > 0 else { return nil }
+        return CGRect(x: values[0], y: values[1], width: width, height: height)
+    }
+
+    private static func matchingVisibleFrame(for rect: CGRect, in screens: [ScreenBounds]) -> CGRect? {
+        var bestVisible: CGRect?
+        var bestArea: CGFloat = 0
+        for screen in screens {
+            let intersection = rect.intersection(screen.frame)
+            guard !intersection.isNull, intersection.width > 0, intersection.height > 0 else { continue }
+            let area = intersection.width * intersection.height
+            if area > bestArea {
+                bestArea = area
+                bestVisible = screen.visibleFrame
+            }
+        }
+        return bestVisible
+    }
+
+    private static func clamped(_ rect: CGRect, to visible: CGRect, minSize: CGSize) -> CGRect {
+        var frame = rect
+        if visible.width > 0 {
+            frame.size.width = max(minSize.width, min(frame.size.width, visible.width))
+        }
+        if visible.height > 0 {
+            frame.size.height = max(minSize.height, min(frame.size.height, visible.height))
+        }
+        if frame.maxX > visible.maxX {
+            frame.origin.x = max(visible.minX, visible.maxX - frame.width)
+        }
+        if frame.minX < visible.minX {
+            frame.origin.x = visible.minX
+        }
+        if frame.minY < visible.minY {
+            frame.origin.y = visible.minY
+        }
+        if frame.maxY > visible.maxY {
+            frame.origin.y = max(visible.minY, visible.maxY - frame.height)
+        }
+        return frame
+    }
+}

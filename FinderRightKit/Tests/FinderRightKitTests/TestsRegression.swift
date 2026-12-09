@@ -540,5 +540,127 @@ enum RegressionTests {
             navStore.remove(id: navA)
             try assertEqual(ClipboardHistoryStore.nextSelectedIdAfterRemoval(in: navStore.items, removingId: navC), nil)
         }
+
+        runTest("剪贴板窗口：展开后恢复简略态应还原原位置与尺寸") {
+            let mainVisible = CGRect(x: 0, y: 0, width: 1440, height: 875)
+            let secondaryVisible = CGRect(x: 1440, y: 0, width: 1440, height: 875)
+            let mainScreen = ClipboardWindowLayout.ScreenBounds(
+                frame: CGRect(x: 0, y: 0, width: 1440, height: 900),
+                visibleFrame: mainVisible
+            )
+            let secondaryScreen = ClipboardWindowLayout.ScreenBounds(
+                frame: CGRect(x: 1440, y: 0, width: 1440, height: 900),
+                visibleFrame: secondaryVisible
+            )
+
+            let compactMin = CGSize(width: 268, height: 240)
+            let compactTarget = CGSize(width: 300, height: 360)
+            let expandedMin = CGSize(width: 560, height: 380)
+            let expandedTarget = CGSize(width: 740, height: 480)
+
+            // 1. 简略窗口靠近右边界与底边界展开时被推入屏幕，收起时应精确还原展开前位置与尺寸
+            let compactEdgeFrame = CGRect(x: 1120, y: 20, width: 310, height: 380)
+            let expandedResult = ClipboardWindowLayout.transitionFrame(
+                currentFrame: compactEdgeFrame,
+                showDetails: true,
+                savedCompactFrame: nil,
+                minFrameSize: expandedMin,
+                targetFrameSize: expandedTarget,
+                screens: [mainScreen],
+                fallbackVisibleFrame: mainVisible
+            )
+            try assertEqual(expandedResult.savedCompactFrame, compactEdgeFrame)
+            try assertEqual(expandedResult.frame.origin.x, mainVisible.maxX - expandedTarget.width)
+            try assertEqual(expandedResult.frame.origin.y, mainVisible.minY)
+            try assertEqual(expandedResult.frame.size, expandedTarget)
+
+            // 已展开状态下再次触发展开，不得覆盖最初保存的简略态位置尺寸
+            let movedExpanded = CGRect(x: 300, y: 200, width: 780, height: 520)
+            let reExpanded = ClipboardWindowLayout.transitionFrame(
+                currentFrame: movedExpanded,
+                showDetails: true,
+                savedCompactFrame: expandedResult.savedCompactFrame,
+                minFrameSize: expandedMin,
+                targetFrameSize: expandedTarget,
+                screens: [mainScreen],
+                fallbackVisibleFrame: mainVisible
+            )
+            try assertEqual(reExpanded.savedCompactFrame, compactEdgeFrame)
+
+            // 收起后精确回到原简略位置与尺寸，并清空保存记录
+            let restoredResult = ClipboardWindowLayout.transitionFrame(
+                currentFrame: expandedResult.frame,
+                showDetails: false,
+                savedCompactFrame: expandedResult.savedCompactFrame,
+                minFrameSize: compactMin,
+                targetFrameSize: compactTarget,
+                screens: [mainScreen],
+                fallbackVisibleFrame: mainVisible
+            )
+            try assertEqual(restoredResult.frame, compactEdgeFrame)
+            try assertEqual(restoredResult.savedCompactFrame, nil)
+
+            // 2. 在副屏展开并被拖到主屏缩放，收起后仍应还原回副屏原位置与尺寸
+            let secondaryCompact = CGRect(x: 2540, y: 120, width: 320, height: 400)
+            let expandedOnSecondary = ClipboardWindowLayout.transitionFrame(
+                currentFrame: secondaryCompact,
+                showDetails: true,
+                savedCompactFrame: nil,
+                minFrameSize: expandedMin,
+                targetFrameSize: expandedTarget,
+                screens: [mainScreen, secondaryScreen],
+                fallbackVisibleFrame: secondaryVisible
+            )
+            let draggedToMain = CGRect(x: 180, y: 240, width: 820, height: 540)
+            let restoredToSecondary = ClipboardWindowLayout.transitionFrame(
+                currentFrame: draggedToMain,
+                showDetails: false,
+                savedCompactFrame: expandedOnSecondary.savedCompactFrame,
+                minFrameSize: compactMin,
+                targetFrameSize: compactTarget,
+                screens: [mainScreen, secondaryScreen],
+                fallbackVisibleFrame: mainVisible
+            )
+            try assertEqual(restoredToSecondary.frame, secondaryCompact)
+            try assertEqual(restoredToSecondary.savedCompactFrame, nil)
+
+            // 3. 原副屏断开后收起，应安全回落并钳制到当前可用屏幕可见区域内
+            let fallbackRestored = ClipboardWindowLayout.transitionFrame(
+                currentFrame: draggedToMain,
+                showDetails: false,
+                savedCompactFrame: expandedOnSecondary.savedCompactFrame,
+                minFrameSize: compactMin,
+                targetFrameSize: compactTarget,
+                screens: [mainScreen],
+                fallbackVisibleFrame: mainVisible
+            )
+            try assertTrue(mainVisible.contains(fallbackRestored.frame), "原屏幕断开后恢复的简略窗口应钳制在主屏可见区域内")
+            try assertEqual(fallbackRestored.frame.size, secondaryCompact.size)
+            try assertEqual(fallbackRestored.savedCompactFrame, nil)
+
+            // 4. 无历史简略位置记录时收起，保持按顶部左对齐缩回简略尺寸
+            let noSavedExpanded = CGRect(x: 200, y: 160, width: 740, height: 500)
+            let noSavedRestored = ClipboardWindowLayout.transitionFrame(
+                currentFrame: noSavedExpanded,
+                showDetails: false,
+                savedCompactFrame: nil,
+                minFrameSize: compactMin,
+                targetFrameSize: compactTarget,
+                screens: [mainScreen],
+                fallbackVisibleFrame: mainVisible
+            )
+            try assertEqual(noSavedRestored.frame, CGRect(x: 200, y: 300, width: 300, height: 360))
+            try assertEqual(noSavedRestored.savedCompactFrame, nil)
+
+            // 5. 持久化编解码往返与非法输入校验
+            let encoded = ClipboardWindowLayout.encodeFrame(secondaryCompact)
+            try assertEqual(ClipboardWindowLayout.decodeFrame(encoded), secondaryCompact)
+            try assertEqual(ClipboardWindowLayout.decodeFrame(nil), nil)
+            try assertEqual(ClipboardWindowLayout.decodeFrame([1.0, 2.0, 3.0]), nil)
+            try assertEqual(ClipboardWindowLayout.decodeFrame([1.0, 2.0, 0.0, 100.0]), nil)
+            try assertEqual(ClipboardWindowLayout.decodeFrame([1.0, 2.0, 100.0, -10.0]), nil)
+            try assertEqual(ClipboardWindowLayout.decodeFrame([Double.nan, 2.0, 100.0, 100.0]), nil)
+            try assertEqual(ClipboardWindowLayout.decodeFrame([1.0, Double.infinity, 100.0, 100.0]), nil)
+        }
     }
 }

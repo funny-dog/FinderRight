@@ -7,13 +7,23 @@ import FinderRightKit
 final class ClipboardHistoryController: NSObject, NSWindowDelegate {
     static let shared = ClipboardHistoryController()
     private var window: NSWindow?
-    private var sizeBeforeExpand: NSSize?
+    private var frameBeforeExpand: NSRect?
+    private let defaults: UserDefaults
     private let viewState = ClipboardViewState()
 
+    private static let frameBeforeExpandKey = "FRTransientPanel.clipboardHistoryCompact.frameBeforeExpand"
     private static let compactSize = CGSize(width: 300, height: 360)
     private static let expandedSize = CGSize(width: 740, height: 480)
     private static let compactMinSize = CGSize(width: 268, height: 240)
     private static let expandedMinSize = CGSize(width: 560, height: 380)
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        self.frameBeforeExpand = ClipboardWindowLayout.decodeFrame(
+            defaults.array(forKey: Self.frameBeforeExpandKey)
+        )
+        super.init()
+    }
 
     func show() {
         guard ClipboardHistoryService.shared.isEnabled else { return }
@@ -60,6 +70,8 @@ final class ClipboardHistoryController: NSObject, NSWindowDelegate {
                 : panel.frame.width > Self.compactSize.width + 60
             if needsLayoutSync {
                 updateLayout(showDetails: showDetails, animated: false)
+            } else if !showDetails && frameBeforeExpand != nil {
+                setFrameBeforeExpand(nil)
             }
         }
         updateWindowLevel(pinned: ClipboardHistoryService.shared.isPinned)
@@ -95,37 +107,29 @@ final class ClipboardHistoryController: NSObject, NSWindowDelegate {
         let targetFrameSize = NSWindow.frameRect(
             forContentRect: NSRect(origin: .zero, size: targetContent),
             styleMask: panel.styleMask).size
-        var frame = panel.frame
-        let topY = frame.maxY
-        if showDetails {
-            if sizeBeforeExpand == nil, frame.width < Self.expandedMinSize.width { sizeBeforeExpand = frame.size }
-            frame.size.width = max(minFrameSize.width, targetFrameSize.width)
-            frame.size.height = max(minFrameSize.height, max(frame.height, targetFrameSize.height))
-        } else if let saved = sizeBeforeExpand {
-            sizeBeforeExpand = nil
-            frame.size.width = max(minFrameSize.width, saved.width)
-            frame.size.height = max(minFrameSize.height, saved.height)
+        let screens = NSScreen.screens.map {
+            ClipboardWindowLayout.ScreenBounds(frame: $0.frame, visibleFrame: $0.visibleFrame)
+        }
+        let fallbackVisibleFrame = (panel.screen ?? NSScreen.main)?.visibleFrame
+        let result = ClipboardWindowLayout.transitionFrame(
+            currentFrame: panel.frame,
+            showDetails: showDetails,
+            savedCompactFrame: frameBeforeExpand,
+            minFrameSize: minFrameSize,
+            targetFrameSize: targetFrameSize,
+            screens: screens,
+            fallbackVisibleFrame: fallbackVisibleFrame)
+        setFrameBeforeExpand(result.savedCompactFrame)
+        panel.setFrame(result.frame, display: true, animate: animated)
+    }
+
+    private func setFrameBeforeExpand(_ frame: NSRect?) {
+        frameBeforeExpand = frame
+        if let frame {
+            defaults.set(ClipboardWindowLayout.encodeFrame(frame), forKey: Self.frameBeforeExpandKey)
         } else {
-            frame.size.width = max(minFrameSize.width, targetFrameSize.width)
-            frame.size.height = max(minFrameSize.height, min(frame.height, targetFrameSize.height))
+            defaults.removeObject(forKey: Self.frameBeforeExpandKey)
         }
-        frame.origin.y = topY - frame.size.height
-        if let screen = panel.screen ?? NSScreen.main {
-            let visible = screen.visibleFrame
-            if frame.maxX > visible.maxX {
-                frame.origin.x = max(visible.minX, visible.maxX - frame.width)
-            }
-            if frame.minX < visible.minX {
-                frame.origin.x = visible.minX
-            }
-            if frame.minY < visible.minY {
-                frame.origin.y = visible.minY
-            }
-            if frame.maxY > visible.maxY {
-                frame.origin.y = max(visible.minY, visible.maxY - frame.height)
-            }
-        }
-        panel.setFrame(frame, display: true, animate: animated)
     }
 
     func close() {
