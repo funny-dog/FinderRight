@@ -239,7 +239,7 @@ struct FeaturesTab: View {
         case .system:
             return LocalizedStringKey("唤起系统原生截图（⌘⇧5），免录制权限")
         case .snapshot:
-            return LocalizedStringKey("定格屏幕框选，可标注、复制或保存")
+            return LocalizedStringKey("定格框选，支持标注与滚动长截图")
         }
     }
 

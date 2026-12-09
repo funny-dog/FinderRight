@@ -6,7 +6,10 @@ import FinderRightKit
 final class SnapshotOverlayWindow: NSPanel {
     private var overlayView: SnapshotOverlayView?
 
-    init(screen: NSScreen, image: CGImage, onDismiss: @escaping () -> Void) {
+    init(screen: NSScreen,
+         image: CGImage,
+         onDismiss: @escaping () -> Void,
+         onStartScrollCapture: @escaping (NSRect, CGImage?) -> Void) {
         super.init(
             contentRect: screen.frame,
             styleMask: [.borderless],
@@ -25,13 +28,22 @@ final class SnapshotOverlayWindow: NSPanel {
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         acceptsMouseMovedEvents = true
 
-        let view = SnapshotOverlayView(frame: NSRect(origin: .zero, size: screen.frame.size), image: image, onDismiss: onDismiss)
+        let view = SnapshotOverlayView(
+            frame: NSRect(origin: .zero, size: screen.frame.size),
+            image: image,
+            onDismiss: onDismiss,
+            onStartScrollCapture: onStartScrollCapture
+        )
         contentView = view
         overlayView = view
     }
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
+    func restoreFromScrollCapture(image: CGImage? = nil) {
+        overlayView?.restoreFromScrollCapture(image: image)
+    }
 
     func tearDown() {
         overlayView?.clearResources()
@@ -66,12 +78,14 @@ final class SnapshotOverlayView: NSView {
 
     private var image: CGImage?
     private let onDismiss: () -> Void
+    private let onStartScrollCapture: (NSRect, CGImage?) -> Void
     private var selectionRect: NSRect?
     private var dragMode: DragMode = .none
     private var toolbar: SnapshotToolbarView?
     private var annotationBar: SnapshotAnnotationBarView?
     private var colorPalette: SnapshotColorPaletteView?
     private var trackingAreaRef: NSTrackingArea?
+    private var favoriteMenuDelegate: AnyObject?
     private var strokes: [ScreenshotBrushStroke] = []
     private var isBrushActive = false
     private var selectedBrushColor: ScreenshotRGBA = SnapshotColorPaletteView.presetColors[0]
@@ -80,9 +94,13 @@ final class SnapshotOverlayView: NSView {
     private static let handleHitRadius: CGFloat = 7
     private static let handleDrawSize: CGFloat = 6
 
-    init(frame: NSRect, image: CGImage, onDismiss: @escaping () -> Void) {
+    init(frame: NSRect,
+         image: CGImage,
+         onDismiss: @escaping () -> Void,
+         onStartScrollCapture: @escaping (NSRect, CGImage?) -> Void) {
         self.image = image
         self.onDismiss = onDismiss
+        self.onStartScrollCapture = onStartScrollCapture
         super.init(frame: frame)
         wantsLayer = true
     }
@@ -101,6 +119,7 @@ final class SnapshotOverlayView: NSView {
         annotationBar = nil
         colorPalette?.removeFromSuperview()
         colorPalette = nil
+        favoriteMenuDelegate = nil
         strokes.removeAll()
         image = nil
     }
@@ -228,11 +247,11 @@ final class SnapshotOverlayView: NSView {
         ]
         let textSize = text.size(withAttributes: attrs)
         let badgeSize = NSSize(width: textSize.width + 14, height: 22)
-        let badgeY: CGFloat = (rect.maxY + 6 + badgeSize.height <= bounds.maxY)
-            ? rect.maxY + 6
-            : max(bounds.minY + 6, rect.maxY - badgeSize.height - 6)
-        let badgeX = min(max(bounds.minX + 6, rect.minX), bounds.maxX - badgeSize.width - 6)
-        let badgeRect = NSRect(origin: NSPoint(x: badgeX, y: badgeY), size: badgeSize)
+        let badgeRect = ScrollCaptureGeometry.sizeBadgeFrame(
+            selection: rect,
+            containerBounds: bounds,
+            badgeSize: badgeSize
+        )
 
         let bgPath = NSBezierPath(roundedRect: badgeRect, xRadius: 5, yRadius: 5)
         NSColor(calibratedWhite: 0.1, alpha: 0.82).setFill()
@@ -405,6 +424,18 @@ final class SnapshotOverlayView: NSView {
 
     // MARK: 动作执行
 
+    private func cropBaseCGImage() -> CGImage? {
+        guard let image,
+              let rect = selectionRect,
+              let cropRect = ScreenshotSnapshotGeometry.pixelCropRect(
+                selectionInView: rect,
+                viewSize: bounds.size,
+                imageWidth: image.width,
+                imageHeight: image.height
+              ) else { return nil }
+        return image.cropping(to: cropRect)
+    }
+
     private func cropSelectedCGImage() -> CGImage? {
         guard let image,
               let rect = selectionRect,
@@ -449,34 +480,54 @@ final class SnapshotOverlayView: NSView {
     }
 
     private func performQuickSave(to directoryPath: String, displayName: String, isFavorite: Bool) {
-        guard let cropped = cropSelectedCGImage(),
-              let pngData = SnapshotCaptureController.pngData(from: cropped) else {
+        guard let cropped = cropSelectedCGImage() else {
             onDismiss()
             NSSound.beep()
             ClipboardToast.showCopied(message: NSLocalizedString("保存截图失败", comment: "notification"), isWarning: true)
             return
         }
-        let dirURL = URL(fileURLWithPath: directoryPath, isDirectory: true)
-        let destURL = UniqueName.fileURL(
-            baseName: ScreenshotSnapshotGeometry.defaultBaseName(),
-            ext: "png",
-            in: dirURL
+        onDismiss()
+        SnapshotCaptureController.quickSave(
+            cropped,
+            to: directoryPath,
+            displayName: displayName,
+            isFavorite: isFavorite
         )
-        do {
-            try pngData.write(to: destURL, options: .atomic)
-            if isFavorite {
-                SharedConfig.shared.markFavoriteUsed(directoryPath)
-            }
-            onDismiss()
-            ClipboardToast.showCopied(
-                message: String(format: NSLocalizedString("已保存到「%@」", comment: "notification"), displayName)
-            )
-        } catch {
-            NSLog("[SnapshotCaptureController] 快速保存到常用目录失败: \(error.localizedDescription)")
-            onDismiss()
-            NSSound.beep()
-            ClipboardToast.showCopied(message: NSLocalizedString("保存截图失败", comment: "notification"), isWarning: true)
+    }
+
+    private func performScrollCapture() {
+        guard let rect = selectionRect else { return }
+        if isBrushActive {
+            isBrushActive = false
+            annotationBar?.setBrushActive(false)
+            colorPalette?.isHidden = true
         }
+        if let screen = window?.screen,
+           let normalizedScreen = ScrollCaptureGeometry.normalizedSelectionInScreen(rect, screenFrame: screen.frame) {
+            let alignedInView = normalizedScreen.offsetBy(dx: -screen.frame.minX, dy: -screen.frame.minY)
+            selectionRect = alignedInView
+            needsDisplay = true
+            onStartScrollCapture(alignedInView, cropBaseCGImage())
+            return
+        }
+        onStartScrollCapture(rect, cropBaseCGImage())
+    }
+
+    func restoreFromScrollCapture(image: CGImage? = nil) {
+        if let image {
+            self.image = image
+            strokes.removeAll()
+            isBrushActive = false
+        }
+        annotationBar?.setScrollActive(false)
+        annotationBar?.setUndoEnabled(!strokes.isEmpty)
+        if let rect = selectionRect {
+            showToolbar(below: rect)
+        }
+        if let window {
+            updateCursor(at: convert(window.mouseLocationOutsideOfEventStream, from: nil))
+        }
+        needsDisplay = true
     }
 
     private func toggleBrush() {
@@ -527,13 +578,15 @@ final class SnapshotOverlayView: NSView {
         } else {
             let created = SnapshotAnnotationBarView(
                 onBrushToggle: { [weak self] in self?.toggleBrush() },
-                onUndo: { [weak self] in self?.performUndo() }
+                onUndo: { [weak self] in self?.performUndo() },
+                onScrollCapture: { [weak self] in self?.performScrollCapture() }
             )
             addSubview(created)
             annotationBar = created
             leftBar = created
         }
 
+        leftBar.setScrollActive(false)
         leftBar.setBrushActive(isBrushActive)
         leftBar.setBrushColor(selectedBrushColor)
         leftBar.setUndoEnabled(!strokes.isEmpty)
@@ -541,25 +594,16 @@ final class SnapshotOverlayView: NSView {
         let rightSize = bar.fittingSize
         let leftSize = leftBar.fittingSize
         let margin: CGFloat = 8
-        let barGap: CGFloat = 12
-        let barHeight = max(rightSize.height, leftSize.height)
-        let y: CGFloat
-        if rect.minY - margin - barHeight >= bounds.minY + margin {
-            y = rect.minY - margin - barHeight
-        } else if rect.maxY + margin + barHeight <= bounds.maxY - margin {
-            y = rect.maxY + margin
-        } else {
-            y = max(bounds.minY + margin, rect.minY + 12)
-        }
+        let frames = ScrollCaptureGeometry.toolbarFrames(
+            selection: rect,
+            containerBounds: bounds,
+            leftSize: leftSize,
+            rightSize: rightSize
+        )
 
-        let maxRightX = max(bounds.minX + margin, bounds.maxX - rightSize.width - margin)
-        let minRightXForLeft = min(maxRightX, bounds.minX + margin + leftSize.width + barGap)
-        let rightX = min(max(minRightXForLeft, rect.maxX - rightSize.width), maxRightX)
-        let leftX = max(bounds.minX + margin, min(rect.minX, rightX - barGap - leftSize.width))
-
-        bar.frame = NSRect(origin: NSPoint(x: rightX, y: y), size: rightSize)
+        bar.frame = frames.right
         bar.isHidden = false
-        leftBar.frame = NSRect(origin: NSPoint(x: leftX, y: y), size: leftSize)
+        leftBar.frame = frames.left
         leftBar.isHidden = false
 
         if isBrushActive {
@@ -596,61 +640,17 @@ final class SnapshotOverlayView: NSView {
     }
 
     private func showFavoriteSaveMenu(anchoredTo button: NSView) {
-        SharedConfig.shared.reload()
-        let ordered = SharedConfig.shared.orderedFavoriteDirectories
-        let fileManager = FileManager.default
-        let validFavorites = ordered.filter { path in
-            var isDir: ObjCBool = false
-            return fileManager.fileExists(atPath: path, isDirectory: &isDir) && isDir.boolValue
-        }
-        let homeURL = IPCBridge.realUserHomeDirectory
-        let displayNames = FavoriteDirectories.displayNames(for: validFavorites, home: homeURL.path)
-
-        let menu = NSMenu()
-        let folderIcon = NSImage(systemSymbolName: "folder", accessibilityDescription: nil)
-
-        for (path, displayName) in zip(validFavorites, displayNames) {
-            let item = NSMenuItem(title: displayName, action: #selector(handleQuickSaveMenuItem(_:)), keyEquivalent: "")
-            item.target = self
-            item.image = folderIcon
-            item.representedObject = QuickSaveTarget(path: path, displayName: displayName, isFavorite: true)
-            menu.addItem(item)
-        }
-
-        let desktopPath = homeURL.appendingPathComponent("Desktop").path
-        var desktopIsDir: ObjCBool = false
-        if !validFavorites.contains(desktopPath),
-           fileManager.fileExists(atPath: desktopPath, isDirectory: &desktopIsDir),
-           desktopIsDir.boolValue {
-            if !menu.items.isEmpty { menu.addItem(.separator()) }
-            let desktopTitle = NSLocalizedString("桌面", comment: "")
-            let desktopItem = NSMenuItem(title: desktopTitle, action: #selector(handleQuickSaveMenuItem(_:)), keyEquivalent: "")
-            desktopItem.target = self
-            desktopItem.image = NSImage(systemSymbolName: "menubar.dock.rectangle", accessibilityDescription: nil) ?? folderIcon
-            desktopItem.representedObject = QuickSaveTarget(path: desktopPath, displayName: desktopTitle, isFavorite: false)
-            menu.addItem(desktopItem)
-        }
-
-        if !menu.items.isEmpty { menu.addItem(.separator()) }
-        let otherItem = NSMenuItem(
-            title: NSLocalizedString("保存到其他位置…", comment: ""),
-            action: #selector(handleSaveOtherMenuItem),
-            keyEquivalent: ""
+        let (menu, delegate) = SnapshotCaptureController.buildFavoriteSaveMenu(
+            onQuickSave: { [weak self] path, displayName, isFavorite in
+                self?.performQuickSave(to: path, displayName: displayName, isFavorite: isFavorite)
+            },
+            onSaveOther: { [weak self] in
+                self?.performSaveWithPanel()
+            }
         )
-        otherItem.target = self
-        otherItem.image = NSImage(systemSymbolName: "folder.badge.plus", accessibilityDescription: nil)
-        menu.addItem(otherItem)
-
+        favoriteMenuDelegate = delegate
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: button)
-    }
-
-    @objc private func handleQuickSaveMenuItem(_ sender: NSMenuItem) {
-        guard let target = sender.representedObject as? QuickSaveTarget else { return }
-        performQuickSave(to: target.path, displayName: target.displayName, isFavorite: target.isFavorite)
-    }
-
-    @objc private func handleSaveOtherMenuItem() {
-        performSaveWithPanel()
+        favoriteMenuDelegate = nil
     }
 
     // MARK: 几何辅助

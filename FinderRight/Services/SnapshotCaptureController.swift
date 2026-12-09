@@ -1,8 +1,10 @@
 import AppKit
+import ApplicationServices
 import CoreGraphics
 import FinderRightKit
 import ImageIO
 import ScreenCaptureKit
+import UniformTypeIdentifiers
 
 /// 轻量快照截图控制器：按下快捷键时瞬时定格当前屏幕，支持框选、复制及保存到常用目录。
 /// 未激活时零窗口驻留、零图像缓存。
@@ -10,8 +12,10 @@ final class SnapshotCaptureController {
     static let shared = SnapshotCaptureController()
 
     private var overlayWindow: SnapshotOverlayWindow?
+    private var scrollSession: ScrollCaptureSession?
     private var previousApplication: NSRunningApplication?
     private var isCapturing = false
+    private var isReturningToStatic = false
 
     private init() {}
 
@@ -26,9 +30,25 @@ final class SnapshotCaptureController {
         }
     }
 
+    static func hasAccessibilityAccess() -> Bool {
+        AXIsProcessTrusted()
+    }
+
+    static func requestAccessibilityAccess() {
+        let promptKey = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+        _ = AXIsProcessTrustedWithOptions([promptKey: true] as CFDictionary)
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
     func beginCapture() {
         DispatchQueue.main.async { [weak self] in
-            guard let self, !self.isCapturing, self.overlayWindow == nil else { return }
+            guard let self,
+                  !self.isCapturing,
+                  !self.isReturningToStatic,
+                  self.overlayWindow == nil,
+                  self.scrollSession == nil else { return }
             guard let screen = Self.targetScreen() else { return }
             let frontmost = NSWorkspace.shared.frontmostApplication
             let currentPID = ProcessInfo.processInfo.processIdentifier
@@ -50,6 +70,7 @@ final class SnapshotCaptureController {
 
     private func clearOverlaySession() -> NSRunningApplication? {
         isCapturing = false
+        isReturningToStatic = false
         let previousApp = previousApplication
         previousApplication = nil
         if let window = overlayWindow {
@@ -60,13 +81,17 @@ final class SnapshotCaptureController {
         return previousApp
     }
 
-    private static func restorePreviousApplication(_ app: NSRunningApplication?) {
+    static func restorePreviousApplication(_ app: NSRunningApplication?) {
         guard let app, !app.isTerminated else { return }
         app.activate(options: [.activateIgnoringOtherApps])
     }
 
     func dismiss() {
         let performDismiss = {
+            if let session = self.scrollSession {
+                self.scrollSession = nil
+                session.cancel()
+            }
             let hadOverlay = self.overlayWindow != nil
             let previousApp = self.clearOverlaySession()
             if hadOverlay {
@@ -78,6 +103,111 @@ final class SnapshotCaptureController {
         } else {
             DispatchQueue.main.async(execute: performDismiss)
         }
+    }
+
+    func beginScrollCapture(on screen: NSScreen, selectionInView: NSRect, fallbackImage: CGImage?) {
+        guard scrollSession == nil else { return }
+        guard Self.hasAccessibilityAccess() else {
+            dismiss()
+            Self.requestAccessibilityAccess()
+            NSSound.beep()
+            ClipboardToast.showCopied(
+                message: NSLocalizedString("使用滚动长截图需先授权「辅助功能」权限", comment: "notification"),
+                isWarning: true
+            )
+            return
+        }
+        guard let selectionInScreen = ScrollCaptureGeometry.normalizedSelectionInScreen(
+            selectionInView,
+            screenFrame: screen.frame
+        ) else {
+            NSSound.beep()
+            ClipboardToast.showCopied(
+                message: NSLocalizedString("选区过小，无法滚动截图", comment: "notification"),
+                isWarning: true
+            )
+            return
+        }
+
+        let session = ScrollCaptureSession(
+            screen: screen,
+            selectionInScreen: selectionInScreen,
+            fallbackInitialImage: fallbackImage,
+            previousApplication: previousApplication,
+            onToggleOff: { [weak self] in
+                self?.returnToStaticOverlay()
+            },
+            onSessionEnded: { [weak self] in
+                self?.finishScrollSession()
+            }
+        )
+        scrollSession = session
+        session.start { [weak self] in
+            self?.overlayWindow?.orderOut(nil)
+        }
+    }
+
+    private func returnToStaticOverlay() {
+        guard !isReturningToStatic, let session = scrollSession else { return }
+        guard let window = overlayWindow else {
+            scrollSession = nil
+            session.stopAndReturnToStatic()
+            return
+        }
+
+        isReturningToStatic = true
+        let screen = session.screen
+        let excludedWindowIDs: Set<CGWindowID>
+        let excludeOwnApp: Bool
+
+        if #available(macOS 14.0, *) {
+            // macOS 14+ 支持精确排除滚动浮窗或自身进程，保持浮窗暂留到新图落屏以实现零闪烁切换
+            excludedWindowIDs = session.overlayWindowIDs
+            excludeOwnApp = (previousApplication != nil)
+            session.prepareForReturnToStatic()
+        } else {
+            // macOS 13 兜底 screencapture 无法按 windowID 排除，先撤掉浮窗再抓最新实时画面
+            scrollSession = nil
+            excludedWindowIDs = []
+            excludeOwnApp = false
+            session.stopAndReturnToStatic()
+        }
+
+        Self.captureScreenImage(
+            for: screen,
+            excludingWindowIDs: excludedWindowIDs,
+            excludeOwnApp: excludeOwnApp
+        ) { [weak self, weak window] freshImage in
+            guard let self else { return }
+            guard self.isReturningToStatic, let window, self.overlayWindow === window else {
+                self.isReturningToStatic = false
+                if self.scrollSession === session {
+                    self.scrollSession = nil
+                }
+                session.stopAndReturnToStatic()
+                return
+            }
+
+            self.isReturningToStatic = false
+            if self.scrollSession === session {
+                self.scrollSession = nil
+            }
+
+            NSApp.activate(ignoringOtherApps: true)
+            window.restoreFromScrollCapture(image: freshImage)
+            window.orderFrontRegardless()
+            window.makeKeyAndOrderFront(nil)
+            if let contentView = window.contentView {
+                window.makeFirstResponder(contentView)
+                window.invalidateCursorRects(for: contentView)
+            }
+            session.stopAndReturnToStatic()
+        }
+    }
+
+    private func finishScrollSession() {
+        scrollSession = nil
+        _ = clearOverlaySession()
     }
 
     func dismissAndPresentSavePanel(for cgImage: CGImage) {
@@ -100,6 +230,9 @@ final class SnapshotCaptureController {
             image: image,
             onDismiss: { [weak self] in
                 self?.dismiss()
+            },
+            onStartScrollCapture: { [weak self] selectionInView, fallbackImage in
+                self?.beginScrollCapture(on: screen, selectionInView: selectionInView, fallbackImage: fallbackImage)
             }
         )
         overlayWindow = window
@@ -129,11 +262,15 @@ final class SnapshotCaptureController {
         return NSScreen.screens.first(where: { NSMouseInRect(mouseLocation, $0.frame, false) }) ?? NSScreen.main
     }
 
-    private static func captureScreenImage(for screen: NSScreen, completion: @escaping (CGImage?) -> Void) {
+    private static func captureScreenImage(for screen: NSScreen,
+                                           excludingWindowIDs: Set<CGWindowID> = [],
+                                           excludeOwnApp: Bool = false,
+                                           completion: @escaping (CGImage?) -> Void) {
         if #available(macOS 14.0, *),
            let displayID = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID {
             let targetWidth = max(1, Int(round(screen.frame.width * screen.backingScaleFactor)))
             let targetHeight = max(1, Int(round(screen.frame.height * screen.backingScaleFactor)))
+            let ownPID = ProcessInfo.processInfo.processIdentifier
             Task {
                 do {
                     let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
@@ -141,7 +278,16 @@ final class SnapshotCaptureController {
                         await MainActor.run { completion(nil) }
                         return
                     }
-                    let filter = SCContentFilter(display: display, excludingWindows: [])
+                    let filter: SCContentFilter
+                    if excludeOwnApp {
+                        let ownApps = content.applications.filter { $0.processID == ownPID }
+                        filter = SCContentFilter(display: display, excludingApplications: ownApps, exceptingWindows: [])
+                    } else if !excludingWindowIDs.isEmpty {
+                        let excludedWindows = content.windows.filter { excludingWindowIDs.contains($0.windowID) }
+                        filter = SCContentFilter(display: display, excludingWindows: excludedWindows)
+                    } else {
+                        filter = SCContentFilter(display: display, excludingWindows: [])
+                    }
                     let config = SCStreamConfiguration()
                     config.width = targetWidth
                     config.height = targetHeight
@@ -185,21 +331,120 @@ final class SnapshotCaptureController {
     }
 
     static func pngData(from cgImage: CGImage) -> Data? {
-        let rep = NSBitmapImageRep(cgImage: cgImage)
-        return rep.representation(using: .png, properties: [:])
+        let mutableData = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(
+            mutableData as CFMutableData,
+            UTType.png.identifier as CFString,
+            1,
+            nil
+        ) else {
+            return nil
+        }
+        CGImageDestinationAddImage(destination, cgImage, nil)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return mutableData as Data
     }
 
     static func copyImageToPasteboard(_ cgImage: CGImage) -> Bool {
-        let rep = NSBitmapImageRep(cgImage: cgImage)
-        guard let pngData = rep.representation(using: .png, properties: [:]) else { return false }
+        guard let pngData = pngData(from: cgImage) else { return false }
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         let item = NSPasteboardItem()
         item.setData(pngData, forType: .png)
-        if let tiffData = rep.tiffRepresentation {
+        if Int64(cgImage.width) * Int64(cgImage.height) <= 8_000_000,
+           let tiffData = NSBitmapImageRep(cgImage: cgImage).tiffRepresentation {
             item.setData(tiffData, forType: .tiff)
         }
         return pasteboard.writeObjects([item])
+    }
+
+    static func quickSave(_ cgImage: CGImage,
+                          to directoryPath: String,
+                          displayName: String,
+                          isFavorite: Bool) {
+        guard let pngData = pngData(from: cgImage) else {
+            NSSound.beep()
+            ClipboardToast.showCopied(message: NSLocalizedString("保存截图失败", comment: "notification"), isWarning: true)
+            return
+        }
+        let dirURL = URL(fileURLWithPath: directoryPath, isDirectory: true)
+        let destURL = UniqueName.fileURL(
+            baseName: ScreenshotSnapshotGeometry.defaultBaseName(),
+            ext: "png",
+            in: dirURL
+        )
+        do {
+            try pngData.write(to: destURL, options: .atomic)
+            if isFavorite {
+                SharedConfig.shared.markFavoriteUsed(directoryPath)
+            }
+            ClipboardToast.showCopied(
+                message: String(format: NSLocalizedString("已保存到「%@」", comment: "notification"), displayName)
+            )
+        } catch {
+            NSLog("[SnapshotCaptureController] 快速保存到常用目录失败: \(error.localizedDescription)")
+            NSSound.beep()
+            ClipboardToast.showCopied(message: NSLocalizedString("保存截图失败", comment: "notification"), isWarning: true)
+        }
+    }
+
+    static func buildFavoriteSaveMenu(onQuickSave: @escaping (String, String, Bool) -> Void,
+                                      onSaveOther: @escaping () -> Void) -> (NSMenu, AnyObject) {
+        SharedConfig.shared.reload()
+        let ordered = SharedConfig.shared.orderedFavoriteDirectories
+        let fileManager = FileManager.default
+        let validFavorites = ordered.filter { path in
+            var isDir: ObjCBool = false
+            return fileManager.fileExists(atPath: path, isDirectory: &isDir) && isDir.boolValue
+        }
+        let homeURL = IPCBridge.realUserHomeDirectory
+        let displayNames = FavoriteDirectories.displayNames(for: validFavorites, home: homeURL.path)
+
+        let delegate = FavoriteSaveMenuTarget(onQuickSave: onQuickSave, onSaveOther: onSaveOther)
+        let menu = NSMenu()
+        let folderIcon = NSImage(systemSymbolName: "folder", accessibilityDescription: nil)
+
+        for (path, displayName) in zip(validFavorites, displayNames) {
+            let item = NSMenuItem(
+                title: displayName,
+                action: #selector(FavoriteSaveMenuTarget.handleQuickSave(_:)),
+                keyEquivalent: ""
+            )
+            item.target = delegate
+            item.image = folderIcon
+            item.representedObject = QuickSaveTarget(path: path, displayName: displayName, isFavorite: true)
+            menu.addItem(item)
+        }
+
+        let desktopPath = homeURL.appendingPathComponent("Desktop").path
+        var desktopIsDir: ObjCBool = false
+        if !validFavorites.contains(desktopPath),
+           fileManager.fileExists(atPath: desktopPath, isDirectory: &desktopIsDir),
+           desktopIsDir.boolValue {
+            if !menu.items.isEmpty { menu.addItem(.separator()) }
+            let desktopTitle = NSLocalizedString("桌面", comment: "")
+            let desktopItem = NSMenuItem(
+                title: desktopTitle,
+                action: #selector(FavoriteSaveMenuTarget.handleQuickSave(_:)),
+                keyEquivalent: ""
+            )
+            desktopItem.target = delegate
+            desktopItem.image = NSImage(systemSymbolName: "menubar.dock.rectangle", accessibilityDescription: nil) ?? folderIcon
+            desktopItem.representedObject = QuickSaveTarget(path: desktopPath, displayName: desktopTitle, isFavorite: false)
+            menu.addItem(desktopItem)
+        }
+
+        if !menu.items.isEmpty { menu.addItem(.separator()) }
+        let otherItem = NSMenuItem(
+            title: NSLocalizedString("保存到其他位置…", comment: ""),
+            action: #selector(FavoriteSaveMenuTarget.handleSaveOther),
+            keyEquivalent: ""
+        )
+        otherItem.target = delegate
+        otherItem.image = NSImage(systemSymbolName: "folder.badge.plus", accessibilityDescription: nil)
+        menu.addItem(otherItem)
+
+        return (menu, delegate)
     }
 
     static func presentSavePanel(for cgImage: CGImage, restoring previousApp: NSRunningApplication? = nil) {
@@ -224,5 +469,25 @@ final class SnapshotCaptureController {
             NSSound.beep()
             ClipboardToast.showCopied(message: NSLocalizedString("保存截图失败", comment: "notification"), isWarning: true)
         }
+    }
+}
+
+private final class FavoriteSaveMenuTarget: NSObject {
+    private let onQuickSave: (String, String, Bool) -> Void
+    private let onSaveOther: () -> Void
+
+    init(onQuickSave: @escaping (String, String, Bool) -> Void,
+         onSaveOther: @escaping () -> Void) {
+        self.onQuickSave = onQuickSave
+        self.onSaveOther = onSaveOther
+    }
+
+    @objc func handleQuickSave(_ sender: NSMenuItem) {
+        guard let target = sender.representedObject as? QuickSaveTarget else { return }
+        onQuickSave(target.path, target.displayName, target.isFavorite)
+    }
+
+    @objc func handleSaveOther() {
+        onSaveOther()
     }
 }

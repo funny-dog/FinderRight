@@ -42,7 +42,7 @@
 - 👁 **切换隐藏文件** —— 一键显示或隐藏隐藏文件，即时生效无需重启 Finder。
 - ↩️ **撤销** —— 按 ⌘Z 即可撤销上一次移动、剪切、新建或压缩等操作。
 - 📋 **轻量剪贴板** —— 在本地记录近期复制的文本、图片与文件，支持快捷键唤起、键盘上下选择、单条删除、分栏预览和拖放使用。
-- 📸 **快速截图**（默认关闭）—— 支持在系统原生截图面板与 FinderRight 瞬时快照之间切换，框选后支持颜色画笔标注与撤销，可直接或双击选区复制、或保存到常用目录。
+- 📸 **快速截图**（默认关闭）—— 支持在系统原生截图面板与 FinderRight 瞬时快照之间切换，框选后支持颜色画笔标注、撤销与手动滚动长截图（需辅助功能权限，支持 ESC/回车快捷完成、快甩防脱节与触顶单向锁滚），可直接或双击选区复制、或保存到常用目录。
 - 🕘 **操作历史** —— 按日期记录每次操作的结果与失败原因，支持搜索、筛选和在访达中定位。
 - ☁️ **云盘里也能用** —— 在 iCloud、Google Drive 等云盘目录中通过右键「服务」菜单使用各项操作。
 - 🪟 **简洁模式** —— 点击设置窗口右上角即可收拢为可拖动的紧凑小窗并记住状态，随时还原完整视图。
@@ -260,7 +260,7 @@ bash scripts/build.sh          # 产出 .app 与 DMG / ZIP
 - 👁 **Toggle Hidden Files** — Show or hide hidden files instantly without restarting Finder.
 - ↩️ **Undo** — Press ⌘Z to undo your last move, cut, new file, or compression action.
 - 📋 **Lightweight Clipboard** — Keep a local history of recently copied text, images, and files, ready for quick preview, keyboard navigation, per-item deletion, clicking, or drag-and-drop.
-- 📸 **Quick Screenshot** (off by default) — Switch between the macOS Screenshot panel and FinderRight instant snapshots, annotate with the color brush and undo, then copy (or double-click the selection) or save directly to favorite folders.
+- 📸 **Quick Screenshot** (off by default) — Switch between the macOS Screenshot panel and FinderRight instant snapshots, annotate with the color brush and undo or capture scrolling long screenshots (requires Accessibility permission; supports ESC/Return, fast-fling smoothing, and one-way limit lock), then copy (or double-click the selection) or save directly to favorite folders.
 - 🕘 **Operation History** — Review past action results and errors by date, with search, filtering, and Finder reveal.
 - ☁️ **Works in Cloud Folders** — Access FinderRight actions inside iCloud Drive, Google Drive, and other cloud folders via right-click → Services.
 - 🪟 **Compact Mode** — Collapse Settings into a small draggable window that remembers your preferred layout.

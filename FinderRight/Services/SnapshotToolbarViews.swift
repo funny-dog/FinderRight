@@ -28,19 +28,37 @@ func configureSnapshotCapsuleStyle(on view: NSView, stack: NSStackView? = nil) {
     }
 }
 
+func makeSnapshotBarDivider(alpha: CGFloat) -> NSView {
+    let line = NSView()
+    line.wantsLayer = true
+    line.layer?.backgroundColor = NSColor.white.withAlphaComponent(alpha).cgColor
+    line.translatesAutoresizingMaskIntoConstraints = false
+    NSLayoutConstraint.activate([
+        line.widthAnchor.constraint(equalToConstant: 1),
+        line.heightAnchor.constraint(equalToConstant: 16),
+    ])
+    return line
+}
+
 final class SnapshotAnnotationBarView: NSView {
     private let onBrushToggle: () -> Void
     private let onUndo: () -> Void
+    private let onScrollCapture: () -> Void
 
     private let stack = NSStackView()
     private let brushButton: SnapshotBarButton
     private let undoButton: SnapshotBarButton
+    private let scrollButton: SnapshotBarButton
 
-    init(onBrushToggle: @escaping () -> Void, onUndo: @escaping () -> Void) {
+    init(onBrushToggle: @escaping () -> Void,
+         onUndo: @escaping () -> Void,
+         onScrollCapture: @escaping () -> Void) {
         self.onBrushToggle = onBrushToggle
         self.onUndo = onUndo
+        self.onScrollCapture = onScrollCapture
         self.brushButton = SnapshotBarButton(symbol: "paintbrush.pointed", title: nil, minWidth: 32, showsColorDot: true)
         self.undoButton = SnapshotBarButton(symbol: "arrow.uturn.backward", title: nil, minWidth: 28)
+        self.scrollButton = SnapshotBarButton(symbol: "arrow.down.to.line", title: NSLocalizedString("长截图", comment: ""))
 
         super.init(frame: .zero)
         configureSnapshotCapsuleStyle(on: self, stack: stack)
@@ -54,8 +72,14 @@ final class SnapshotAnnotationBarView: NSView {
         undoButton.toolTip = NSLocalizedString("撤销", comment: "")
         undoButton.isActionEnabled = false
 
+        scrollButton.target = self
+        scrollButton.action = #selector(scrollClicked)
+        scrollButton.toolTip = NSLocalizedString("滚动长截图", comment: "")
+
         stack.addArrangedSubview(brushButton)
         stack.addArrangedSubview(undoButton)
+        stack.addArrangedSubview(makeSnapshotBarDivider(alpha: 0.18))
+        stack.addArrangedSubview(scrollButton)
     }
 
     @available(*, unavailable)
@@ -82,8 +106,25 @@ final class SnapshotAnnotationBarView: NSView {
         undoButton.isActionEnabled = enabled
     }
 
+    func setScrollActive(_ active: Bool) {
+        scrollButton.isSelectedState = active
+        scrollButton.toolTip = active
+            ? NSLocalizedString("退出滚动长截图", comment: "")
+            : NSLocalizedString("滚动长截图", comment: "")
+        brushButton.isActionEnabled = !active
+        if active {
+            brushButton.isSelectedState = false
+            undoButton.isActionEnabled = false
+        }
+    }
+
+    func setScrollEnabled(_ enabled: Bool) {
+        scrollButton.isActionEnabled = enabled
+    }
+
     @objc private func brushClicked() { onBrushToggle() }
     @objc private func undoClicked() { onUndo() }
+    @objc private func scrollClicked() { onScrollCapture() }
 }
 
 final class SnapshotToolbarView: NSView {
@@ -93,7 +134,10 @@ final class SnapshotToolbarView: NSView {
     private let onCancel: () -> Void
 
     private let stack = NSStackView()
+    private let cancelButton: SnapshotBarButton
+    private let saveButton: SnapshotBarButton
     private let saveDropdownButton: SnapshotBarButton
+    private let copyButton: SnapshotBarButton
 
     init(onCopy: @escaping () -> Void,
          onSave: @escaping () -> Void,
@@ -103,20 +147,21 @@ final class SnapshotToolbarView: NSView {
         self.onSave = onSave
         self.onSaveDropdown = onSaveDropdown
         self.onCancel = onCancel
+        self.cancelButton = SnapshotBarButton(symbol: "xmark", title: nil, minWidth: 28)
+        self.saveButton = SnapshotBarButton(symbol: "square.and.arrow.down", title: NSLocalizedString("保存", comment: ""))
         self.saveDropdownButton = SnapshotBarButton(symbol: "chevron.down", title: nil, minWidth: 22)
-
-        super.init(frame: .zero)
-        configureSnapshotCapsuleStyle(on: self, stack: stack)
-
-        let copyButton = SnapshotBarButton(
+        self.copyButton = SnapshotBarButton(
             symbol: "doc.on.doc",
             title: NSLocalizedString("复制", comment: ""),
             isPrimary: true
         )
+
+        super.init(frame: .zero)
+        configureSnapshotCapsuleStyle(on: self, stack: stack)
+
         copyButton.target = self
         copyButton.action = #selector(copyClicked)
 
-        let saveButton = SnapshotBarButton(symbol: "square.and.arrow.down", title: NSLocalizedString("保存", comment: ""))
         saveButton.target = self
         saveButton.action = #selector(saveClicked)
 
@@ -124,18 +169,17 @@ final class SnapshotToolbarView: NSView {
         saveDropdownButton.action = #selector(saveDropdownClicked)
         saveDropdownButton.toolTip = NSLocalizedString("保存到常用目录", comment: "")
 
-        let cancelButton = SnapshotBarButton(symbol: "xmark", title: nil, minWidth: 28)
         cancelButton.target = self
         cancelButton.action = #selector(cancelClicked)
         cancelButton.toolTip = NSLocalizedString("取消", comment: "")
 
-        let saveGroup = NSStackView(views: [saveButton, makeDivider(alpha: 0.14), saveDropdownButton])
+        let saveGroup = NSStackView(views: [saveButton, makeSnapshotBarDivider(alpha: 0.14), saveDropdownButton])
         saveGroup.orientation = .horizontal
         saveGroup.spacing = 0
         saveGroup.alignment = .centerY
 
         stack.addArrangedSubview(cancelButton)
-        stack.addArrangedSubview(makeDivider(alpha: 0.18))
+        stack.addArrangedSubview(makeSnapshotBarDivider(alpha: 0.18))
         stack.addArrangedSubview(saveGroup)
         stack.addArrangedSubview(copyButton)
     }
@@ -152,16 +196,11 @@ final class SnapshotToolbarView: NSView {
         stack.fittingSize
     }
 
-    private func makeDivider(alpha: CGFloat) -> NSView {
-        let line = NSView()
-        line.wantsLayer = true
-        line.layer?.backgroundColor = NSColor.white.withAlphaComponent(alpha).cgColor
-        line.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            line.widthAnchor.constraint(equalToConstant: 1),
-            line.heightAnchor.constraint(equalToConstant: 16),
-        ])
-        return line
+    func setActionsEnabled(_ enabled: Bool) {
+        cancelButton.isActionEnabled = enabled
+        saveButton.isActionEnabled = enabled
+        saveDropdownButton.isActionEnabled = enabled
+        copyButton.isActionEnabled = enabled
     }
 
     @objc private func copyClicked() { onCopy() }
