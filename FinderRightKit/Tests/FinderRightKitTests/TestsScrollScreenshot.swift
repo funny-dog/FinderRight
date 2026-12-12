@@ -931,105 +931,39 @@ enum ScrollScreenshotTests {
             try assertEqual(quartzSecondary, CGRect(x: -1280, y: 520, width: 800, height: 500))
         }
 
-        runTest("滚动长截图输入控制：正负号自学习、闭环背压限速、惯性抑制与触顶单向锁滚") {
-            // 1. 闭环在途预算（42% 选区高度，400pt 对应 maxInFlightPoints = 168pt）
-            var ctrl = ScrollInputController(selectionHeightPoints: 400)
-            try assertEqual(ctrl.maxInFlightPoints, 168.0)
+        runTest("滚动长截图输入控制：原生不限速透传、静止免误报、锁定前换向重置与触顶单向锁滚") {
+            // 1. 常规滚动无论多快都保持原生透传，绝不阻尼限速
+            var ctrl = ScrollInputController()
             try assertEqual(ctrl.isWithinActivityWindow(at: 10.0), false)
 
-            // 正常滚动透传 + noteStitchCommitted 及时回充预算
-            try assertEqual(ctrl.handleScrollWheel(deltaPoints: 50, at: 10.00), .passThrough)
-            try assertTrue(abs(ctrl.inFlightEstimatedPoints - 55.0) < 0.01)
+            // 锁定前先反方向试滚再换向，应以真正产生拼接的最新方向为准
+            try assertEqual(ctrl.handleScrollWheel(deltaPoints: -60, at: 10.00), .passThrough)
+            try assertEqual(ctrl.handleScrollWheel(deltaPoints: 30, at: 10.05), .passThrough)
+            try assertEqual(ctrl.handleScrollWheel(deltaPoints: 400, at: 10.06), .passThrough)
             try assertEqual(ctrl.isWithinActivityWindow(at: 10.20), true)
-            ctrl.noteStitchCommitted(deltaPoints: 55.0, at: 10.02)
-            try assertEqual(ctrl.inFlightEstimatedPoints, 0.0)
+            ctrl.noteScrollProgressCommitted()
             try assertEqual(ctrl.lockedScrollSign, 1)
 
-            // 静止超过 0.60s 后退出活动窗口（触发静止免误报跳过动画）
+            // 静止超过 0.60s 后退出活动窗口
             try assertEqual(ctrl.isWithinActivityWindow(at: 10.70), false)
 
-            // 目标应用未提交确认前连续快甩：先 .passThrough 吃进半程，再 .scale 截尾，再 .block 拦截
-            try assertEqual(ctrl.handleScrollWheel(deltaPoints: 100, at: 11.00), .passThrough)
-            let secondFling = ctrl.handleScrollWheel(deltaPoints: 100, at: 11.01)
-            switch secondFling {
-            case .scale(let factor):
-                try assertTrue(factor > 0.05 && factor < 1.0)
-            default:
-                try assertTrue(false, "逼近在途上限应返回 .scale 截尾，实际得到 \(secondFling)")
-            }
-            // 在途耗尽后继续前冲直接拦截
-            try assertEqual(ctrl.handleScrollWheel(deltaPoints: 40, at: 11.02), .block)
-
-            // 一旦拼接器消化掉一帧位移，马上恢复放行
-            ctrl.noteStitchCommitted(deltaPoints: 120.0, at: 11.04)
-            try assertEqual(ctrl.handleScrollWheel(deltaPoints: 40, at: 11.05), .passThrough)
-
-            // 惯性阶段收紧至 70%（117.6pt）并在脱节时立刻刹车
-            ctrl.noteStitchCommitted(deltaPoints: 200.0, at: 11.06)
-            try assertEqual(ctrl.handleScrollWheel(deltaPoints: 90, isContinuous: true, isMomentum: true, at: 11.10), .passThrough)
-            let momentumClamp = ctrl.handleScrollWheel(deltaPoints: 40, isContinuous: true, isMomentum: true, at: 11.11)
-            switch momentumClamp {
-            case .scale, .block:
-                break
-            case .passThrough:
-                try assertTrue(false, "惯性阶段应受更紧的 70% 上限约束")
-            }
-            ctrl.noteStitchUnmatched(at: 11.12)
-            try assertEqual(ctrl.handleScrollWheel(deltaPoints: 20, isContinuous: true, isMomentum: true, at: 11.13), .block)
-
-            // 反方向回滚（负号）即使刚触发阻尼/刹车也直接放行并清零在途预算
-            try assertEqual(ctrl.handleScrollWheel(deltaPoints: -180, at: 11.14), .passThrough)
-            try assertEqual(ctrl.inFlightEstimatedPoints, 0.0)
+            // 未触顶时正反高速滚动全部原样放行
+            try assertEqual(ctrl.handleScrollWheel(deltaPoints: 500, at: 11.00), .passThrough)
+            try assertEqual(ctrl.handleScrollWheel(deltaPoints: -300, at: 11.02), .passThrough)
 
             // 触顶后：只拦前进正方向（+1），彻底放行反向回滚（-1）
             ctrl.setLimitReached(true)
             try assertEqual(ctrl.handleScrollWheel(deltaPoints: 15, at: 11.20), .block)
             try assertEqual(ctrl.handleScrollWheel(deltaPoints: -25, at: 11.22), .passThrough)
 
-            // 2. 非自然滚动（传统滚轮负值前进）同样对称自学习为 -1
-            var negCtrl = ScrollInputController(selectionHeightPoints: 500)
+            // 2. 非自然滚动（传统滚轮负值前进）对称自学习为 -1
+            var negCtrl = ScrollInputController()
             try assertEqual(negCtrl.handleScrollWheel(deltaPoints: -40, at: 20.00), .passThrough)
-            negCtrl.noteStitchCommitted(deltaPoints: 44.0, at: 20.02)
+            negCtrl.noteScrollProgressCommitted()
             try assertEqual(negCtrl.lockedScrollSign, -1)
             negCtrl.setLimitReached(true)
             try assertEqual(negCtrl.handleScrollWheel(deltaPoints: -20, at: 20.10), .block)
             try assertEqual(negCtrl.handleScrollWheel(deltaPoints: 20, at: 20.12), .passThrough)
-        }
-
-        runTest("滚动长截图输入控制：阶梯滚轮、窗口倍率自学习与防死锁时间泄压") {
-            // 1. 阶梯鼠标滚轮：单格逐格放行至上限后拦截，多格加速事件按整数格缩放
-            var wheelCtrl = ScrollInputController(selectionHeightPoints: 300) // maxInFlight = 126pt, 初始 discreteGain = 2.5
-            try assertEqual(wheelCtrl.handleScrollWheel(deltaPoints: 20, isContinuous: false, discreteLineCount: 2, at: 1.00), .passThrough) // +50
-            try assertEqual(wheelCtrl.handleScrollWheel(deltaPoints: 20, isContinuous: false, discreteLineCount: 2, at: 1.02), .passThrough) // +50 => 100
-            // 剩余 26pt（10.4pt 输入），对 6 格（60pt -> 150pt）事件应截断缩放为 1 格
-            let multiTick = wheelCtrl.handleScrollWheel(deltaPoints: 60, isContinuous: false, discreteLineCount: 6, at: 1.04)
-            switch multiTick {
-            case .scale(let factor):
-                try assertTrue(abs(factor - (1.0 / 6.0)) < 0.02, "应按整数格截为 1/6，实际 \(factor)")
-            default:
-                try assertTrue(false, "多格滚轮逼近上限应按整数格 .scale，实际得到 \(multiTick)")
-            }
-            // 在途 125pt 已耗尽，后续单格直接拦截；停手 450ms 后归零恢复
-            try assertEqual(wheelCtrl.handleScrollWheel(deltaPoints: 10, isContinuous: false, discreteLineCount: 1, at: 1.06), .block)
-            try assertEqual(wheelCtrl.handleScrollWheel(deltaPoints: 10, isContinuous: false, discreteLineCount: 1, at: 1.55), .passThrough)
-
-            // 2. 防死锁时间泄压：140ms 宽限期内坚决不泄压，超过 140ms 后温和泄压避免真触底卡死
-            var decayCtrl = ScrollInputController(selectionHeightPoints: 300) // maxInFlight = 126
-            let burstClamp = decayCtrl.handleScrollWheel(deltaPoints: 120, isContinuous: true, at: 5.00) // 132pt -> .scale 填满 126pt
-            if case .scale = burstClamp {
-            } else {
-                try assertTrue(false, "首次超额 120pt 应触发 .scale 截尾")
-            }
-            // 宽限期内（100ms）仍保持闭环背压拦截
-            try assertEqual(decayCtrl.handleScrollWheel(deltaPoints: 20, isContinuous: true, at: 5.10), .block)
-            // 超过 140ms（到达 5.26s，超出宽限 120ms）已泄压约 43pt，恢复放行
-            try assertEqual(decayCtrl.handleScrollWheel(deltaPoints: 10, isContinuous: true, at: 5.26), .passThrough)
-
-            // 3. 倍率自学习：目标窗口 3 倍高速滚动时自动校准 continuousGain 接近 3.0
-            var calCtrl = ScrollInputController(selectionHeightPoints: 600)
-            try assertEqual(calCtrl.handleScrollWheel(deltaPoints: 30, isContinuous: true, at: 8.00), .passThrough)
-            calCtrl.noteStitchCommitted(deltaPoints: 90, at: 8.02)
-            try assertTrue(calCtrl.continuousGain > 2.5 && calCtrl.continuousGain <= 3.1, "continuousGain 应收敛到 3.0 附近，实际 \(calCtrl.continuousGain)")
         }
 
         runTest("滚动长截图拼接：滚轮先验在周期性重复纹理中优先命中真实大位移") {
@@ -1091,8 +1025,8 @@ enum ScrollScreenshotTests {
             try assertEqual(stitcher.ingest(makeFrame(420)), .appended(deltaY: 160, totalHeight: viewHeight + 420))
             try assertEqual(stitcher.direction, .down)
 
-            // 模拟反复向上回滚，再向下滚回原前沿（带和不带输入提示都必须零重复）
-            for backY in [320, 220, 140, 220, 320, 400] {
+            // 模拟多轮上下反复来回滚动，总高度必须纹丝不动且绝不重复拼接
+            for backY in [320, 220, 120, 40, 140, 260, 360, 280, 180, 300, 400] {
                 let res = stitcher.ingest(makeFrame(backY))
                 if case .appended = res {
                     try assertTrue(false, "在已截区域 y=\(backY) 来回滚动绝不能误提交拼接，实际得到 \(res)")
@@ -1100,16 +1034,8 @@ enum ScrollScreenshotTests {
             }
             try assertEqual(stitcher.totalHeight, viewHeight + 420)
 
-            // 再次带上输入层反向提示来回晃动也绝不能改变总高度
-            try assertEqual(stitcher.ingest(makeFrame(300), inputMotionHint: .reversing), .scrolledUp)
-            let retRes = stitcher.ingest(makeFrame(360), inputMotionHint: .returningToFrontier)
-            if case .appended = retRes {
-                try assertTrue(false, "回程尚未越过前沿时绝不能拼接")
-            }
-            try assertEqual(stitcher.totalHeight, viewHeight + 420)
-
             // 真正越过原前沿 420 -> 540 -> 700 后无缝续拼
-            try assertEqual(stitcher.ingest(makeFrame(540), inputMotionHint: .returningToFrontier), .appended(deltaY: 120, totalHeight: viewHeight + 540))
+            try assertEqual(stitcher.ingest(makeFrame(540)), .appended(deltaY: 120, totalHeight: viewHeight + 540))
             try assertEqual(stitcher.ingest(makeFrame(700)), .appended(deltaY: 160, totalHeight: viewHeight + 700))
 
             let finalCG = stitcher.makeFinalImage()!
@@ -1136,8 +1062,8 @@ enum ScrollScreenshotTests {
             try assertEqual(stitcher.ingest(makeFrame(600)), .appended(deltaY: 160, totalHeight: viewHeight + 300))
             try assertEqual(stitcher.direction, .up)
 
-            // 向下回滚再滚回已截区间，总高度必须保持不变
-            for backY in [700, 820, 740, 640] {
+            // 向下回滚再反复上下晃动，总高度必须保持不变
+            for backY in [700, 820, 880, 740, 640] {
                 let res = stitcher.ingest(makeFrame(backY))
                 if case .appended = res {
                     try assertTrue(false, "向上模式下回滚到 y=\(backY) 绝不能误提交拼接，实际得到 \(res)")
@@ -1155,7 +1081,7 @@ enum ScrollScreenshotTests {
             try assertEqual(ScrollFramePixels(cgImage: finalCG)!.data, expectedSlice)
         }
 
-        runTest("滚动长截图防重：深度回滚超 1.5 屏后历史锚点识别已截区域并防止重复拼接") {
+        runTest("滚动长截图防重：深度回滚超 1.5 屏后视口重锁追踪并无缝续拼") {
             let width = 480
             let viewHeight = 400
             let docHeight = 1900
@@ -1174,13 +1100,17 @@ enum ScrollScreenshotTests {
             }
             let frontierHeight = stitcher.totalHeight // 1360
 
-            // 模拟直接拖滚动条深跳回 2 屏之前的已截区域（与 y=960 前沿完全无重叠）
+            // 模拟直接拖滚动条深跳回 2 屏之前的已截区域（与 y=960 前沿完全无重叠），随后一路滚回前沿
             try assertEqual(stitcher.ingest(makeFrame(150)), .scrolledUp)
-            try assertEqual(stitcher.ingest(makeFrame(360)), .scrolledUp)
-            try assertEqual(stitcher.ingest(makeFrame(600)), .scrolledUp)
+            for returnY in [300, 460, 620, 780, 920] {
+                let res = stitcher.ingest(makeFrame(returnY))
+                if case .appended = res {
+                    try assertTrue(false, "回程尚未越过前沿 y=\(returnY) 不应重复拼接，实际得到 \(res)")
+                }
+            }
             try assertEqual(stitcher.totalHeight, frontierHeight)
 
-            // 滚回前沿 y=960 并继续向下推进到 1080 -> 1220，必须无缝接上且零重复
+            // 越过前沿 y=960 -> 1080 -> 1220，必须无缝接上且零重复
             try assertEqual(stitcher.ingest(makeFrame(1080)), .appended(deltaY: 120, totalHeight: viewHeight + 1080))
             try assertEqual(stitcher.ingest(makeFrame(1220)), .appended(deltaY: 140, totalHeight: viewHeight + 1220))
 
@@ -1190,29 +1120,74 @@ enum ScrollScreenshotTests {
             try assertEqual(ScrollFramePixels(cgImage: finalCG)!.data, expectedSlice)
         }
 
-        runTest("滚动长截图输入控制：反向回滚门控、回退深度追踪与锁定前换向重置") {
-            // 1. 锁定前先反方向试滚、再立刻换向，锁定符号应取真正产生拼接的最新方向
-            var preLock = ScrollInputController(selectionHeightPoints: 400)
-            try assertEqual(preLock.handleScrollWheel(deltaPoints: -60, at: 1.00), .passThrough)
-            try assertEqual(preLock.handleScrollWheel(deltaPoints: 30, at: 1.05), .passThrough)
-            preLock.noteStitchCommitted(deltaPoints: 33, at: 1.07)
-            try assertEqual(preLock.lockedScrollSign, 1)
+        runTest("滚动长截图防重：带粘性顶底栏矮聊天窗回滚后再向上仍能刷新续拼不锁死") {
+            let width = 640
+            let viewHeight = 540
+            let headerH = 130
+            let footerH = 110
+            let contentViewH = viewHeight - headerH - footerH // 300
+            let docH = 1100
 
-            // 2. 反向回滚应累计 backtrackPoints、返回 .reversing 并抑制 expectedPendingDeltaPoints
-            try assertEqual(preLock.handleScrollWheel(deltaPoints: -200, at: 2.00), .passThrough)
-            try assertTrue(preLock.backtrackPoints > 200.0)
-            try assertEqual(preLock.currentMotionHint(at: 2.10), .reversing)
-            try assertEqual(preLock.expectedPendingDeltaPoints, 0.0)
+            let footer = makeSolidBanner(width: width, height: footerH, r: 34, g: 36, b: 42, accentR: 95, accentG: 145, accentB: 235)
+            var doc = Data(count: width * docH * 4)
+            doc.withUnsafeMutableBytes { raw in
+                let base = raw.bindMemory(to: UInt8.self).baseAddress!
+                for i in stride(from: 0, to: width * docH * 4, by: 4) {
+                    base[i] = 30; base[i + 1] = 28; base[i + 2] = 28; base[i + 3] = 255
+                }
+            }
+            for blockY in stride(from: 6, to: docH - 14, by: 16) {
+                paintTextBar(into: &doc, width: width, y: blockY, height: 9, barWidth: 220 + (blockY * 17) % 260, seed: blockY)
+            }
 
-            // 3. 重新正方向追赶前沿时切换为 .returningToFrontier，远离前沿时不限速且仍抑制先验
-            try assertEqual(preLock.handleScrollWheel(deltaPoints: 50, at: 2.15), .passThrough)
-            try assertEqual(preLock.currentMotionHint(at: 2.16), .returningToFrontier)
-            try assertEqual(preLock.expectedPendingDeltaPoints, 0.0)
+            let makeStickyFrame: (Int, Int) -> ScrollFramePixels = { scrollY, headerSeed in
+                var stickyHeader = Data(count: width * headerH * 4)
+                stickyHeader.withUnsafeMutableBytes { raw in
+                    let base = raw.bindMemory(to: UInt8.self).baseAddress!
+                    for i in stride(from: 0, to: width * headerH * 4, by: 4) {
+                        base[i] = 44; base[i + 1] = 40; base[i + 2] = 40; base[i + 3] = 255
+                    }
+                }
+                for hy in stride(from: 10, to: headerH - 16, by: 18) {
+                    paintTextBar(into: &stickyHeader, width: width, y: hy, height: 10, barWidth: 180 + ((hy + headerSeed) % 220), seed: hy + headerSeed)
+                }
+                var frame = Data(count: width * viewHeight * 4)
+                frame.withUnsafeMutableBytes { dstRaw in
+                    stickyHeader.withUnsafeBytes { hRaw in
+                        doc.withUnsafeBytes { dRaw in
+                            footer.withUnsafeBytes { fRaw in
+                                let dst = dstRaw.bindMemory(to: UInt8.self).baseAddress!
+                                let head = hRaw.bindMemory(to: UInt8.self).baseAddress!
+                                let body = dRaw.bindMemory(to: UInt8.self).baseAddress!
+                                let foot = fRaw.bindMemory(to: UInt8.self).baseAddress!
+                                memcpy(dst, head, headerH * width * 4)
+                                memcpy(dst.advanced(by: headerH * width * 4), body.advanced(by: scrollY * width * 4), contentViewH * width * 4)
+                                memcpy(dst.advanced(by: (headerH + contentViewH) * width * 4), foot, footerH * width * 4)
+                            }
+                        }
+                    }
+                }
+                return frame.withUnsafeBytes { raw in
+                    ScrollFramePixels(baseAddress: raw.baseAddress!, width: width, height: viewHeight, bytesPerRow: width * 4)!
+                }
+            }
 
-            // 4. 一旦真实前沿成功拼接，立即清零回退债务并恢复 .normal
-            preLock.noteStitchCommitted(deltaPoints: 40, at: 2.20)
-            try assertEqual(preLock.backtrackPoints, 0.0)
-            try assertEqual(preLock.currentMotionHint(at: 2.21), .normal)
+            let stitcher = ScrollScreenshotStitcher(minCommitDeltaY: 4)
+            try assertEqual(stitcher.ingest(makeStickyFrame(700, 101)), .initialized(totalHeight: viewHeight))
+            try assertEqual(stitcher.ingest(makeStickyFrame(580, 203)), .appended(deltaY: 120, totalHeight: viewHeight + 120))
+            try assertEqual(stitcher.ingest(makeStickyFrame(460, 307)), .appended(deltaY: 120, totalHeight: viewHeight + 240))
+            try assertEqual(stitcher.direction, .up)
+
+            // 先向下回滚再滚回，不重复拼接
+            let back1 = stitcher.ingest(makeStickyFrame(560, 401))
+            if case .appended = back1 { try assertTrue(false, "回滚阶段不应误拼接") }
+            let back2 = stitcher.ingest(makeStickyFrame(500, 503))
+            if case .appended = back2 { try assertTrue(false, "尚未越过前沿 460 时不应拼接") }
+            try assertEqual(stitcher.totalHeight, viewHeight + 240)
+
+            // 跨过前沿 460 -> 360 -> 240（即使顶部粘性卡片切换导致内点率仅 ~45%，也必须能继续刷新续拼）
+            try assertEqual(stitcher.ingest(makeStickyFrame(360, 607)), .appended(deltaY: 100, totalHeight: viewHeight + 340))
+            try assertEqual(stitcher.ingest(makeStickyFrame(240, 709)), .appended(deltaY: 120, totalHeight: viewHeight + 460))
         }
     }
 

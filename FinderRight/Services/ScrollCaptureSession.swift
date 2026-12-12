@@ -15,7 +15,6 @@ final class ScrollCaptureSession: NSObject, SCStreamOutput, SCStreamDelegate, @u
     private let fallbackInitialImage: CGImage?
     private let previousApplication: NSRunningApplication?
     private let displayColorSpace: CGColorSpace?
-    private let backingScale: Double
     private let targetFPS: Int
     private let targetPixelWidth: Int
     private let targetPixelHeight: Int
@@ -73,7 +72,6 @@ final class ScrollCaptureSession: NSObject, SCStreamOutput, SCStreamDelegate, @u
         self.previousApplication = previousApplication
         self.displayColorSpace = screen.colorSpace?.cgColorSpace
         let scale = max(1, screen.backingScaleFactor)
-        self.backingScale = Double(scale)
         self.targetFPS = max(60, min(120, screen.maximumFramesPerSecond))
         self.targetPixelWidth = max(2, Int(round(selectionInScreen.width * scale)))
         self.targetPixelHeight = max(2, Int(round(selectionInScreen.height * scale)))
@@ -91,7 +89,6 @@ final class ScrollCaptureSession: NSObject, SCStreamOutput, SCStreamDelegate, @u
         )
         let tap = ScrollInputEventTap(
             selectionInQuartz: selectionInQuartz,
-            selectionHeightPoints: Double(selectionInScreen.height),
             onCancel: { [weak self] in self?.cancel() },
             onConfirmCopy: { [weak self] in self?.finishWithCopy() }
         )
@@ -360,31 +357,13 @@ final class ScrollCaptureSession: NSObject, SCStreamOutput, SCStreamDelegate, @u
             defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
             guard let baseAddress = CVPixelBufferGetBaseAddress(pixelBuffer) else { return nil }
 
-            let frameTimestamp = ProcessInfo.processInfo.systemUptime
-            let activeTap = locked { eventTap }
-            let motionHint: ScrollInputMotionHint = {
-                guard hasInitializedBefore, let activeTap, activeTap.isActive else { return .normal }
-                return activeTap.currentMotionHint(at: frameTimestamp)
-            }()
-            let expectedDeltaY: Int? = {
-                guard hasInitializedBefore,
-                      motionHint == .normal,
-                      let pendingPts = activeTap?.expectedPendingDeltaPoints,
-                      pendingPts >= 2.0 else {
-                    return nil
-                }
-                return Int(round(pendingPts * backingScale))
-            }()
-
             let ingestStart = ProcessInfo.processInfo.systemUptime
             let outcome = stitcher.ingest(
                 baseAddress: baseAddress,
                 width: CVPixelBufferGetWidth(pixelBuffer),
                 height: CVPixelBufferGetHeight(pixelBuffer),
                 bytesPerRow: CVPixelBufferGetBytesPerRow(pixelBuffer),
-                colorSpace: displayColorSpace,
-                expectedDeltaY: expectedDeltaY,
-                inputMotionHint: motionHint
+                colorSpace: displayColorSpace
             )
             let nowUptime = ProcessInfo.processInfo.systemUptime
             let ingestMs = (nowUptime - ingestStart) * 1000.0
@@ -412,13 +391,8 @@ final class ScrollCaptureSession: NSObject, SCStreamOutput, SCStreamDelegate, @u
                     break
                 }
             }
-            if case .appended(let deltaY, _) = outcome {
-                locked { eventTap }?.noteStitchCommitted(
-                    deltaPoints: Double(deltaY) / backingScale,
-                    at: nowUptime
-                )
-            } else if case .unmatched = outcome {
-                locked { eventTap }?.noteStitchUnmatched(at: nowUptime)
+            if case .appended = outcome {
+                locked { eventTap }?.noteScrollProgressCommitted()
             } else if case .reachedMaxHeight = outcome {
                 locked { eventTap }?.setLimitReached(true)
             }
@@ -823,7 +797,7 @@ final class ScrollCaptureSession: NSObject, SCStreamOutput, SCStreamDelegate, @u
     private func tearDownWindows(restoreApp: Bool) {
         guard !isTornDown else { return }
         isTornDown = true
-        let tapStats = locked { eventTap?.diagnosticSummary } ?? (blocked: 0, scaled: 0, gain: "1.10")
+        let tapBlocked = locked { eventTap?.blockedEventCountSnapshot } ?? 0
         let stats = locked {
             let dirLabel: String
             switch stitcher.direction {
@@ -845,7 +819,7 @@ final class ScrollCaptureSession: NSObject, SCStreamOutput, SCStreamDelegate, @u
             )
         }
         Self.logger.notice(
-            "会话结束: dir=\(stats.dir, privacy: .public) fps=\(self.targetFPS, privacy: .public) frames=\(stats.received, privacy: .public) dropped=\(stats.dropped, privacy: .public) maxMs=\(stats.maxMs, privacy: .public) appended=\(stats.appended, privacy: .public) unmatched=\(stats.unmatched, privacy: .public) opposite=\(stats.opposite, privacy: .public) tapBlocked=\(tapStats.blocked, privacy: .public) tapScaled=\(tapStats.scaled, privacy: .public) tapGain=\(tapStats.gain, privacy: .public) size=\(stats.width, privacy: .public)x\(stats.height, privacy: .public) lastUnmatched=\(stats.lastUnmatched, privacy: .public)"
+            "会话结束: dir=\(stats.dir, privacy: .public) fps=\(self.targetFPS, privacy: .public) frames=\(stats.received, privacy: .public) dropped=\(stats.dropped, privacy: .public) maxMs=\(stats.maxMs, privacy: .public) appended=\(stats.appended, privacy: .public) unmatched=\(stats.unmatched, privacy: .public) opposite=\(stats.opposite, privacy: .public) limitBlocked=\(tapBlocked, privacy: .public) size=\(stats.width, privacy: .public)x\(stats.height, privacy: .public) lastUnmatched=\(stats.lastUnmatched, privacy: .public)"
         )
         warningResetWorkItem?.cancel()
         warningResetWorkItem = nil
@@ -890,27 +864,24 @@ final class ScrollCaptureSession: NSObject, SCStreamOutput, SCStreamDelegate, @u
     }
 }
 
-/// 滚动长截图会话期系统事件监听与控制：提供全局 ESC/回车快捷键、静止期判别、快甩柔和限速及触顶单向锁滚。
+/// 滚动长截图会话期系统事件监听：提供全局 ESC/回车快捷键、静止期判别与触顶单向锁滚（不干涉常规滚轮速度）。
 private final class ScrollInputEventTap: @unchecked Sendable {
     private let selectionInQuartz: CGRect
     private let onCancel: () -> Void
     private let onConfirmCopy: () -> Void
     private let lock = NSLock()
-    private var controller: ScrollInputController
+    private var controller = ScrollInputController()
     private var machPort: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
     private var tapRunLoop: CFRunLoop?
     private var isStopped = false
     private var isPausedForMenu = false
     private var blockedEventCount = 0
-    private var scaledEventCount = 0
 
     init(selectionInQuartz: CGRect,
-         selectionHeightPoints: Double,
          onCancel: @escaping () -> Void,
          onConfirmCopy: @escaping () -> Void) {
         self.selectionInQuartz = selectionInQuartz
-        self.controller = ScrollInputController(selectionHeightPoints: selectionHeightPoints)
         self.onCancel = onCancel
         self.onConfirmCopy = onConfirmCopy
     }
@@ -994,24 +965,12 @@ private final class ScrollInputEventTap: @unchecked Sendable {
         locked { isPausedForMenu = paused }
     }
 
-    func noteStitchCommitted(deltaPoints: Double, at timestamp: Double) {
-        locked { controller.noteStitchCommitted(deltaPoints: deltaPoints, at: timestamp) }
+    func noteScrollProgressCommitted() {
+        locked { controller.noteScrollProgressCommitted() }
     }
 
-    func noteStitchUnmatched(at timestamp: Double) {
-        locked { controller.noteStitchUnmatched(at: timestamp) }
-    }
-
-    var expectedPendingDeltaPoints: Double {
-        locked { controller.expectedPendingDeltaPoints }
-    }
-
-    func currentMotionHint(at timestamp: Double) -> ScrollInputMotionHint {
-        locked { controller.currentMotionHint(at: timestamp) }
-    }
-
-    var diagnosticSummary: (blocked: Int, scaled: Int, gain: String) {
-        locked { (blockedEventCount, scaledEventCount, String(format: "%.2f", controller.activeGain)) }
+    var blockedEventCountSnapshot: Int {
+        locked { blockedEventCount }
     }
 
     func setLimitReached(_ reached: Bool) {
@@ -1068,20 +1027,17 @@ private final class ScrollInputEventTap: @unchecked Sendable {
             }
             let scrollPhase = event.getIntegerValueField(.scrollWheelEventScrollPhase)
             let momentumPhase = event.getIntegerValueField(.scrollWheelEventMomentumPhase)
-            // 手势或惯性结束/取消事件绝不能拦截，避免破坏系统及目标应用的状态机配对
+            // 手势或惯性结束/取消事件始终原样放行
             if (scrollPhase & (8 | 16)) != 0 || (momentumPhase & (8 | 16)) != 0 {
                 locked { controller.recordManualActivity(at: now) }
                 return Unmanaged.passUnretained(event)
             }
 
             let isContinuous = event.getIntegerValueField(.scrollWheelEventIsContinuous) != 0
-            let isMomentum = momentumPhase != 0
             let fixedPt = event.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1)
             let pointDelta = event.getIntegerValueField(.scrollWheelEventPointDeltaAxis1)
             let lineDelta = event.getIntegerValueField(.scrollWheelEventDeltaAxis1)
-            let accelDelta = event.getDoubleValueField(.scrollWheelEventAcceleratedDeltaAxis1)
 
-            // 实测 Quartz 连续事件以 pointDelta 为精确点位移（fixedPt 仅为 1/10 行增量）；阶梯事件优先 lineDelta * 10
             let deltaPoints: Double
             if isContinuous {
                 if pointDelta != 0 {
@@ -1101,61 +1057,13 @@ private final class ScrollInputEventTap: @unchecked Sendable {
                 }
             }
 
-            let action = locked {
-                controller.handleScrollWheel(
-                    deltaPoints: deltaPoints,
-                    isContinuous: isContinuous,
-                    isMomentum: isMomentum,
-                    discreteLineCount: isContinuous ? 0 : Int(abs(lineDelta)),
-                    at: now
-                )
-            }
+            let action = locked { controller.handleScrollWheel(deltaPoints: deltaPoints, at: now) }
             switch action {
             case .passThrough:
                 return Unmanaged.passUnretained(event)
             case .block:
                 locked { blockedEventCount += 1 }
                 return nil
-            case .scale(let factor):
-                locked { scaledEventCount += 1 }
-                if isContinuous {
-                    // 写入顺序不可调整：DeltaAxis1 会覆写 FixedPt 与 PointDelta
-                    let scaledLine = lineDelta != 0 ? Int64(round(Double(lineDelta) * factor)) : 0
-                    if lineDelta != 0 {
-                        event.setIntegerValueField(.scrollWheelEventDeltaAxis1, value: scaledLine)
-                    }
-                    if abs(fixedPt) > 0.001 {
-                        event.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: fixedPt * factor)
-                    }
-                    if pointDelta != 0 {
-                        let scaledPt = Int64(round(Double(pointDelta) * factor))
-                        let clampedPt = scaledPt == 0 ? (pointDelta > 0 ? 1 : -1) : scaledPt
-                        event.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: clampedPt)
-                    }
-                    if abs(accelDelta) > 0.001 {
-                        event.setDoubleValueField(.scrollWheelEventAcceleratedDeltaAxis1, value: accelDelta * factor)
-                    }
-                } else {
-                    let sign: Int64 = (lineDelta != 0 ? lineDelta : (pointDelta != 0 ? pointDelta : (fixedPt >= 0 ? 1 : -1))) > 0 ? 1 : -1
-                    let origAbsLines = max(1, Int(abs(lineDelta)))
-                    let scaledLines = max(1, Int(round(Double(origAbsLines) * factor)))
-                    let actualRatio = Double(scaledLines) / Double(origAbsLines)
-                    let clampedLine = Int64(scaledLines) * sign
-                    // 同样严格遵守 DeltaAxis1 最先写入的顺序
-                    event.setIntegerValueField(.scrollWheelEventDeltaAxis1, value: clampedLine)
-                    if abs(fixedPt) > 0.001 {
-                        event.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: fixedPt * actualRatio)
-                    }
-                    if pointDelta != 0 {
-                        let scaledPt = Int64(round(Double(pointDelta) * actualRatio))
-                        let clampedPt = scaledPt == 0 ? sign : scaledPt
-                        event.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: clampedPt)
-                    }
-                    if abs(accelDelta) > 0.001 {
-                        event.setDoubleValueField(.scrollWheelEventAcceleratedDeltaAxis1, value: accelDelta * actualRatio)
-                    }
-                }
-                return Unmanaged.passUnretained(event)
             }
 
         default:
