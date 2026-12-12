@@ -360,9 +360,16 @@ final class ScrollCaptureSession: NSObject, SCStreamOutput, SCStreamDelegate, @u
             defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
             guard let baseAddress = CVPixelBufferGetBaseAddress(pixelBuffer) else { return nil }
 
+            let frameTimestamp = ProcessInfo.processInfo.systemUptime
+            let activeTap = locked { eventTap }
+            let motionHint: ScrollInputMotionHint = {
+                guard hasInitializedBefore, let activeTap, activeTap.isActive else { return .normal }
+                return activeTap.currentMotionHint(at: frameTimestamp)
+            }()
             let expectedDeltaY: Int? = {
                 guard hasInitializedBefore,
-                      let pendingPts = locked({ eventTap })?.expectedPendingDeltaPoints,
+                      motionHint == .normal,
+                      let pendingPts = activeTap?.expectedPendingDeltaPoints,
                       pendingPts >= 2.0 else {
                     return nil
                 }
@@ -376,7 +383,8 @@ final class ScrollCaptureSession: NSObject, SCStreamOutput, SCStreamDelegate, @u
                 height: CVPixelBufferGetHeight(pixelBuffer),
                 bytesPerRow: CVPixelBufferGetBytesPerRow(pixelBuffer),
                 colorSpace: displayColorSpace,
-                expectedDeltaY: expectedDeltaY
+                expectedDeltaY: expectedDeltaY,
+                inputMotionHint: motionHint
             )
             let nowUptime = ProcessInfo.processInfo.systemUptime
             let ingestMs = (nowUptime - ingestStart) * 1000.0
@@ -996,6 +1004,10 @@ private final class ScrollInputEventTap: @unchecked Sendable {
 
     var expectedPendingDeltaPoints: Double {
         locked { controller.expectedPendingDeltaPoints }
+    }
+
+    func currentMotionHint(at timestamp: Double) -> ScrollInputMotionHint {
+        locked { controller.currentMotionHint(at: timestamp) }
     }
 
     var diagnosticSummary: (blocked: Int, scaled: Int, gain: String) {

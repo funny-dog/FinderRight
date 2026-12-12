@@ -1067,6 +1067,153 @@ enum ScrollScreenshotTests {
             let outcomeWith = withPrior.ingest(makeFrame(184), expectedDeltaY: 186)
             try assertEqual(outcomeWith, .appended(deltaY: 184, totalHeight: viewHeight + 184))
         }
+
+        runTest("滚动长截图防重：向下模式上下反复滚动（含相似重复模板）绝不重复拼接") {
+            let width = 480
+            let viewHeight = 440
+            let docHeight = 1600
+            // 构造前半段带相似卡片结构但各行有区别的文档，模拟聊天/列表容易误匹配的场景
+            var doc = makeRichDocumentPixels(width: width, height: docHeight)
+            for y in stride(from: 20, to: docHeight - 30, by: 88) {
+                paintTextBar(into: &doc, width: width, y: y, height: 14, barWidth: 280, seed: 77)
+            }
+            let makeFrame: (Int) -> ScrollFramePixels = { y in
+                let slice = cropDocumentData(doc, width: width, yRange: y..<(y + viewHeight))
+                return slice.withUnsafeBytes { raw in
+                    ScrollFramePixels(baseAddress: raw.baseAddress!, width: width, height: viewHeight, bytesPerRow: width * 4)!
+                }
+            }
+
+            let stitcher = ScrollScreenshotStitcher(minCommitDeltaY: 4)
+            try assertEqual(stitcher.ingest(makeFrame(0)), .initialized(totalHeight: viewHeight))
+            try assertEqual(stitcher.ingest(makeFrame(120)), .appended(deltaY: 120, totalHeight: viewHeight + 120))
+            try assertEqual(stitcher.ingest(makeFrame(260)), .appended(deltaY: 140, totalHeight: viewHeight + 260))
+            try assertEqual(stitcher.ingest(makeFrame(420)), .appended(deltaY: 160, totalHeight: viewHeight + 420))
+            try assertEqual(stitcher.direction, .down)
+
+            // 模拟反复向上回滚，再向下滚回原前沿（带和不带输入提示都必须零重复）
+            for backY in [320, 220, 140, 220, 320, 400] {
+                let res = stitcher.ingest(makeFrame(backY))
+                if case .appended = res {
+                    try assertTrue(false, "在已截区域 y=\(backY) 来回滚动绝不能误提交拼接，实际得到 \(res)")
+                }
+            }
+            try assertEqual(stitcher.totalHeight, viewHeight + 420)
+
+            // 再次带上输入层反向提示来回晃动也绝不能改变总高度
+            try assertEqual(stitcher.ingest(makeFrame(300), inputMotionHint: .reversing), .scrolledUp)
+            let retRes = stitcher.ingest(makeFrame(360), inputMotionHint: .returningToFrontier)
+            if case .appended = retRes {
+                try assertTrue(false, "回程尚未越过前沿时绝不能拼接")
+            }
+            try assertEqual(stitcher.totalHeight, viewHeight + 420)
+
+            // 真正越过原前沿 420 -> 540 -> 700 后无缝续拼
+            try assertEqual(stitcher.ingest(makeFrame(540), inputMotionHint: .returningToFrontier), .appended(deltaY: 120, totalHeight: viewHeight + 540))
+            try assertEqual(stitcher.ingest(makeFrame(700)), .appended(deltaY: 160, totalHeight: viewHeight + 700))
+
+            let finalCG = stitcher.makeFinalImage()!
+            try assertEqual(finalCG.height, viewHeight + 700)
+            let expectedSlice = cropDocumentData(doc, width: width, yRange: 0..<(viewHeight + 700))
+            try assertEqual(ScrollFramePixels(cgImage: finalCG)!.data, expectedSlice)
+        }
+
+        runTest("滚动长截图防重：向上模式上下反复滚动绝不重复拼接") {
+            let width = 480
+            let viewHeight = 440
+            let docHeight = 1500
+            let doc = makeRichDocumentPixels(width: width, height: docHeight)
+            let makeFrame: (Int) -> ScrollFramePixels = { y in
+                let slice = cropDocumentData(doc, width: width, yRange: y..<(y + viewHeight))
+                return slice.withUnsafeBytes { raw in
+                    ScrollFramePixels(baseAddress: raw.baseAddress!, width: width, height: viewHeight, bytesPerRow: width * 4)!
+                }
+            }
+
+            let stitcher = ScrollScreenshotStitcher(minCommitDeltaY: 4)
+            try assertEqual(stitcher.ingest(makeFrame(900)), .initialized(totalHeight: viewHeight))
+            try assertEqual(stitcher.ingest(makeFrame(760)), .appended(deltaY: 140, totalHeight: viewHeight + 140))
+            try assertEqual(stitcher.ingest(makeFrame(600)), .appended(deltaY: 160, totalHeight: viewHeight + 300))
+            try assertEqual(stitcher.direction, .up)
+
+            // 向下回滚再滚回已截区间，总高度必须保持不变
+            for backY in [700, 820, 740, 640] {
+                let res = stitcher.ingest(makeFrame(backY))
+                if case .appended = res {
+                    try assertTrue(false, "向上模式下回滚到 y=\(backY) 绝不能误提交拼接，实际得到 \(res)")
+                }
+            }
+            try assertEqual(stitcher.totalHeight, viewHeight + 300)
+
+            // 越过前沿 600 -> 460 -> 300 后精准续拼
+            try assertEqual(stitcher.ingest(makeFrame(460)), .appended(deltaY: 140, totalHeight: viewHeight + 440))
+            try assertEqual(stitcher.ingest(makeFrame(300)), .appended(deltaY: 160, totalHeight: viewHeight + 600))
+
+            let finalCG = stitcher.makeFinalImage()!
+            try assertEqual(finalCG.height, viewHeight + 600)
+            let expectedSlice = cropDocumentData(doc, width: width, yRange: 300..<(900 + viewHeight))
+            try assertEqual(ScrollFramePixels(cgImage: finalCG)!.data, expectedSlice)
+        }
+
+        runTest("滚动长截图防重：深度回滚超 1.5 屏后历史锚点识别已截区域并防止重复拼接") {
+            let width = 480
+            let viewHeight = 400
+            let docHeight = 1900
+            let doc = makeRichDocumentPixels(width: width, height: docHeight)
+            let makeFrame: (Int) -> ScrollFramePixels = { y in
+                let slice = cropDocumentData(doc, width: width, yRange: y..<(y + viewHeight))
+                return slice.withUnsafeBytes { raw in
+                    ScrollFramePixels(baseAddress: raw.baseAddress!, width: width, height: viewHeight, bytesPerRow: width * 4)!
+                }
+            }
+
+            let stitcher = ScrollScreenshotStitcher(minCommitDeltaY: 4)
+            try assertEqual(stitcher.ingest(makeFrame(0)), .initialized(totalHeight: viewHeight))
+            for y in stride(from: 120, through: 960, by: 120) {
+                try assertEqual(stitcher.ingest(makeFrame(y)), .appended(deltaY: 120, totalHeight: viewHeight + y))
+            }
+            let frontierHeight = stitcher.totalHeight // 1360
+
+            // 模拟直接拖滚动条深跳回 2 屏之前的已截区域（与 y=960 前沿完全无重叠）
+            try assertEqual(stitcher.ingest(makeFrame(150)), .scrolledUp)
+            try assertEqual(stitcher.ingest(makeFrame(360)), .scrolledUp)
+            try assertEqual(stitcher.ingest(makeFrame(600)), .scrolledUp)
+            try assertEqual(stitcher.totalHeight, frontierHeight)
+
+            // 滚回前沿 y=960 并继续向下推进到 1080 -> 1220，必须无缝接上且零重复
+            try assertEqual(stitcher.ingest(makeFrame(1080)), .appended(deltaY: 120, totalHeight: viewHeight + 1080))
+            try assertEqual(stitcher.ingest(makeFrame(1220)), .appended(deltaY: 140, totalHeight: viewHeight + 1220))
+
+            let finalCG = stitcher.makeFinalImage()!
+            try assertEqual(finalCG.height, viewHeight + 1220)
+            let expectedSlice = cropDocumentData(doc, width: width, yRange: 0..<(viewHeight + 1220))
+            try assertEqual(ScrollFramePixels(cgImage: finalCG)!.data, expectedSlice)
+        }
+
+        runTest("滚动长截图输入控制：反向回滚门控、回退深度追踪与锁定前换向重置") {
+            // 1. 锁定前先反方向试滚、再立刻换向，锁定符号应取真正产生拼接的最新方向
+            var preLock = ScrollInputController(selectionHeightPoints: 400)
+            try assertEqual(preLock.handleScrollWheel(deltaPoints: -60, at: 1.00), .passThrough)
+            try assertEqual(preLock.handleScrollWheel(deltaPoints: 30, at: 1.05), .passThrough)
+            preLock.noteStitchCommitted(deltaPoints: 33, at: 1.07)
+            try assertEqual(preLock.lockedScrollSign, 1)
+
+            // 2. 反向回滚应累计 backtrackPoints、返回 .reversing 并抑制 expectedPendingDeltaPoints
+            try assertEqual(preLock.handleScrollWheel(deltaPoints: -200, at: 2.00), .passThrough)
+            try assertTrue(preLock.backtrackPoints > 200.0)
+            try assertEqual(preLock.currentMotionHint(at: 2.10), .reversing)
+            try assertEqual(preLock.expectedPendingDeltaPoints, 0.0)
+
+            // 3. 重新正方向追赶前沿时切换为 .returningToFrontier，远离前沿时不限速且仍抑制先验
+            try assertEqual(preLock.handleScrollWheel(deltaPoints: 50, at: 2.15), .passThrough)
+            try assertEqual(preLock.currentMotionHint(at: 2.16), .returningToFrontier)
+            try assertEqual(preLock.expectedPendingDeltaPoints, 0.0)
+
+            // 4. 一旦真实前沿成功拼接，立即清零回退债务并恢复 .normal
+            preLock.noteStitchCommitted(deltaPoints: 40, at: 2.20)
+            try assertEqual(preLock.backtrackPoints, 0.0)
+            try assertEqual(preLock.currentMotionHint(at: 2.21), .normal)
+        }
     }
 
     // MARK: - 合成测试图像辅助

@@ -409,6 +409,15 @@ public final class ScrollScreenshotStitcher {
         frameWidth > 0 && previewWidth > 0 ? Double(previewWidth) / Double(frameWidth) : 1
     }
 
+    private struct HistoricalAnchor {
+        let recordedHeight: Int
+        let pyramidLuma: [Float]
+        let pyrInformative: [Bool]
+        let pyrWidth: Int
+        let pyrHeight: Int
+        let pyrScaleY: Int
+    }
+
     // 复用临时缓冲，消除高频采帧路径中的循环堆分配
     private var diffScratch: [Float] = []
     private var absScratch: [Float] = []
@@ -417,6 +426,10 @@ public final class ScrollScreenshotStitcher {
     private var lastSearchBestCandidate: (dy: Int, eval: MatchEvaluation)?
     private var firstUnmatchedSinceAppendDiag: UnmatchedDiagnostic?
     private var lastUnmatchedDiag: UnmatchedDiagnostic?
+    private var hasBacktrackedVisually = false
+    private var historicalAnchors: [HistoricalAnchor] = []
+    private var lastHistoricalAnchorHeight = 0
+    private let maxHistoricalAnchors = 64
 
     public var lastUnmatchedSummary: String {
         switch (firstUnmatchedSinceAppendDiag, lastUnmatchedDiag) {
@@ -481,11 +494,13 @@ public final class ScrollScreenshotStitcher {
                        height: Int,
                        bytesPerRow: Int,
                        colorSpace: CGColorSpace? = nil,
-                       expectedDeltaY: Int? = nil) -> ScrollStitchOutcome {
+                       expectedDeltaY: Int? = nil,
+                       inputMotionHint: ScrollInputMotionHint = .normal) -> ScrollStitchOutcome {
         ingestCore(
             width: width,
             height: height,
             expectedDeltaY: expectedDeltaY,
+            inputMotionHint: inputMotionHint,
             extractFeatures: {
                 Self.extractFeatures(
                     baseAddress: baseAddress,
@@ -507,11 +522,14 @@ public final class ScrollScreenshotStitcher {
     }
 
     /// 喂入已拷贝好的像素帧（供单元测试或离线图片序列使用）。
-    public func ingest(_ frame: ScrollFramePixels, expectedDeltaY: Int? = nil) -> ScrollStitchOutcome {
+    public func ingest(_ frame: ScrollFramePixels,
+                       expectedDeltaY: Int? = nil,
+                       inputMotionHint: ScrollInputMotionHint = .normal) -> ScrollStitchOutcome {
         ingestCore(
             width: frame.width,
             height: frame.height,
             expectedDeltaY: expectedDeltaY,
+            inputMotionHint: inputMotionHint,
             extractFeatures: {
                 frame.data.withUnsafeBytes { raw in
                     guard let base = raw.baseAddress else { return nil }
@@ -530,6 +548,7 @@ public final class ScrollScreenshotStitcher {
     private func ingestCore(width: Int,
                             height: Int,
                             expectedDeltaY: Int?,
+                            inputMotionHint: ScrollInputMotionHint,
                             extractFeatures: () -> FrameFeatures?,
                             makeFrame: () -> ScrollFramePixels?) -> ScrollStitchOutcome {
         guard width >= 16, height >= 16 else { return .unmatched }
@@ -552,6 +571,9 @@ public final class ScrollScreenshotStitcher {
             tailStartY = 0
             headEndY = initialFrame.height
             firstUnmatchedSinceAppendDiag = nil
+            hasBacktrackedVisually = false
+            historicalAnchors.removeAll(keepingCapacity: true)
+            recordHistoricalAnchor(from: currFeat, atHeight: initialFrame.height)
             ensureScratchCapacity(sampleWidth: currFeat.sampleWidth, height: initialFrame.height)
             return .initialized(totalHeight: initialFrame.height)
         }
@@ -660,7 +682,7 @@ public final class ScrollScreenshotStitcher {
 
         let primaryCtx = evaluateBandContext(activeTop, activeBottom)
 
-        let runShiftSearch = { (isDown: Bool, bandTop: Int, bandBottom: Int, bandMaxDy: Int, ctx: (fineRowStep: Int, sparse: Bool, zeroMeanMAD: Float)) -> (dy: Int, eval: MatchEvaluation)? in
+        let runShiftSearch = { (isDown: Bool, bandTop: Int, bandBottom: Int, bandMaxDy: Int, ctx: (fineRowStep: Int, sparse: Bool, zeroMeanMAD: Float), priorDy: Int?) -> (dy: Int, eval: MatchEvaluation)? in
             guard bandMaxDy >= 2 else { return nil }
             if isDown {
                 return self.findBestShift(
@@ -679,7 +701,7 @@ public final class ScrollScreenshotStitcher {
                     fineRowStep: ctx.fineRowStep,
                     frameHasSparseTexture: ctx.sparse,
                     zeroMeanMAD: ctx.zeroMeanMAD,
-                    expectedDeltaY: expectedDeltaY
+                    expectedDeltaY: priorDy
                 )
             } else {
                 return self.findBestShift(
@@ -698,7 +720,7 @@ public final class ScrollScreenshotStitcher {
                     fineRowStep: ctx.fineRowStep,
                     frameHasSparseTexture: ctx.sparse,
                     zeroMeanMAD: ctx.zeroMeanMAD,
-                    expectedDeltaY: expectedDeltaY
+                    expectedDeltaY: priorDy
                 )
             }
         }
@@ -709,14 +731,14 @@ public final class ScrollScreenshotStitcher {
         let fbMaxDy = fbActiveH - max(28, Int(Double(fbActiveH) * 0.10))
         var cachedFallbackCtx: (fineRowStep: Int, sparse: Bool, zeroMeanMAD: Float)?
 
-        let searchWithFallback = { (isDown: Bool) -> (match: (dy: Int, eval: MatchEvaluation), top: Int, bottom: Int)? in
-            if let hit = runShiftSearch(isDown, activeTop, activeBottom, maxDy, primaryCtx) {
+        let searchWithFallback = { (isDown: Bool, priorDy: Int?) -> (match: (dy: Int, eval: MatchEvaluation), top: Int, bottom: Int)? in
+            if let hit = runShiftSearch(isDown, activeTop, activeBottom, maxDy, primaryCtx, priorDy) {
                 return (hit, activeTop, activeBottom)
             }
             guard canFallbackActiveBand, fbMaxDy >= 2 else { return nil }
             let fbCtx = cachedFallbackCtx ?? evaluateBandContext(fbTop, fbBottom)
             cachedFallbackCtx = fbCtx
-            if let hit = runShiftSearch(isDown, fbTop, fbBottom, fbMaxDy, fbCtx) {
+            if let hit = runShiftSearch(isDown, fbTop, fbBottom, fbMaxDy, fbCtx, priorDy) {
                 return (hit, fbTop, fbBottom)
             }
             return nil
@@ -731,8 +753,8 @@ public final class ScrollScreenshotStitcher {
 
         switch direction {
         case .undecided:
-            let downRes = searchWithFallback(true)
-            let upRes = searchWithFallback(false)
+            let downRes = searchWithFallback(true, expectedDeltaY)
+            let upRes = searchWithFallback(false, expectedDeltaY)
             switch (downRes, upRes) {
             case (nil, nil):
                 recordUnmatchedDiagnostic(topStatic: topStatic, bottomStatic: bottomStatic, activeH: activeH, maxDy: maxDy, zeroMeanMAD: primaryCtx.zeroMeanMAD, reasonCode: 2, candidate: lastSearchBestCandidate)
@@ -766,13 +788,46 @@ public final class ScrollScreenshotStitcher {
             direction = chosenDirection
 
         case .down:
-            guard let downRes = searchWithFallback(true) else {
+            // 输入层已明确处于反向回滚时，绝不执行正向匹配，避免误覆盖前沿锚点
+            if inputMotionHint == .reversing {
+                hasBacktrackedVisually = true
+                return .scrolledUp
+            }
+            let requireStrictMatch = hasBacktrackedVisually || inputMotionHint == .returningToFrontier
+            let forwardPrior = requireStrictMatch ? nil : expectedDeltaY
+            guard let downRes = searchWithFallback(true, forwardPrior) else {
                 let primaryBest = lastSearchBestCandidate
-                if searchWithFallback(false) != nil {
+                if searchWithFallback(false, nil) != nil
+                    || matchesHistoricalAnchor(curr: currFeat, movingPyrCols: movingPyrCols, activeTop: activeTop, activeBottom: activeBottom) {
+                    hasBacktrackedVisually = true
                     return .scrolledUp
                 }
                 recordUnmatchedDiagnostic(topStatic: topStatic, bottomStatic: bottomStatic, activeH: activeH, maxDy: maxDy, zeroMeanMAD: primaryCtx.zeroMeanMAD, reasonCode: 3, candidate: primaryBest)
                 return .unmatched
+            }
+            let downEval = downRes.match.eval
+            if requireStrictMatch && !Self.isStrictFrontierMatch(downEval) {
+                let primaryBest = lastSearchBestCandidate
+                if searchWithFallback(false, nil) != nil
+                    || matchesHistoricalAnchor(curr: currFeat, movingPyrCols: movingPyrCols, activeTop: activeTop, activeBottom: activeBottom) {
+                    hasBacktrackedVisually = true
+                    return .scrolledUp
+                }
+                recordUnmatchedDiagnostic(topStatic: topStatic, bottomStatic: bottomStatic, activeH: activeH, maxDy: maxDy, zeroMeanMAD: primaryCtx.zeroMeanMAD, reasonCode: 3, candidate: primaryBest)
+                return .unmatched
+            }
+            // 非极高置信匹配必须与反方向竞争校验，防止反向滚动中因局部相似行误提交正向步长
+            if !Self.isStrictFrontierMatch(downEval) || downEval.trimmedMAD > 1.2 || downEval.inlierRatio < 0.88 {
+                if let upRes = searchWithFallback(false, nil),
+                   Self.oppositeBeatsForward(forward: downEval, opposite: upRes.match.eval) {
+                    hasBacktrackedVisually = true
+                    return .scrolledUp
+                }
+            }
+            if (requireStrictMatch || downEval.trimmedMAD > 0.8),
+               matchesHistoricalAnchor(curr: currFeat, movingPyrCols: movingPyrCols, activeTop: activeTop, activeBottom: activeBottom) {
+                hasBacktrackedVisually = true
+                return .scrolledUp
             }
             if downRes.match.dy < effectiveMinDelta {
                 return .unchanged
@@ -783,13 +838,44 @@ public final class ScrollScreenshotStitcher {
             usedActiveBottom = downRes.bottom
 
         case .up:
-            guard let upRes = searchWithFallback(false) else {
+            if inputMotionHint == .reversing {
+                hasBacktrackedVisually = true
+                return .scrolledDown
+            }
+            let requireStrictMatch = hasBacktrackedVisually || inputMotionHint == .returningToFrontier
+            let forwardPrior = requireStrictMatch ? nil : expectedDeltaY
+            guard let upRes = searchWithFallback(false, forwardPrior) else {
                 let primaryBest = lastSearchBestCandidate
-                if searchWithFallback(true) != nil {
+                if searchWithFallback(true, nil) != nil
+                    || matchesHistoricalAnchor(curr: currFeat, movingPyrCols: movingPyrCols, activeTop: activeTop, activeBottom: activeBottom) {
+                    hasBacktrackedVisually = true
                     return .scrolledDown
                 }
                 recordUnmatchedDiagnostic(topStatic: topStatic, bottomStatic: bottomStatic, activeH: activeH, maxDy: maxDy, zeroMeanMAD: primaryCtx.zeroMeanMAD, reasonCode: 4, candidate: primaryBest)
                 return .unmatched
+            }
+            let upEval = upRes.match.eval
+            if requireStrictMatch && !Self.isStrictFrontierMatch(upEval) {
+                let primaryBest = lastSearchBestCandidate
+                if searchWithFallback(true, nil) != nil
+                    || matchesHistoricalAnchor(curr: currFeat, movingPyrCols: movingPyrCols, activeTop: activeTop, activeBottom: activeBottom) {
+                    hasBacktrackedVisually = true
+                    return .scrolledDown
+                }
+                recordUnmatchedDiagnostic(topStatic: topStatic, bottomStatic: bottomStatic, activeH: activeH, maxDy: maxDy, zeroMeanMAD: primaryCtx.zeroMeanMAD, reasonCode: 4, candidate: primaryBest)
+                return .unmatched
+            }
+            if !Self.isStrictFrontierMatch(upEval) || upEval.trimmedMAD > 1.2 || upEval.inlierRatio < 0.88 {
+                if let downRes = searchWithFallback(true, nil),
+                   Self.oppositeBeatsForward(forward: upEval, opposite: downRes.match.eval) {
+                    hasBacktrackedVisually = true
+                    return .scrolledDown
+                }
+            }
+            if (requireStrictMatch || upEval.trimmedMAD > 0.8),
+               matchesHistoricalAnchor(curr: currFeat, movingPyrCols: movingPyrCols, activeTop: activeTop, activeBottom: activeBottom) {
+                hasBacktrackedVisually = true
+                return .scrolledDown
             }
             if upRes.match.dy < effectiveMinDelta {
                 return .unchanged
@@ -877,6 +963,7 @@ public final class ScrollScreenshotStitcher {
             return .unmatched
         }
 
+        let prevTotalHeight = totalHeight
         if commitRows > 0 {
             let stripRange = tailStartY..<seamInPrev
             let rawStrip = prevFrame.sliceRows(stripRange)
@@ -888,10 +975,15 @@ public final class ScrollScreenshotStitcher {
             appendScaledPreviewStrip(from: prevFrame, rowRange: stripRange)
         }
 
+        if prevTotalHeight - lastHistoricalAnchorHeight >= max(96, H / 4) {
+            recordHistoricalAnchor(from: prevFeat, atHeight: prevTotalHeight)
+        }
+
         tailFrame = newTailFrame
         tailFeatures = currFeat
         tailStartY = nextTailStartY
         firstUnmatchedSinceAppendDiag = nil
+        hasBacktrackedVisually = false
 
         return .appended(deltaY: bestDy, totalHeight: totalHeight)
     }
@@ -945,6 +1037,7 @@ public final class ScrollScreenshotStitcher {
             return .unmatched
         }
 
+        let prevTotalHeight = totalHeight
         if commitRows > 0 {
             let stripRange = seamInPrev..<headEndY
             let rawStrip = prevFrame.sliceRows(stripRange)
@@ -956,10 +1049,15 @@ public final class ScrollScreenshotStitcher {
             appendScaledPreviewStrip(from: prevFrame, rowRange: stripRange)
         }
 
+        if prevTotalHeight - lastHistoricalAnchorHeight >= max(96, H / 4) {
+            recordHistoricalAnchor(from: prevFeat, atHeight: prevTotalHeight)
+        }
+
         tailFrame = newHeadFrame
         tailFeatures = currFeat
         headEndY = nextHeadEndY
         firstUnmatchedSinceAppendDiag = nil
+        hasBacktrackedVisually = false
 
         return .appended(deltaY: upDy, totalHeight: totalHeight)
     }
@@ -1168,6 +1266,151 @@ public final class ScrollScreenshotStitcher {
 
     private static func isStandardPass(_ eval: MatchEvaluation) -> Bool {
         eval.trimmedMAD <= 8.5 && eval.inlierRatio >= 0.65
+    }
+
+    private static func isStrictFrontierMatch(_ eval: MatchEvaluation) -> Bool {
+        eval.trimmedMAD <= 3.2 && eval.inlierRatio >= 0.80
+    }
+
+    private static func oppositeBeatsForward(forward: MatchEvaluation, opposite: MatchEvaluation) -> Bool {
+        let fwdStd = isStandardPass(forward)
+        let oppStd = isStandardPass(opposite)
+        if oppStd != fwdStd {
+            return oppStd
+        }
+        let fwdErr = fwdStd ? forward.trimmedMAD : forward.bestRunMAD
+        let oppErr = oppStd ? opposite.trimmedMAD : opposite.bestRunMAD
+        if oppErr + 0.15 < fwdErr {
+            return true
+        }
+        if abs(oppErr - fwdErr) <= 0.45 && opposite.inlierRatio > forward.inlierRatio + 0.08 {
+            return true
+        }
+        return false
+    }
+
+    private func recordHistoricalAnchor(from features: FrameFeatures, atHeight height: Int) {
+        let anchor = HistoricalAnchor(
+            recordedHeight: height,
+            pyramidLuma: features.pyramidLuma,
+            pyrInformative: features.pyrInformative,
+            pyrWidth: features.pyrWidth,
+            pyrHeight: features.pyrHeight,
+            pyrScaleY: features.pyrScaleY
+        )
+        historicalAnchors.append(anchor)
+        if historicalAnchors.count > maxHistoricalAnchors {
+            historicalAnchors.removeFirst(historicalAnchors.count - maxHistoricalAnchors)
+        }
+        lastHistoricalAnchorHeight = height
+    }
+
+    /// 检查当前帧是否落入已提交的历史区域，防止深度回滚或拖滚动条返回旧位置后重复拼接同一区域。
+    private func matchesHistoricalAnchor(curr: FrameFeatures,
+                                         movingPyrCols: [Int],
+                                         activeTop: Int,
+                                         activeBottom: Int) -> Bool {
+        guard !historicalAnchors.isEmpty, !movingPyrCols.isEmpty else { return false }
+        let currentTotal = totalHeight
+        let minSeparation = max(120, (curr.height * 3) / 10)
+        let pyrScaleY = curr.pyrScaleY
+        let pyrW = curr.pyrWidth
+        let pyrTop = min(curr.pyrHeight, max(0, (activeTop + pyrScaleY - 1) / pyrScaleY))
+        let pyrBottom = min(curr.pyrHeight, max(pyrTop, activeBottom / pyrScaleY))
+        let bandRows = pyrBottom - pyrTop
+        guard bandRows >= 6 else { return false }
+        let minInformativeRows = max(8, bandRows / 5)
+        let maxShift = max(2, bandRows / 5)
+        let invCols = 1.0 / Float(movingPyrCols.count)
+
+        let evaluateShift = { (anchor: HistoricalAnchor,
+                               currPyr: [Float],
+                               currInfo: [Bool],
+                               currPyrHeight: Int,
+                               pDy: Int) -> (meanMAD: Float, inlierRatio: Float)? in
+            let yStart = max(pyrTop, -pDy)
+            let yEnd = min(pyrBottom, currPyrHeight - pDy)
+            guard yEnd - yStart >= minInformativeRows else { return nil }
+
+            var infoCount = 0
+            var inliers = 0
+            var sumMAD: Float = 0
+
+            anchor.pyramidLuma.withUnsafeBufferPointer { ancPtr in
+                currPyr.withUnsafeBufferPointer { curPtr in
+                    guard let aBase = ancPtr.baseAddress, let cBase = curPtr.baseAddress else { return }
+                    for py in yStart..<yEnd {
+                        let cPy = py + pDy
+                        guard anchor.pyrInformative[py] || currInfo[cPy] else { continue }
+                        let aOff = py * pyrW
+                        let cOff = cPy * pyrW
+                        var rowSum: Float = 0
+                        for col in movingPyrCols {
+                            rowSum += abs(aBase[aOff + col] - cBase[cOff + col])
+                        }
+                        let rowMAD = rowSum * invCols
+                        infoCount += 1
+                        sumMAD += rowMAD
+                        if rowMAD < 6.5 {
+                            inliers += 1
+                        }
+                    }
+                }
+            }
+
+            guard infoCount >= minInformativeRows else { return nil }
+            return (sumMAD / Float(infoCount), Float(inliers) / Float(infoCount))
+        }
+
+        let isHit: ((meanMAD: Float, inlierRatio: Float)) -> Bool = { res in
+            res.meanMAD < 4.5 && res.inlierRatio >= 0.78
+        }
+
+        let matchesPhase = { (anchor: HistoricalAnchor, currPyr: [Float], currInfo: [Bool], currPyrH: Int) -> Bool in
+            guard currPyrH >= minInformativeRows else { return false }
+            var bestCoarseDy = 0
+            var bestCoarseMAD: Float = 255
+            var pDy = -maxShift
+            while pDy <= maxShift {
+                if let res = evaluateShift(anchor, currPyr, currInfo, currPyrH, pDy) {
+                    if isHit(res) {
+                        return true
+                    }
+                    if res.meanMAD < bestCoarseMAD {
+                        bestCoarseMAD = res.meanMAD
+                        bestCoarseDy = pDy
+                    }
+                }
+                pDy += 2
+            }
+
+            if bestCoarseMAD < 12.0 {
+                for fineDy in [bestCoarseDy - 1, bestCoarseDy + 1] where abs(fineDy) <= maxShift {
+                    if let res = evaluateShift(anchor, currPyr, currInfo, currPyrH, fineDy), isHit(res) {
+                        return true
+                    }
+                }
+            }
+            return false
+        }
+
+        for anchor in historicalAnchors.reversed() {
+            guard currentTotal - anchor.recordedHeight >= minSeparation,
+                  anchor.pyrWidth == pyrW,
+                  anchor.pyrHeight == curr.pyrHeight,
+                  anchor.pyrScaleY == pyrScaleY else {
+                continue
+            }
+
+            if matchesPhase(anchor, curr.pyramidLuma, curr.pyrInformative, curr.pyrHeight) {
+                return true
+            }
+            if curr.pyrShiftedHeight > 0,
+               matchesPhase(anchor, curr.pyramidLumaShifted, curr.pyrShiftedInformative, curr.pyrShiftedHeight) {
+                return true
+            }
+        }
+        return false
     }
 
     private static func isEvaluationValid(_ eval: MatchEvaluation, zeroMeanMAD: Float) -> Bool {
@@ -2141,7 +2384,14 @@ public enum ScrollInputAction: Equatable {
     case scale(Double)
 }
 
-/// 滚动长截图会话期输入状态机：闭环随手阻尼背压限速、窗口滚动倍率自学习、惯性拦截、静止期判别与触顶单向锁滚。
+/// 输入层对当前滚动状态的提示，供拼接器在反向回滚与回程追赶前沿时防重。
+public enum ScrollInputMotionHint: Equatable {
+    case normal
+    case reversing
+    case returningToFrontier
+}
+
+/// 滚动长截图会话期输入状态机：闭环随手阻尼背压限速、窗口滚动倍率自学习、回退深度追踪、惯性拦截、静止期判别与触顶单向锁滚。
 public struct ScrollInputController {
     public let selectionHeightPoints: Double
     public let maxInFlightPoints: Double
@@ -2150,6 +2400,7 @@ public struct ScrollInputController {
     public private(set) var lockedScrollSign: Int = 0
     public private(set) var isLimitReached: Bool = false
     public private(set) var inFlightEstimatedPoints: Double = 0
+    public private(set) var backtrackPoints: Double = 0
     public private(set) var continuousGain: Double = 1.1
     public private(set) var discreteGain: Double = 2.5
 
@@ -2158,15 +2409,31 @@ public struct ScrollInputController {
     }
 
     public var expectedPendingDeltaPoints: Double {
-        inFlightEstimatedPoints
+        if backtrackPoints > 4.0 || lastReverseEventTime != nil {
+            return 0
+        }
+        return inFlightEstimatedPoints
+    }
+
+    public func currentMotionHint(at timestamp: Double) -> ScrollInputMotionHint {
+        guard lockedScrollSign != 0 else { return .normal }
+        if let revTime = lastReverseEventTime, (timestamp - revTime) <= reverseCooldownSeconds {
+            return .reversing
+        }
+        if backtrackPoints > 4.0 {
+            return .returningToFrontier
+        }
+        return .normal
     }
 
     private let graceHoldSeconds: Double = 0.14
     private let idleResetSeconds: Double = 0.45
+    private let reverseCooldownSeconds: Double = 0.28
 
     private var inFlightStartTime: Double?
     private var lastInFlightDecayTime: Double?
     private var lastScrollEventTime: Double?
+    private var lastReverseEventTime: Double?
     private var lastInFlightSign: Int = 0
     private var lastActivityTime: Double?
     private var recentSignedDelta: Double = 0
@@ -2209,18 +2476,27 @@ public struct ScrollInputController {
         guard abs(deltaPoints) >= 0.001 else { return .passThrough }
 
         lastActivityTime = timestamp
+        let sign = deltaPoints > 0 ? 1 : -1
+
+        if lockedScrollSign == 0 && lastInFlightSign != 0 && sign != lastInFlightSign {
+            recentSignedDelta = 0
+            resetInFlightState()
+            resetCalibrationAccumulator()
+        }
+
         if timestamp - recentDeltaTime > 0.5 {
             recentSignedDelta = 0
         }
         recentSignedDelta += deltaPoints
         recentDeltaTime = timestamp
 
-        let sign = deltaPoints > 0 ? 1 : -1
-
         if isLimitReached {
             if lockedScrollSign != 0 && sign == lockedScrollSign {
                 return .block
             }
+            let gain = isContinuous ? continuousGain : discreteGain
+            backtrackPoints = min(50_000, backtrackPoints + abs(deltaPoints) * gain)
+            lastReverseEventTime = timestamp
             resetInFlightState()
             resetCalibrationAccumulator()
             lastScrollEventTime = timestamp
@@ -2229,16 +2505,14 @@ public struct ScrollInputController {
         }
 
         if lockedScrollSign != 0 && sign != lockedScrollSign {
+            let gain = isContinuous ? continuousGain : discreteGain
+            backtrackPoints = min(50_000, backtrackPoints + abs(deltaPoints) * gain)
+            lastReverseEventTime = timestamp
             resetInFlightState()
             resetCalibrationAccumulator()
             lastScrollEventTime = timestamp
             lastInFlightSign = sign
             return .passThrough
-        }
-
-        if lockedScrollSign == 0 && lastInFlightSign != 0 && sign != lastInFlightSign {
-            resetInFlightState()
-            resetCalibrationAccumulator()
         }
 
         if let prevTime = lastScrollEventTime, (timestamp - prevTime) >= idleResetSeconds {
@@ -2270,6 +2544,22 @@ public struct ScrollInputController {
         let gain = isContinuous ? continuousGain : discreteGain
         let absDelta = abs(deltaPoints)
         let estMove = absDelta * gain
+
+        if lockedScrollSign != 0 && backtrackPoints > 0 {
+            if estMove >= 2.0 {
+                lastReverseEventTime = nil
+            }
+            if estMove <= backtrackPoints {
+                backtrackPoints -= estMove
+                // 距离原前沿还较远时，回程追赶不施加强阻尼；逼近前沿缓冲带后再恢复闭环防冲过头
+                if backtrackPoints > maxInFlightPoints * 0.85 {
+                    return .passThrough
+                }
+            } else {
+                backtrackPoints = 0
+            }
+        }
+
         let cap = isMomentum ? (maxInFlightPoints * 0.70) : maxInFlightPoints
         let remaining = cap - inFlightEstimatedPoints
 
@@ -2340,6 +2630,10 @@ public struct ScrollInputController {
             lockedScrollSign = recentSignedDelta > 0 ? 1 : -1
         }
         guard deltaPoints > 0 else { return }
+
+        // 真实前沿成功推进后立即清零回退债务与反向冷却，避免顶/底空滚导致回程误锁
+        backtrackPoints = 0
+        lastReverseEventTime = nil
 
         inFlightEstimatedPoints = max(0, inFlightEstimatedPoints - deltaPoints)
         if inFlightEstimatedPoints <= 1.0 {
