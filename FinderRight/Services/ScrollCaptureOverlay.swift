@@ -8,6 +8,11 @@ enum ScrollStatusTone {
     case interrupted
 }
 
+enum ScrollPreviewGapEdge {
+    case top
+    case bottom
+}
+
 // MARK: - 选区四周穿透暗色遮罩窗（保持静态截图同等视觉氛围，内部 100% 镂空穿透）
 
 final class ScrollDimMaskWindow: NSPanel {
@@ -248,7 +253,7 @@ final class ScrollSizeBadgeWindow: NSPanel {
         updateStatus(
             width: initialWidth,
             height: initialHeight,
-            text: NSLocalizedString("上下滚动页面", comment: ""),
+            text: NSLocalizedString("按 ↑↓ 步进滚动", comment: ""),
             tone: .active
         )
     }
@@ -439,7 +444,9 @@ final class ScrollPreviewPanel: NSPanel {
                 frame: CGRect,
                 anchorTop: Bool = false,
                 capacityProgress: Double = 0,
-                isContentTruncated: Bool = false) {
+                isContentTruncated: Bool = false,
+                viewportNormalizedRange: ClosedRange<CGFloat>? = nil,
+                gapEdge: ScrollPreviewGapEdge? = nil) {
         if frame != self.frame {
             setFrame(frame, display: true)
             previewView?.frame = NSRect(origin: .zero, size: frame.size)
@@ -448,12 +455,21 @@ final class ScrollPreviewPanel: NSPanel {
             image,
             anchorTop: anchorTop,
             capacityProgress: capacityProgress,
-            isContentTruncated: isContentTruncated
+            isContentTruncated: isContentTruncated,
+            viewportNormalizedRange: viewportNormalizedRange,
+            gapEdge: gapEdge
         )
     }
 
     func tearDown() {
-        previewView?.updateImage(nil, anchorTop: false, capacityProgress: 0, isContentTruncated: false)
+        previewView?.updateImage(
+            nil,
+            anchorTop: false,
+            capacityProgress: 0,
+            isContentTruncated: false,
+            viewportNormalizedRange: nil,
+            gapEdge: nil
+        )
         previewView = nil
         contentView = nil
         orderOut(nil)
@@ -465,6 +481,8 @@ private final class ScrollPreviewContentView: NSView {
     private var anchorTop = false
     private var capacityProgress: Double = 0
     private var isContentTruncated = false
+    private var viewportNormalizedRange: ClosedRange<CGFloat>?
+    private var gapEdge: ScrollPreviewGapEdge?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -483,11 +501,15 @@ private final class ScrollPreviewContentView: NSView {
     func updateImage(_ newImage: CGImage?,
                      anchorTop: Bool,
                      capacityProgress: Double,
-                     isContentTruncated: Bool) {
+                     isContentTruncated: Bool,
+                     viewportNormalizedRange: ClosedRange<CGFloat>?,
+                     gapEdge: ScrollPreviewGapEdge?) {
         image = newImage
         self.anchorTop = anchorTop
         self.capacityProgress = min(1.0, max(0.0, capacityProgress))
         self.isContentTruncated = isContentTruncated
+        self.viewportNormalizedRange = viewportNormalizedRange
+        self.gapEdge = gapEdge
         needsDisplay = true
     }
 
@@ -522,6 +544,35 @@ private final class ScrollPreviewContentView: NSView {
         ctx.clip()
         ctx.interpolationQuality = .high
         ctx.draw(image, in: drawRect)
+
+        // 当已采集长图超过单屏时，在缩略图上轻描当前视口所在区间（回滚浏览时清晰可见）
+        if let vpRange = viewportNormalizedRange,
+           (vpRange.upperBound - vpRange.lowerBound) < 0.92 {
+            // Core Graphics / AppKit Y 轴向上：norm=0 对应 drawRect.maxY，norm=1 对应 drawRect.minY
+            let topY = drawRect.maxY - drawRect.height * vpRange.lowerBound
+            let bottomY = drawRect.maxY - drawRect.height * vpRange.upperBound
+            let vpRect = CGRect(
+                x: contentRect.minX + 0.5,
+                y: bottomY,
+                width: max(0, contentRect.width - 1),
+                height: max(3, topY - bottomY)
+            ).intersection(contentRect)
+            if !vpRect.isNull && vpRect.height >= 2 {
+                ctx.setFillColor(NSColor.white.withAlphaComponent(0.10).cgColor)
+                ctx.fill(vpRect)
+                ctx.setLineWidth(1.2)
+                ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.75).cgColor)
+                ctx.stroke(vpRect.insetBy(dx: 0.5, dy: 0.5))
+            }
+        }
+
+        // 仅在确凿出现内容缺口时，在缺口方向边缘绘制简洁橙色提示条
+        if let gapEdge {
+            let edgeH: CGFloat = 2.5
+            let edgeY = (gapEdge == .top) ? (contentRect.maxY - edgeH) : contentRect.minY
+            ctx.setFillColor(NSColor.systemOrange.withAlphaComponent(0.95).cgColor)
+            ctx.fill(CGRect(x: contentRect.minX, y: edgeY, width: contentRect.width, height: edgeH))
+        }
 
         // 当缩略预览已高于展示区域时，在历史滑出的一侧绘制边缘渐隐遮罩提示仍有更多内容
         if drawHeight > contentRect.height + 1 || isContentTruncated {
