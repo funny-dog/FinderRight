@@ -318,7 +318,14 @@ public struct ParsedFileQuery: Equatable {
 /// 在锁外完成磁盘读取，随后原子提交到内存索引。
 public enum DirectoryUpdateSnapshot {
     case removed(path: String)
-    case present(path: String, entries: [BulkDirectoryScanner.Entry], newSubtrees: [String: [BulkDirectoryScanner.Entry]])
+    case present(
+        path: String,
+        entries: [BulkDirectoryScanner.Entry],
+        newSubtrees: [String: [BulkDirectoryScanner.Entry]],
+        recursive: Bool
+    )
+    /// 子树改动超出单次增量扫描预算，需降级为全量重建。
+    case needsFullRebuild
 }
 
 // MARK: - 紧凑内存文件索引（引用类型，消除值拷贝开销）
@@ -354,6 +361,7 @@ public final class FileSearchIndex {
     public private(set) var rootDevices: [dev_t]
     public private(set) var home: String
     public private(set) var includeHiddenDirectories: Bool
+    public let maxNodeCount: Int
     public private(set) var nodes: [Node]
     public private(set) var rootNodeIndices: [Int32]
     public private(set) var nameBytes: [UInt8]
@@ -368,12 +376,14 @@ public final class FileSearchIndex {
         roots: [String] = [],
         rootDevices: [dev_t] = [],
         home: String = "",
-        includeHiddenDirectories: Bool = false
+        includeHiddenDirectories: Bool = false,
+        maxNodeCount: Int = FileSearchIndexPolicy.maxNodeCount
     ) {
         self.roots = roots.map(FileSearchIndexPolicy.normalizePath)
         self.rootDevices = rootDevices
         self.home = FileSearchIndexPolicy.normalizePath(home)
         self.includeHiddenDirectories = includeHiddenDirectories
+        self.maxNodeCount = max(0, maxNodeCount)
         self.nodes = []
         self.rootNodeIndices = []
         self.nameBytes = []
@@ -493,13 +503,15 @@ public final class FileSearchIndex {
         let uniqueRoots = resolvedRoots.map(\.path)
         let uniqueDevices = resolvedRoots.map(\.device)
 
+        let clampedMaxNodes = max(0, maxNodes)
         let index = FileSearchIndex(
             roots: uniqueRoots,
             rootDevices: uniqueDevices,
             home: normalizedHome,
-            includeHiddenDirectories: includeHiddenDirectories
+            includeHiddenDirectories: includeHiddenDirectories,
+            maxNodeCount: clampedMaxNodes
         )
-        guard !uniqueRoots.isEmpty else { return index }
+        guard !uniqueRoots.isEmpty, clampedMaxNodes > 0 else { return index }
 
         struct PendingDir {
             let rootIdx: Int
@@ -653,6 +665,7 @@ public final class FileSearchIndex {
         // 按树装配并在每棵树完成后立即释放临时批数组；优先装入可见目录，确保撞上限时只截断隐藏分支
         for (rootIdx, rootPath) in uniqueRoots.enumerated() {
             if isCancelled() { return nil }
+            if index.nodes.count >= clampedMaxNodes { break }
             let rootNodeIdx = index.appendNode(
                 parent: -1,
                 name: rootPath,
@@ -670,11 +683,11 @@ public final class FileSearchIndex {
 
             let rootDev = uniqueDevices[rootIdx]
             for batch in sortedBatches {
-                if index.nodes.count >= maxNodes { break }
+                if index.nodes.count >= clampedMaxNodes { break }
                 if isCancelled() { return nil }
                 guard let parentIdx = dirNodeMap[batch.dirPath] else { continue }
                 for entry in batch.entries {
-                    if index.nodes.count >= maxNodes { break }
+                    if index.nodes.count >= clampedMaxNodes { break }
                     let childIdx = index.appendNode(
                         parent: parentIdx,
                         name: entry.name,
@@ -750,14 +763,31 @@ public final class FileSearchIndex {
         return result
     }
 
-    /// 在锁外执行单目录与新增子树的磁盘读取，生成待应用快照。
+    /// 查找指定路径或其最近已索引的祖先目录路径（用于中间目录漏事件时向上补扫）。
+    public func nearestIndexedPath(forPath path: String) -> String? {
+        var cursor = FileSearchIndexPolicy.normalizePath(path)
+        while !cursor.isEmpty {
+            if nodeIndex(forPath: cursor) != nil {
+                return cursor
+            }
+            let parent = (cursor as NSString).deletingLastPathComponent
+            if parent == cursor { break }
+            cursor = FileSearchIndexPolicy.normalizePath(parent)
+        }
+        return nil
+    }
+
+    /// 在锁外执行单目录与子树的磁盘读取，生成待应用快照。
+    /// - Parameter recursive: 为 `true` 时（例如 `MustScanSubDirs`）同时重扫已有子目录；超过目录预算时返回 `.needsFullRebuild`。
     public static func scanDirectoryUpdate(
         atPath path: String,
         roots: [String],
         rootDevices: [dev_t],
         home: String,
         includeHiddenDirectories: Bool,
-        existingChildDirNames: Set<String>
+        existingChildDirNames: Set<String>,
+        recursive: Bool = false,
+        maxVisitedDirs: Int = 20_000
     ) -> DirectoryUpdateSnapshot? {
         let normalized = FileSearchIndexPolicy.normalizePath(path)
         guard FileSearchIndexPolicy.shouldProcessEventPath(
@@ -817,17 +847,29 @@ public final class FileSearchIndex {
         var newSubtrees: [String: [BulkDirectoryScanner.Entry]] = [:]
         var stack: [(String, Int)] = []
         let baseDepth = depthOf(normalized, roots: roots)
-        appendChildDirectories(from: entries, parentPath: normalized, childDepth: baseDepth + 1, skipExisting: true, to: &stack)
+        appendChildDirectories(
+            from: entries,
+            parentPath: normalized,
+            childDepth: baseDepth + 1,
+            skipExisting: !recursive,
+            to: &stack
+        )
 
         var visitedDirs = 0
-        while let (subPath, depth) = stack.popLast(), visitedDirs < 20_000 {
+        while let (subPath, depth) = stack.popLast() {
+            if visitedDirs >= maxVisitedDirs {
+                if recursive {
+                    return .needsFullRebuild
+                }
+                break
+            }
             visitedDirs += 1
             guard let subEntries = BulkDirectoryScanner.entries(atPath: subPath) else { continue }
             newSubtrees[subPath] = subEntries
             appendChildDirectories(from: subEntries, parentPath: subPath, childDepth: depth + 1, skipExisting: false, to: &stack)
         }
 
-        return .present(path: normalized, entries: entries, newSubtrees: newSubtrees)
+        return .present(path: normalized, entries: entries, newSubtrees: newSubtrees, recursive: recursive)
     }
 
     private static func depthOf(_ path: String, roots: [String]) -> Int {
@@ -843,7 +885,7 @@ public final class FileSearchIndex {
 
     /// 便捷同步单目录更新（主要供单测调用）。
     @discardableResult
-    public func updateDirectory(atPath path: String) -> Bool {
+    public func updateDirectory(atPath path: String, recursive: Bool = false) -> Bool {
         let normalized = FileSearchIndexPolicy.normalizePath(path)
         let existing = existingChildDirectoryNames(atPath: normalized)
         guard let snapshot = Self.scanDirectoryUpdate(
@@ -852,85 +894,174 @@ public final class FileSearchIndex {
             rootDevices: rootDevices,
             home: home,
             includeHiddenDirectories: includeHiddenDirectories,
-            existingChildDirNames: existing
+            existingChildDirNames: existing,
+            recursive: recursive
         ) else {
             return false
         }
         return applyDirectoryUpdate(snapshot)
     }
 
-    /// 原地应用磁盘增量快照并在达到墓碑阈值时触发压缩。
+    /// 原地应用磁盘增量快照并在达到墓碑阈值时触发压缩；目录内容未变化时返回 `false`，且始终遵守 `maxNodeCount` 上限。
     @discardableResult
     public func applyDirectoryUpdate(_ snapshot: DirectoryUpdateSnapshot) -> Bool {
         switch snapshot {
+        case .needsFullRebuild:
+            return false
+
         case .removed(let path):
             guard let targetIdx = nodeIndex(forPath: path) else { return false }
             if (nodes[Int(targetIdx)].flags & NodeFlag.isRoot) != 0 {
                 var child = nodes[Int(targetIdx)].firstChild
+                guard child >= 0 else { return false }
+                var removedAny = false
                 while child >= 0 {
                     let next = nodes[Int(child)].nextSibling
+                    if (nodes[Int(child)].flags & NodeFlag.isDeleted) == 0 {
+                        removedAny = true
+                    }
                     markSubtreeDeleted(child)
                     child = next
                 }
                 nodes[Int(targetIdx)].firstChild = -1
+                if removedAny { compactIfNeeded() }
+                return removedAny
             } else {
                 unlinkFromParent(targetIdx)
                 markSubtreeDeleted(targetIdx)
+                compactIfNeeded()
+                return true
             }
-            compactIfNeeded()
-            return true
 
-        case .present(let path, let entries, let newSubtrees):
+        case .present(let path, let entries, let newSubtrees, let recursive):
+            let estimatedAdditions = entries.count + newSubtrees.values.reduce(0) { $0 + $1.count }
+            if deletedCount > 0 && nodes.count + estimatedAdditions > maxNodeCount {
+                compact()
+            }
             guard let dirIdx = nodeIndex(forPath: path) else { return false }
-            var existingByName: [String: Int32] = [:]
-            var child = nodes[Int(dirIdx)].firstChild
-            while child >= 0 {
-                let c = Int(child)
-                if (nodes[c].flags & NodeFlag.isDeleted) == 0 {
-                    existingByName[nodeName(at: c)] = child
-                }
-                child = nodes[c].nextSibling
-            }
 
-            var seenNames = Set<String>()
-            for entry in entries {
-                seenNames.insert(entry.name)
-                let desiredFlags = Self.nodeFlags(for: entry)
+            var hitCapacity = false
+            var changed = syncDirectory(
+                dirIdx: dirIdx,
+                path: path,
+                entries: entries,
+                subtrees: newSubtrees,
+                recursive: recursive,
+                hitCapacity: &hitCapacity
+            )
 
-                if let existingIdx = existingByName[entry.name] {
-                    let e = Int(existingIdx)
-                    let oldIsDir = (nodes[e].flags & NodeFlag.isDirectory) != 0
-                    let oldIsPkg = (nodes[e].flags & NodeFlag.isPackage) != 0
-                    if oldIsDir == entry.isDirectory && oldIsPkg == entry.isPackage {
-                        let rootFlag = nodes[e].flags & NodeFlag.isRoot
-                        nodes[e].flags = desiredFlags | rootFlag
-                        nodes[e].mtime = entry.modTime
-                        continue
-                    } else {
-                        unlinkFromParent(existingIdx)
-                        markSubtreeDeleted(existingIdx)
+            // 若本次更新删除了旧项产生新墓碑且期间撞到 maxNodeCount，压缩一次回收空间后再补齐新增节点
+            if hitCapacity && deletedCount > 0 {
+                compact()
+                if let refreshedIdx = nodeIndex(forPath: path) {
+                    var secondHit = false
+                    if syncDirectory(
+                        dirIdx: refreshedIdx,
+                        path: path,
+                        entries: entries,
+                        subtrees: newSubtrees,
+                        recursive: recursive,
+                        hitCapacity: &secondHit
+                    ) {
+                        changed = true
                     }
                 }
+            }
 
-                let addedIdx = appendNode(
-                    parent: dirIdx,
-                    name: entry.name,
-                    flags: desiredFlags,
-                    mtime: entry.modTime
-                )
-                if entry.isDirectory && !entry.isSymlink && !entry.isPackage {
-                    attachSubtree(parentIdx: addedIdx, path: FileSearchIndexPolicy.joinPath(path, entry.name), newSubtrees: newSubtrees)
+            if changed {
+                compactIfNeeded()
+            }
+            return changed
+        }
+    }
+
+    private func syncDirectory(
+        dirIdx: Int32,
+        path: String,
+        entries: [BulkDirectoryScanner.Entry],
+        subtrees: [String: [BulkDirectoryScanner.Entry]],
+        recursive: Bool,
+        hitCapacity: inout Bool
+    ) -> Bool {
+        var existingByName: [String: Int32] = [:]
+        var child = nodes[Int(dirIdx)].firstChild
+        while child >= 0 {
+            let c = Int(child)
+            if (nodes[c].flags & NodeFlag.isDeleted) == 0 {
+                existingByName[nodeName(at: c)] = child
+            }
+            child = nodes[c].nextSibling
+        }
+
+        var changed = false
+        var seenNames = Set<String>()
+        for entry in entries {
+            seenNames.insert(entry.name)
+            let desiredFlags = Self.nodeFlags(for: entry)
+
+            if let existingIdx = existingByName[entry.name] {
+                let e = Int(existingIdx)
+                let oldIsDir = (nodes[e].flags & NodeFlag.isDirectory) != 0
+                let oldIsPkg = (nodes[e].flags & NodeFlag.isPackage) != 0
+                if oldIsDir == entry.isDirectory && oldIsPkg == entry.isPackage {
+                    let rootFlag = nodes[e].flags & NodeFlag.isRoot
+                    let newFlags = desiredFlags | rootFlag
+                    if nodes[e].flags != newFlags || nodes[e].mtime != entry.modTime {
+                        nodes[e].flags = newFlags
+                        nodes[e].mtime = entry.modTime
+                        changed = true
+                    }
+                    if recursive && entry.isDirectory && !entry.isSymlink && !entry.isPackage {
+                        let childPath = FileSearchIndexPolicy.joinPath(path, entry.name)
+                        if let subEntries = subtrees[childPath] {
+                            if syncDirectory(
+                                dirIdx: existingIdx,
+                                path: childPath,
+                                entries: subEntries,
+                                subtrees: subtrees,
+                                recursive: true,
+                                hitCapacity: &hitCapacity
+                            ) {
+                                changed = true
+                            }
+                        }
+                    }
+                    continue
+                } else {
+                    unlinkFromParent(existingIdx)
+                    markSubtreeDeleted(existingIdx)
+                    changed = true
                 }
             }
 
-            for (name, oldIdx) in existingByName where !seenNames.contains(name) {
-                unlinkFromParent(oldIdx)
-                markSubtreeDeleted(oldIdx)
+            guard nodes.count < maxNodeCount else {
+                hitCapacity = true
+                continue
             }
-
-            compactIfNeeded()
-            return true
+            let addedIdx = appendNode(
+                parent: dirIdx,
+                name: entry.name,
+                flags: desiredFlags,
+                mtime: entry.modTime
+            )
+            changed = true
+            if entry.isDirectory && !entry.isSymlink && !entry.isPackage {
+                attachSubtree(
+                    parentIdx: addedIdx,
+                    path: FileSearchIndexPolicy.joinPath(path, entry.name),
+                    newSubtrees: subtrees,
+                    hitCapacity: &hitCapacity
+                )
+            }
         }
+
+        for (name, oldIdx) in existingByName where !seenNames.contains(name) {
+            unlinkFromParent(oldIdx)
+            markSubtreeDeleted(oldIdx)
+            changed = true
+        }
+
+        return changed
     }
 
     private static func nodeFlags(for entry: BulkDirectoryScanner.Entry) -> UInt8 {
@@ -941,12 +1072,26 @@ public final class FileSearchIndex {
         return flags
     }
 
-    private func attachSubtree(parentIdx: Int32, path: String, newSubtrees: [String: [BulkDirectoryScanner.Entry]]) {
+    private func attachSubtree(
+        parentIdx: Int32,
+        path: String,
+        newSubtrees: [String: [BulkDirectoryScanner.Entry]],
+        hitCapacity: inout Bool
+    ) {
         guard let entries = newSubtrees[path] else { return }
         for entry in entries {
+            guard nodes.count < maxNodeCount else {
+                hitCapacity = true
+                return
+            }
             let childIdx = appendNode(parent: parentIdx, name: entry.name, flags: Self.nodeFlags(for: entry), mtime: entry.modTime)
             if entry.isDirectory && !entry.isSymlink && !entry.isPackage {
-                attachSubtree(parentIdx: childIdx, path: FileSearchIndexPolicy.joinPath(path, entry.name), newSubtrees: newSubtrees)
+                attachSubtree(
+                    parentIdx: childIdx,
+                    path: FileSearchIndexPolicy.joinPath(path, entry.name),
+                    newSubtrees: newSubtrees,
+                    hitCapacity: &hitCapacity
+                )
             }
         }
     }
@@ -1505,8 +1650,10 @@ public final class FileSearchIndex {
         data: Data,
         expectedRoots: [String],
         home: String,
-        includeHiddenDirectories: Bool = false
+        includeHiddenDirectories: Bool = false,
+        maxNodes: Int = FileSearchIndexPolicy.maxNodeCount
     ) -> (index: FileSearchIndex, lastEventId: UInt64)? {
+        let clampedMaxNodes = max(0, maxNodes)
         let normalizedRoots = expectedRoots.map(FileSearchIndexPolicy.normalizePath)
         guard data.count >= headerSize else { return nil }
         return data.withUnsafeBytes { raw -> (FileSearchIndex, UInt64)? in
@@ -1524,7 +1671,7 @@ public final class FileSearchIndex {
             let rootCount = Int(readUInt32LE(base, offset: 28))
             let nameCount = Int(readUInt32LE(base, offset: 32))
 
-            guard nodeCount <= FileSearchIndexPolicy.maxNodeCount,
+            guard nodeCount <= clampedMaxNodes,
                   rootCount <= nodeCount else { return nil }
 
             let rootIndicesBytes = rootCount * 4
@@ -1595,7 +1742,8 @@ public final class FileSearchIndex {
                 roots: normalizedRoots,
                 rootDevices: devices,
                 home: home,
-                includeHiddenDirectories: includeHiddenDirectories
+                includeHiddenDirectories: includeHiddenDirectories,
+                maxNodeCount: clampedMaxNodes
             )
             index.nodes = nodes
             index.rootNodeIndices = rootIndices

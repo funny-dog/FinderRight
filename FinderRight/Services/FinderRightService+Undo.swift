@@ -57,11 +57,14 @@ extension FinderRightService {
 
         let action = UndoText.actionDescription(kind: record.kind, count: record.count, name: record.name, localize: L)
         let message = UndoText.feedback(for: record, outcome: outcome, localize: L)
+        let details = UndoText.failureDetails(for: record, outcome: outcome, localize: L)
+        let location = outcome.primaryRecoveryLocation ?? record.items.first?.current.deletingLastPathComponent()
         ClipboardToast.show(message: message, style: Self.toastStyle(outcome.status))
         RecentOperations.shared.record(OperationRecord(
             kind: .undo, subject: action,
-            failure: outcome.skipped.isEmpty ? nil : message,
-            results: outcome.undone))
+            failure: details,
+            results: outcome.undone,
+            location: location))
         serviceLog("undo \(record.kind.rawValue): undone=\(outcome.undone.count) skipped=\(outcome.skipped.count)")
     }
 

@@ -49,61 +49,35 @@ extension FinderRightService {
             return
         }
 
-        let destPath = destDir.resolvingSymlinksInPath().path
-        var done: [URL] = []
-        var transferred: [(current: URL, original: URL?)] = []
-        var failed = 0
-        var alreadyInDestination = 0
-        var firstError: String?
+        let result = FileTransferBatch.execute(
+            sourcePaths: sourcePaths,
+            destDir: destDir,
+            mode: mode,
+            missingSourceMessage: L("源文件不存在"),
+            destinationInsideSourceMessage: L("不能放进它自身内部"),
+            fileManager: fileManager
+        )
 
-        for sourcePath in sourcePaths {
-            let sourceURL = URL(fileURLWithPath: sourcePath)
-            guard fileManager.fileExists(atPath: sourcePath) else { continue }
-            switch FileTransferCheck.check(source: sourceURL.resolvingSymlinksInPath().path,
-                                           destinationDirectory: destPath, mode: mode) {
-            case .alreadyInDestination:
-                alreadyInDestination += 1
-                continue
-            case .destinationInsideSource:
-                failed += 1
-                if firstError == nil { firstError = L("不能放进它自身内部") }
-                continue
-            case .ok:
-                break
-            }
-            // 重名时自动编号，非包目录保留完整目录名
-            let (baseName, ext) = UniqueName.splitName(for: sourceURL, fileManager: fileManager)
-            let destURL = UniqueName.fileURL(baseName: baseName,
-                                             ext: ext, in: destDir, fileManager: fileManager)
-            do {
-                if mode == .move {
-                    try fileManager.moveItem(at: sourceURL, to: destURL)
-                } else {
-                    // APFS 上 copyItem 为克隆，大文件也几乎瞬间完成
-                    try fileManager.copyItem(at: sourceURL, to: destURL)
-                }
-                done.append(destURL)
-                transferred.append((destURL, mode == .move ? sourceURL : nil))
-            } catch {
-                failed += 1
-                if firstError == nil { firstError = error.localizedDescription }
-            }
+        if !result.done.isEmpty {
+            registerUndo(mode == .move ? .move : .copy,
+                         name: destDir.lastPathComponent,
+                         items: result.transferred.map { ($0.current, $0.original) })
         }
 
-        if !done.isEmpty {
-            registerUndo(mode == .move ? .move : .copy, name: destDir.lastPathComponent, items: transferred)
-        }
-
-        if let firstError {
+        if result.allSourcesMissing(totalCount: sourcePaths.count) {
+            ClipboardToast.showCopied(message: L("选中的文件均不存在"), isWarning: true)
+        } else if let firstError = result.firstError {
             let format = mode == .move ? L("%d 项未能移动：%@") : L("%d 项未能复制：%@")
-            serviceLog("transferItems(\(mode.rawValue)) completed with \(failed) failure(s): \(firstError)")
+            serviceLog("transferItems(\(mode.rawValue)) completed with \(result.failed) failure(s): \(firstError)")
             RecentOperations.shared.record(OperationRecord(
-                kind: kind, subject: subject, failure: String(format: format, failed, firstError), results: done, location: destDir))
-        } else if !done.isEmpty {
-            serviceLog("transferItems(\(mode.rawValue)) succeeded: \(done.count) item(s) to \(destDir.path)")
-            RecentOperations.shared.record(OperationRecord(kind: kind, subject: subject, results: done, location: destDir))
+                kind: kind, subject: subject,
+                failure: String(format: format, result.failed, firstError),
+                results: result.done, location: destDir))
+        } else if !result.done.isEmpty {
+            serviceLog("transferItems(\(mode.rawValue)) succeeded: \(result.done.count) item(s) to \(destDir.path)")
+            RecentOperations.shared.record(OperationRecord(kind: kind, subject: subject, results: result.done, location: destDir))
         } else {
-            let notice = alreadyInDestination > 0 ? L("所选项目已在目标文件夹中") : L("选中的文件均不存在")
+            let notice = result.alreadyInDestination > 0 ? L("所选项目已在目标文件夹中") : L("选中的文件均不存在")
             ClipboardToast.showCopied(message: notice, isWarning: true)
         }
     }

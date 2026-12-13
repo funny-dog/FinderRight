@@ -1389,3 +1389,10 @@
 "磁盘快照 %@ · 内存占用 %@" = "Disk snapshot %1$@ · Memory %2$@";
 "清除索引" = "Clear Index";
 "默认开启并自动跳过常见缓存目录，关闭可进一步减小索引体积" = "Enabled by default while skipping common cache folders; turn off to reduce index size further";
+"已索引 %d 项（实时监听失败）" = "%d items indexed (live updates failed)";
+"实时监听启动失败，新文件不会自动同步，可点击「重新索引」重试" = "Live file monitoring failed to start. New files will not sync automatically; click \"Rebuild Index\" to retry.";
+"源文件不存在" = "Source file does not exist";
+"可用文件名已耗尽" = "No available file name found";
+"%@（原位置已被占用，文件已安全恢复到“%@”）" = "%1$@ (original location was occupied; file was safely restored to “%2$@”)";
+"%@（恢复失败：%@；文件暂存于隐藏临时路径“%@”，请在访达按 ⇧⌘. 显示隐藏文件后手动改回原名）" = "%1$@ (rollback failed: %2$@; file remains at hidden temporary path “%3$@” — press ⇧⌘. in Finder to show hidden files and rename it manually)";
+"等 %d 项（另有 %d 项恢复失败，请查看操作历史）" = " and %1$d more (%2$d more failed to roll back — see Operation History for full paths)";

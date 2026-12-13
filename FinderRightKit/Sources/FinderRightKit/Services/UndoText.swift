@@ -27,20 +27,40 @@ public enum UndoText {
                actionDescription(kind: state.kind, count: state.count, name: state.name, localize: localize))
     }
 
-    /// 撤销后的提示：全部成功、部分跳过、一项未撤销三种。多项跳过时只写第一项原因 +「等 N 项」
+    /// 撤销后的提示：全部成功、部分跳过、一项未撤销三种。
+    /// 多项跳过时优先展示严重异常（回滚失败遗留临时文件 > 占用改名恢复 > 普通跳过），避免严重异常被普通失败掩盖。
     public static func feedback(for record: UndoRecord, outcome: UndoOutcome, localize: (String) -> String) -> String {
         let action = actionDescription(kind: record.kind, count: record.count, name: record.name, localize: localize)
-        guard let first = outcome.skipped.first else {
+        let ordered = prioritizedSkips(outcome.skipped)
+        guard let first = ordered.first else {
             return String(format: localize("已撤销：%@"), action)
         }
         var reason = skipReason(first, localize: localize)
-        if outcome.skipped.count > 1 {
-            reason += String(format: localize("等 %d 项"), outcome.skipped.count - 1)
+        if ordered.count > 1 {
+            let extraRollbackFailures = ordered.dropFirst().filter {
+                if case .rollbackFailed = $0.reason { return true }
+                return false
+            }.count
+            if extraRollbackFailures > 0 {
+                reason += String(format: localize("等 %d 项（另有 %d 项恢复失败，请查看操作历史）"),
+                                 ordered.count - 1, extraRollbackFailures)
+            } else {
+                reason += String(format: localize("等 %d 项"), ordered.count - 1)
+            }
         }
         if outcome.undone.isEmpty {
             return String(format: localize("无法撤销：%@"), reason)
         }
         return String(format: localize("已撤销 %d 项，跳过 %d 项：%@"), outcome.undone.count, outcome.skipped.count, reason)
+    }
+
+    /// 供操作历史记录的完整失败详情：首行为摘要，多项跳过时逐行保留全部跳过项（严重异常排在最前，不丢失任何临时文件路径）。
+    public static func failureDetails(for record: UndoRecord, outcome: UndoOutcome, localize: (String) -> String) -> String? {
+        guard !outcome.skipped.isEmpty else { return nil }
+        let summary = feedback(for: record, outcome: outcome, localize: localize)
+        guard outcome.skipped.count > 1 else { return summary }
+        let lines = prioritizedSkips(outcome.skipped).map { skipReason($0, localize: localize) }
+        return ([summary] + lines).joined(separator: "\n")
     }
 
     public static func skipReason(_ skip: UndoOutcome.Skip, localize: (String) -> String) -> String {
@@ -50,6 +70,26 @@ public enum UndoText {
         case .originalOccupied:      return String(format: localize("“%@”原位置已有同名项目"), skip.name)
         case .originalFolderMissing: return String(format: localize("“%@”的原文件夹已不存在"), skip.name)
         case .failed(let message):   return String(format: localize("“%@”：%@"), skip.name, message)
+        case .restoredToAlternate(let cause, let restoredURL):
+            let detail = ExclusiveRename.rollbackFailureDescription(
+                cause: cause, rollback: .relocated(restoredURL), localize: localize
+            )
+            return String(format: localize("“%@”：%@"), skip.name, detail)
+        case .rollbackFailed(let cause, let rollbackError, let tempURL):
+            let detail = ExclusiveRename.rollbackFailureDescription(
+                cause: cause, rollback: .failed(tempURL: tempURL, errorMessage: rollbackError), localize: localize
+            )
+            return String(format: localize("“%@”：%@"), skip.name, detail)
         }
+    }
+
+    /// 按严重程度降序稳定排序跳过项，确保回滚失败与异地恢复始终排在普通跳过之前。
+    private static func prioritizedSkips(_ skipped: [UndoOutcome.Skip]) -> [UndoOutcome.Skip] {
+        skipped.enumerated().sorted { lhs, rhs in
+            if lhs.element.reason.severity != rhs.element.reason.severity {
+                return lhs.element.reason.severity > rhs.element.reason.severity
+            }
+            return lhs.offset < rhs.offset
+        }.map(\.element)
     }
 }

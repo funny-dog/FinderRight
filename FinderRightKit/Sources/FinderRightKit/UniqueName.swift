@@ -1,4 +1,5 @@
 import Foundation
+import UniformTypeIdentifiers
 
 /// 在目录中为新文件挑选不冲突的名字：`base.ext`，已存在则依次尝试 `base 1.ext`、`base 2.ext`…
 /// 新建文件与粘贴时的同名处理共用这一规则。
@@ -29,6 +30,19 @@ public enum UniqueName {
             return (url.lastPathComponent, "")
         }
         return (url.deletingPathExtension().lastPathComponent, url.pathExtension)
+    }
+
+    /// 按目标名称与目录属性拆分基名和扩展名（用于暂存文件已改名、无法直接读原路径包属性的冲突命名场景）。
+    public static func splitName(_ name: String, isDirectory: Bool) -> (baseName: String, ext: String) {
+        let ns = name as NSString
+        let ext = ns.pathExtension
+        if isDirectory {
+            let isPackage = !ext.isEmpty && (UTType(filenameExtension: ext)?.conforms(to: .package) == true)
+            if !isPackage {
+                return (name, "")
+            }
+        }
+        return (ns.deletingPathExtension, ext)
     }
 
     public static func fileURL(baseName: String, ext: String, in directory: URL,

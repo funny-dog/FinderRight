@@ -108,6 +108,8 @@ private enum QuickSearchIconCache {
 struct QuickSearchView: View {
     @ObservedObject var viewModel: QuickSearchViewModel
     let onQueryChange: (String) -> Void
+    let onSubmit: (Bool) -> Void
+    let onMoveSelection: (Int) -> Void
     let onRevealInFinder: (QuickSearchResultItem) -> Void
     let onOpen: (QuickSearchResultItem) -> Void
     let onCopyPath: (QuickSearchResultItem) -> Void
@@ -228,16 +230,9 @@ struct QuickSearchView: View {
                 onFocusChanged: { focused in
                     viewModel.isInputFocused = focused
                 },
-                onMoveUp: { viewModel.moveSelection(delta: -1) },
-                onMoveDown: { viewModel.moveSelection(delta: 1) },
-                onSubmit: { isCommand in
-                    guard let item = viewModel.selectedItem else { return }
-                    if isCommand {
-                        onOpen(item)
-                    } else {
-                        onRevealInFinder(item)
-                    }
-                },
+                onMoveUp: { onMoveSelection(-1) },
+                onMoveDown: { onMoveSelection(1) },
+                onSubmit: onSubmit,
                 onTab: onTabComplete,
                 onCancel: onCancel
             )
@@ -412,7 +407,7 @@ struct QuickSearchView: View {
             HStack(spacing: 6) {
                 Text(viewModel.indexState.statusText)
                     .font(.system(size: 11.5))
-                    .foregroundColor(FRTheme.mute)
+                    .foregroundColor(viewModel.indexState.isWatchFailed ? FRTheme.warnText : FRTheme.mute)
                     .lineLimit(1)
                 if viewModel.isIndexEnabled {
                     Button(action: onRebuildIndex) {
@@ -442,13 +437,13 @@ struct QuickSearchView: View {
             Spacer(minLength: 8)
 
             Button("打开") {
-                if let item = viewModel.selectedItem { onOpen(item) }
+                onSubmit(true)
             }
             .buttonStyle(.frSecondary)
             .disabled(viewModel.selectedItem == nil)
 
             Button("在访达中显示") {
-                if let item = viewModel.selectedItem { onRevealInFinder(item) }
+                onSubmit(false)
             }
             .buttonStyle(.frPrimary)
             .disabled(viewModel.selectedItem == nil)

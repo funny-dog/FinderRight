@@ -124,6 +124,16 @@ public enum OperationHistoryPresentation {
            let reason = OperationRecord.summary(of: record.failure ?? "", maxLines: 1) {
             return reason
         }
+        if record.kind == .undo,
+           let reason = OperationRecord.summary(of: record.failure ?? "", maxLines: 1, maxLength: 500) {
+            return reason
+        }
+        if record.kind == .rename,
+           let severeLine = (record.failure ?? "").split(whereSeparator: \.isNewline)
+               .map({ $0.trimmingCharacters(in: .whitespaces) })
+               .first(where: { $0.contains(".finderright-rename-") }) {
+            return severeLine
+        }
         let details = (record.failure ?? "").lowercased()
         if details.contains("permission") || details.contains("denied") || details.contains("not permitted") || details.contains("权限") || details.contains("不允许") {
             return L("无法访问文件或写入目标文件夹。请检查文件夹权限，必要时在设置中授予完全磁盘访问权限。")

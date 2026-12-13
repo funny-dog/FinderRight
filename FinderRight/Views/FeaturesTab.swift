@@ -91,7 +91,8 @@ struct FeaturesTab: View {
 
                 if indexService.isEnabled || indexService.snapshotByteCount > 0 {
                     FRDivider()
-                    FRRow(title: Text(verbatim: indexService.state.statusText),
+                    FRRow(title: Text(verbatim: indexService.state.statusText)
+                                .foregroundColor(indexService.state.isWatchFailed ? FRTheme.warnText : FRTheme.text),
                           subtitle: Text(verbatim: indexStorageSubtitle)) {
                         HStack(spacing: 8) {
                             if indexService.isEnabled {
@@ -108,6 +109,14 @@ struct FeaturesTab: View {
                             .buttonStyle(.frDestructive)
                             .controlSize(.small)
                         }
+                    }
+
+                    if indexService.state.isWatchFailed {
+                        Text("实时监听启动失败，新文件不会自动同步，可点击「重新索引」重试")
+                            .font(.system(size: 12))
+                            .foregroundColor(FRTheme.warnText)
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, 10)
                     }
 
                     if indexService.isEnabled && !indexService.hasFullDiskAccess {

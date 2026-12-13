@@ -109,9 +109,18 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
     private let homePath: String
     private let searchQueue = DispatchQueue.global(qos: .userInteractive)
 
+    private enum PendingSubmitAction {
+        case reveal
+        case open
+        case copyPath
+    }
+
     private let generationLock = NSLock()
     private var latestQueryGeneration: UInt64 = 0
     private var pendingSearchWork: DispatchWorkItem?
+    private var appliedQueryGeneration: UInt64 = 0
+    private var pendingSubmit: (generation: UInt64, action: PendingSubmitAction)?
+    var actionInterceptorForTesting: ((QuickSearchResultItem, Bool) -> Void)?
 
     private var focusRetryTimer: Timer?
     private var cancellables = Set<AnyCancellable>()
@@ -180,18 +189,16 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
         panel.delegate = self
 
         panel.onCommandEnter = { [weak self] in
-            guard let self, let item = self.viewModel.selectedItem else { return }
-            self.openItem(item)
+            self?.submitCurrentSelection(openDirectly: true)
         }
         panel.onCommandCopy = { [weak self] in
-            guard let self, let item = self.viewModel.selectedItem else { return }
-            self.copyPath(item)
+            self?.copyCurrentSelectionPath()
         }
         panel.onMoveUp = { [weak self] in
-            self?.viewModel.moveSelection(delta: -1)
+            self?.moveSelection(delta: -1)
         }
         panel.onMoveDown = { [weak self] in
-            self?.viewModel.moveSelection(delta: 1)
+            self?.moveSelection(delta: 1)
         }
         panel.onCancel = { [weak self] in
             self?.close(restoreFocus: true)
@@ -201,6 +208,12 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
             viewModel: viewModel,
             onQueryChange: { [weak self] query in
                 self?.runSearch(for: query, immediate: false)
+            },
+            onSubmit: { [weak self] openDirectly in
+                self?.submitCurrentSelection(openDirectly: openDirectly)
+            },
+            onMoveSelection: { [weak self] delta in
+                self?.moveSelection(delta: delta)
             },
             onRevealInFinder: { [weak self] item in
                 self?.revealInFinder(item)
@@ -241,6 +254,8 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
 
     private func bindIndexUpdates() {
         indexService.$isEnabled
+            .removeDuplicates()
+            .dropFirst()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] enabled in
                 guard let self else { return }
@@ -261,7 +276,8 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
             }
             .store(in: &cancellables)
 
-        indexService.$indexedCount
+        indexService.$indexRevision
+            .dropFirst()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 guard let self, self.viewModel.mode == .files else { return }
@@ -414,6 +430,7 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
         pendingSearchWork?.cancel()
         pendingSearchWork = nil
         generationLock.unlock()
+        pendingSubmit = nil
 
         focusRetryTimer?.invalidate()
         focusRetryTimer = nil
@@ -447,13 +464,66 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
 
     // MARK: - 可取消并发查询与 Tab 补全
 
+    private func currentQueryGeneration() -> UInt64 {
+        generationLock.lock()
+        defer { generationLock.unlock() }
+        return latestQueryGeneration
+    }
+
+    private func hasPendingDebouncedSearch() -> Bool {
+        generationLock.lock()
+        defer { generationLock.unlock() }
+        return pendingSearchWork != nil
+    }
+
     private func isQueryCancelled(_ generation: UInt64) -> Bool {
         generationLock.lock()
         defer { generationLock.unlock() }
         return latestQueryGeneration != generation
     }
 
-    private func runSearch(for rawQuery: String, immediate: Bool) {
+    private func moveSelection(delta: Int) {
+        pendingSubmit = nil
+        viewModel.moveSelection(delta: delta)
+    }
+
+    /// 供测试或键盘输入变更调用，驱动当前查询。
+    func updateQueryForTesting(_ rawQuery: String, immediate: Bool = false) {
+        viewModel.query = rawQuery
+        runSearch(for: rawQuery, immediate: immediate)
+    }
+
+    func submitCurrentSelection(openDirectly: Bool) {
+        let latestGen = currentQueryGeneration()
+        if appliedQueryGeneration == latestGen {
+            pendingSubmit = nil
+            guard let item = viewModel.selectedItem else { return }
+            performAction(on: item, openDirectly: openDirectly)
+            return
+        }
+        let targetGen = hasPendingDebouncedSearch()
+            ? runSearch(for: viewModel.query, immediate: true)
+            : latestGen
+        pendingSubmit = (targetGen, openDirectly ? .open : .reveal)
+    }
+
+    func copyCurrentSelectionPath() {
+        let latestGen = currentQueryGeneration()
+        if appliedQueryGeneration == latestGen {
+            pendingSubmit = nil
+            guard let item = viewModel.selectedItem else { return }
+            copyPath(item)
+            return
+        }
+        let targetGen = hasPendingDebouncedSearch()
+            ? runSearch(for: viewModel.query, immediate: true)
+            : latestGen
+        pendingSubmit = (targetGen, .copyPath)
+    }
+
+    @discardableResult
+    private func runSearch(for rawQuery: String, immediate: Bool) -> UInt64 {
+        pendingSubmit = nil
         generationLock.lock()
         latestQueryGeneration &+= 1
         let gen = latestQueryGeneration
@@ -468,7 +538,13 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
         let mode = QuickSearchEngine.mode(for: rawQuery)
 
         let work = DispatchWorkItem { [weak self] in
-            guard let self, !self.isQueryCancelled(gen) else { return }
+            guard let self else { return }
+            self.generationLock.lock()
+            if self.latestQueryGeneration == gen {
+                self.pendingSearchWork = nil
+            }
+            self.generationLock.unlock()
+            guard !self.isQueryCancelled(gen) else { return }
             let hasConfigured = QuickSearchEngine.hasExistingFavoriteDirectories(favorites)
             let result = QuickSearchEngine.search(
                 query: rawQuery,
@@ -492,7 +568,19 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
                 } else {
                     self.viewModel.selectedId = result.items.first?.id
                 }
+                self.appliedQueryGeneration = gen
                 self.updatePanelHeight(anchorTop: true)
+
+                if let pending = self.pendingSubmit, pending.generation == gen {
+                    self.pendingSubmit = nil
+                    if let item = self.viewModel.selectedItem {
+                        switch pending.action {
+                        case .reveal: self.performAction(on: item, openDirectly: false)
+                        case .open: self.performAction(on: item, openDirectly: true)
+                        case .copyPath: self.copyPath(item)
+                        }
+                    }
+                }
             }
         }
 
@@ -504,14 +592,17 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
             generationLock.unlock()
             searchQueue.asyncAfter(deadline: .now() + 0.015, execute: work)
         }
+        return gen
     }
 
     private func handleTabCompletion() {
-        guard viewModel.mode == .path else { return }
+        let isCurrent = appliedQueryGeneration == currentQueryGeneration()
+        let activeMode = isCurrent ? viewModel.mode : QuickSearchEngine.mode(for: viewModel.query)
+        guard activeMode == .path else { return }
         if let completed = QuickSearchEngine.tabCompletionPath(
             for: viewModel.query,
             home: homePath,
-            selectedItem: viewModel.selectedItem
+            selectedItem: isCurrent ? viewModel.selectedItem : nil
         ) {
             viewModel.query = completed
             viewModel.errorMessage = nil
@@ -530,6 +621,10 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
     }
 
     private func performAction(on item: QuickSearchResultItem, openDirectly: Bool) {
+        if let interceptor = actionInterceptorForTesting {
+            interceptor(item, openDirectly)
+            return
+        }
         let url = URL(fileURLWithPath: item.path, isDirectory: item.isDirectory)
         let enteredQuery = viewModel.query
         if !viewModel.isPinned {

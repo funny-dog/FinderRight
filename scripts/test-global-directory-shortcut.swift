@@ -242,6 +242,254 @@ struct GlobalDirectoryShortcutTests {
                      "截图快捷键应支持单独设置功能键：\(screenshotService.errorMessage ?? "")")
         screenshotService.setEnabled(false)
         print("✓ 全局截图快捷键：支持单独功能键注册与释放检查通过")
+
+        try testFileSearchIndexAndQuickSearch(root: directory)
+    }
+
+    private static func waitUntil(timeout: TimeInterval, condition: () -> Bool) {
+        let deadline = Date(timeIntervalSinceNow: timeout)
+        while !condition() && Date() < deadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+        }
+        precondition(condition(), "异步状态未在超时时间内完成")
+    }
+
+    private static func testFileSearchIndexAndQuickSearch(root: URL) throws {
+        let fm = FileManager.default
+        let indexRoot = root.appendingPathComponent("search-root", isDirectory: true)
+        let subDir = indexRoot.appendingPathComponent("Sub", isDirectory: true)
+        try fm.createDirectory(at: subDir, withIntermediateDirectories: true)
+        try Data("alpha".utf8).write(to: indexRoot.appendingPathComponent("alpha-old.txt"))
+        try Data("beta".utf8).write(to: indexRoot.appendingPathComponent("beta-new.txt"))
+        try Data("nested".utf8).write(to: subDir.appendingPathComponent("nested-old.txt"))
+
+        let indexConfig = SharedConfig(fileURL: root.appendingPathComponent("search-settings.plist"))
+        indexConfig.fileSearchIndexEnabled = true
+
+        // 1. 监听启动失败后不能显示为正常 .ready
+        let failedWatcherService = FileSearchIndexService(
+            config: indexConfig,
+            snapshotURL: root.appendingPathComponent("failed-watch.bin"),
+            homePath: indexRoot.path,
+            roots: [indexRoot.path],
+            eventDebounceInterval: 0.05,
+            eventStreamStarter: { _ in false }
+        )
+        failedWatcherService.start()
+        waitUntil(timeout: 5) { failedWatcherService.state.isWatchFailed }
+        precondition(failedWatcherService.state.isWatchFailed, "监听启动失败应进入 .watchFailed 状态而非 .ready")
+        precondition(!failedWatcherService.search(query: "alpha-old").isEmpty, "监听失败时已有索引仍应可检索")
+        failedWatcherService.prepareForTermination()
+
+        // 2. MustScanSubDirs、lastEventId 不提前推进、目录未变化不递增 indexRevision
+        let liveService = FileSearchIndexService(
+            config: indexConfig,
+            snapshotURL: root.appendingPathComponent("live-index.bin"),
+            homePath: indexRoot.path,
+            roots: [indexRoot.path],
+            eventDebounceInterval: 0.15,
+            eventStreamStarter: { _ in true }
+        )
+        liveService.start()
+        waitUntil(timeout: 5) {
+            if case .ready = liveService.state { return true }
+            return false
+        }
+        let initialEventId = liveService.currentLastEventId
+        let revisionBeforeNoOp = liveService.indexRevision
+
+        // 目录未变化时注入事件：应用后 lastEventId 推进但 indexRevision 不变（避免重复搜索）
+        let noOpEventId = (initialEventId == UInt64(kFSEventStreamEventIdSinceNow) ? 1000 : initialEventId) + 10
+        liveService.enqueueFSEventsForTesting(
+            paths: [indexRoot.path],
+            flags: [FSEventStreamEventFlags(kFSEventStreamEventFlagNone)],
+            ids: [FSEventStreamEventId(noOpEventId)]
+        )
+        // 防抖尚未结束前，lastEventId 不应被提前推进
+        precondition(liveService.currentLastEventId != noOpEventId, "事件尚未应用前不得提前推进 lastEventId")
+        waitUntil(timeout: 5) { liveService.currentLastEventId == noOpEventId }
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        precondition(liveService.indexRevision == revisionBeforeNoOp, "目录内容未变化不应递增 indexRevision")
+
+        // 已有子目录新增深层文件 + MustScanSubDirs 事件：应递归更新且在应用后推进 lastEventId
+        let deepAdded = subDir.appendingPathComponent("must-scan-added.txt")
+        try Data("deep".utf8).write(to: deepAdded)
+        let mustScanEventId = noOpEventId + 20
+        liveService.enqueueFSEventsForTesting(
+            paths: [indexRoot.path],
+            flags: [FSEventStreamEventFlags(kFSEventStreamEventFlagMustScanSubDirs)],
+            ids: [FSEventStreamEventId(mustScanEventId)]
+        )
+        precondition(liveService.currentLastEventId < mustScanEventId, "MustScanSubDirs 应用前不得提前推进 lastEventId")
+        waitUntil(timeout: 5) {
+            liveService.currentLastEventId == mustScanEventId
+                && !liveService.search(query: "must-scan-added").isEmpty
+        }
+        precondition(liveService.indexRevision > revisionBeforeNoOp, "真实新增文件后应递增 indexRevision")
+
+        // 3. 快速输入后立即回车：不能操作到上一次查询结果
+        let quickSearch = QuickSearchController(
+            initialPath: "alpha-old",
+            indexService: liveService,
+            config: indexConfig
+        )
+        var actedItems: [(String, Bool)] = []
+        quickSearch.actionInterceptorForTesting = { item, openDirectly in
+            actedItems.append((item.name, openDirectly))
+        }
+        // 等待第一次查询完成（alpha-old.txt 已就绪）
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+
+        // 快速输入新关键词并立刻按回车（15ms 防抖尚未完成，此时旧结果仍是 alpha-old.txt）
+        quickSearch.updateQueryForTesting("beta-new", immediate: false)
+        quickSearch.submitCurrentSelection(openDirectly: false)
+        waitUntil(timeout: 5) { !actedItems.isEmpty }
+        precondition(actedItems.count == 1 && actedItems[0].0 == "beta-new.txt",
+                     "快速输入后立即回车应操作新查询结果 beta-new.txt，而非旧结果：\(actedItems)")
+
+        // 输入无匹配词后立刻回车：不应触发任何操作，绝不误操作上一次的 beta-new.txt
+        actedItems.removeAll()
+        quickSearch.updateQueryForTesting("zzz-no-such-file-99999", immediate: false)
+        quickSearch.submitCurrentSelection(openDirectly: true)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
+        precondition(actedItems.isEmpty, "无匹配查询后立即回车不应误操作上一次结果：\(actedItems)")
+
+        quickSearch.close(restoreFocus: false)
+        liveService.prepareForTermination()
+
+        // 4. 等待全量重建期间快照与 lastEventId 一致性：退出、重启、重建完成与取消场景
+        let rebuildRoot = root.appendingPathComponent("rebuild-consistency-root", isDirectory: true)
+        try fm.createDirectory(at: rebuildRoot, withIntermediateDirectories: true)
+        try Data("init".utf8).write(to: rebuildRoot.appendingPathComponent("initial-present.txt"))
+        let rebuildSnapshotURL = root.appendingPathComponent("rebuild-consistency.bin")
+
+        // 4A. 事件丢失 -> 等待期间收到正常事件 -> 全量重建开始前退出 -> 重启后必须完整恢复第一批遗漏变更与新变更
+        let beforeQuitService = FileSearchIndexService(
+            config: indexConfig,
+            snapshotURL: rebuildSnapshotURL,
+            homePath: rebuildRoot.path,
+            roots: [rebuildRoot.path],
+            eventDebounceInterval: 0.05,
+            fullRebuildDebounceInterval: 1.5,
+            eventStreamStarter: { _ in true }
+        )
+        beforeQuitService.start()
+        waitUntil(timeout: 5) {
+            if case .ready = beforeQuitService.state { return true }
+            return false
+        }
+        precondition(fm.fileExists(atPath: rebuildSnapshotURL.path), "初始构建完成后应生成快照文件")
+        let eventIdBeforeDrop = beforeQuitService.currentLastEventId
+        let baseEventId = (eventIdBeforeDrop == UInt64(kFSEventStreamEventIdSinceNow) ? 5000 : eventIdBeforeDrop)
+
+        // 模拟遗漏一批变更并收到 FSEvents 事件丢失通知（UserDropped）
+        try Data("missed".utf8).write(to: rebuildRoot.appendingPathComponent("missed-before-drop.txt"))
+        beforeQuitService.enqueueFSEventsForTesting(
+            paths: [rebuildRoot.path],
+            flags: [FSEventStreamEventFlags(kFSEventStreamEventFlagUserDropped)],
+            ids: [FSEventStreamEventId(baseEventId + 100)]
+        )
+        precondition(beforeQuitService.hasPendingFullRebuild, "收到事件丢失后应立即标记待全量重建")
+
+        // 等待延迟重建期间收到另一批正常事件（更高 eventId）
+        try Data("normal".utf8).write(to: rebuildRoot.appendingPathComponent("normal-during-wait.txt"))
+        beforeQuitService.enqueueFSEventsForTesting(
+            paths: [rebuildRoot.path],
+            flags: [FSEventStreamEventFlags(kFSEventStreamEventFlagNone)],
+            ids: [FSEventStreamEventId(baseEventId + 200)]
+        )
+        // 等待超过 eventDebounceInterval，确认正常事件既未推进 lastEventId，旧快照也已作废
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
+        precondition(beforeQuitService.currentLastEventId == eventIdBeforeDrop,
+                     "等待全量重建期间正常事件不得推进 lastEventId：期望 \(eventIdBeforeDrop)，实际 \(beforeQuitService.currentLastEventId)")
+        precondition(!fm.fileExists(atPath: rebuildSnapshotURL.path),
+                     "等待全量重建期间旧快照应被作废，防止崩溃或退出后重启跳过全量重建")
+
+        // 在全量重建开始前退出应用
+        beforeQuitService.prepareForTermination()
+        precondition(beforeQuitService.currentLastEventId == eventIdBeforeDrop,
+                     "退出时不得把等待全量重建期间的 eventId 推进")
+        precondition(!fm.fileExists(atPath: rebuildSnapshotURL.path),
+                     "等待全量重建期间退出不得写出含超前 eventId 的失效快照")
+
+        // 重启应用并加载同一快照路径：应自动全量重建并恢复全部文件
+        let restartedService = FileSearchIndexService(
+            config: indexConfig,
+            snapshotURL: rebuildSnapshotURL,
+            homePath: rebuildRoot.path,
+            roots: [rebuildRoot.path],
+            eventDebounceInterval: 0.05,
+            fullRebuildDebounceInterval: 0.15,
+            eventStreamStarter: { _ in true }
+        )
+        restartedService.start()
+        waitUntil(timeout: 5) {
+            if case .ready = restartedService.state { return true }
+            return false
+        }
+        precondition(!restartedService.hasPendingFullRebuild, "重启重建完成后待重建标记应清零")
+        precondition(!restartedService.search(query: "missed-before-drop").isEmpty,
+                     "重启后必须能搜到事件丢失前遗漏的文件")
+        precondition(!restartedService.search(query: "normal-during-wait").isEmpty,
+                     "重启后必须能搜到等待期间新增的文件")
+        precondition(fm.fileExists(atPath: rebuildSnapshotURL.path), "重启重建完成后应落盘新的有效快照")
+
+        // 4B. 延迟全量重建自然完成后应恢复正常增量事件推进
+        let revisionBeforeKernelDrop = restartedService.indexRevision
+        try Data("kernel-drop".utf8).write(to: rebuildRoot.appendingPathComponent("recovered-after-debounce.txt"))
+        restartedService.enqueueFSEventsForTesting(
+            paths: [rebuildRoot.path],
+            flags: [FSEventStreamEventFlags(kFSEventStreamEventFlagKernelDropped)],
+            ids: [FSEventStreamEventId(baseEventId + 300)]
+        )
+        precondition(restartedService.hasPendingFullRebuild)
+        waitUntil(timeout: 5) {
+            restartedService.indexRevision > revisionBeforeKernelDrop
+                && !restartedService.hasPendingFullRebuild
+                && !restartedService.search(query: "recovered-after-debounce").isEmpty
+        }
+        let afterDebounceEventId = restartedService.currentLastEventId
+        let resumedEventId = (afterDebounceEventId == UInt64(kFSEventStreamEventIdSinceNow) ? baseEventId + 400 : afterDebounceEventId + 50)
+        try Data("resumed".utf8).write(to: rebuildRoot.appendingPathComponent("resumed-incremental.txt"))
+        restartedService.enqueueFSEventsForTesting(
+            paths: [rebuildRoot.path],
+            flags: [FSEventStreamEventFlags(kFSEventStreamEventFlagNone)],
+            ids: [FSEventStreamEventId(resumedEventId)]
+        )
+        waitUntil(timeout: 5) {
+            restartedService.currentLastEventId == resumedEventId
+                && !restartedService.search(query: "resumed-incremental").isEmpty
+        }
+
+        // 4C. 重建触发后尚未完成即被取消（退出），重启后仍不丢变更
+        try Data("cancel".utf8).write(to: rebuildRoot.appendingPathComponent("missed-before-cancel.txt"))
+        restartedService.enqueueFSEventsForTesting(
+            paths: [rebuildRoot.path],
+            flags: [FSEventStreamEventFlags(kFSEventStreamEventFlagEventIdsWrapped)],
+            ids: [FSEventStreamEventId(resumedEventId + 10)]
+        )
+        restartedService.rebuildIndex()
+        restartedService.prepareForTermination()
+
+        let recoveredAfterCancel = FileSearchIndexService(
+            config: indexConfig,
+            snapshotURL: rebuildSnapshotURL,
+            homePath: rebuildRoot.path,
+            roots: [rebuildRoot.path],
+            eventDebounceInterval: 0.05,
+            fullRebuildDebounceInterval: 0.2,
+            eventStreamStarter: { _ in true }
+        )
+        recoveredAfterCancel.start()
+        waitUntil(timeout: 5) {
+            if case .ready = recoveredAfterCancel.state { return true }
+            return false
+        }
+        precondition(!recoveredAfterCancel.search(query: "missed-before-cancel").isEmpty,
+                     "重建被取消后重启仍应恢复遗漏文件")
+        recoveredAfterCancel.prepareForTermination()
+
+        print("✓ 快速搜索索引与面板：监听失败状态、MustScanSubDirs、lastEventId 一致性、等待全量重建快照一致性、无变化防重搜及快速输入回车防误触检查通过")
     }
 
     static func canRegister(_ shortcut: ActionShortcut,

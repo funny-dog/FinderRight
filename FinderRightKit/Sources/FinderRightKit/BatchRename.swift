@@ -39,14 +39,30 @@ public struct BatchRenameEntry: Equatable {
     public let newName: String
     public let problem: Problem?
 
+    public init(source: URL, newName: String, problem: Problem?) {
+        self.source = source
+        self.newName = newName
+        self.problem = problem
+    }
+
     public var isChanged: Bool { newName != source.lastPathComponent }
     public var isReady: Bool { problem == nil && isChanged }
 }
 
 public struct BatchRenameResult: Equatable {
     public struct Pair: Equatable {
+        /// 改名前的原始路径
         public let from: URL
+        /// 改名完成后在磁盘上的实际路径
         public let to: URL
+        /// 撤销时应恢复到的实际目标路径；通常等于 `from`，若祖先目录改名失败并回滚到其他位置，则位于该实际目录内
+        public let undoOriginal: URL
+
+        public init(from: URL, to: URL, undoOriginal: URL? = nil) {
+            self.from = from
+            self.to = to
+            self.undoOriginal = undoOriginal ?? from
+        }
     }
 
     public init() {}
@@ -67,7 +83,9 @@ public enum BatchRename {
     /// 按规则算出每一项的新名称并标出冲突。结果按名称的访达式顺序排列，序号规则据此编号
     public static func plan(items: [URL], rule: BatchRenameRule, fileManager: FileManager = .default) -> [BatchRenameEntry] {
         let sorted = items.sorted {
-            $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending
+            let cmp = $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent)
+            if cmp != .orderedSame { return cmp == .orderedAscending }
+            return $0.path.localizedStandardCompare($1.path) == .orderedAscending
         }
         let regex: NSRegularExpression? = {
             if case .replace(let find, _, true) = rule, !find.isEmpty { return try? NSRegularExpression(pattern: find) }
@@ -97,8 +115,7 @@ public enum BatchRename {
             case .affix(let prefix, let suffix):
                 newBase = prefix + base + suffix
             case .sequence(let text, let start, let digits):
-                let number = String(start + index)
-                newBase = text + String(repeating: "0", count: max(0, digits - number.count)) + number
+                newBase = text + formattedSequenceNumber(start: start, index: index, digits: digits)
             case .letterCase(let style):
                 switch style {
                 case .lower: newBase = base.lowercased()
@@ -117,20 +134,25 @@ public enum BatchRename {
             return ext.isEmpty ? newBase : "\(newBase).\(ext)"
         }
 
+        // 按「父目录 + 新文件名」判重，避免不同目录下的同名文件被误判为冲突
+        let targetKeys = zip(sorted, names).map { url, name in
+            normalizedPathKey(url.deletingLastPathComponent().appendingPathComponent(name))
+        }
         var counts: [String: Int] = [:]
-        for name in names { counts[name.lowercased(), default: 0] += 1 }
-        let sourcePaths = Set(sorted.map { $0.path.lowercased() })
+        for key in targetKeys { counts[key, default: 0] += 1 }
+        let sourcePaths = Set(sorted.map(normalizedPathKey))
 
-        return zip(sorted, names).map { url, name in
+        return zip(zip(sorted, names), targetKeys).map { pair, targetKey in
+            let (url, name) = pair
             var problem: BatchRenameEntry.Problem?
             if name != url.lastPathComponent {
                 let (base, ext) = split(name: name)
                 let target = url.deletingLastPathComponent().appendingPathComponent(name)
                 if !SafeFileName.isValid(baseName: base, ext: ext) {
                     problem = .invalidName
-                } else if counts[name.lowercased(), default: 0] > 1 {
+                } else if counts[targetKey, default: 0] > 1 {
                     problem = .duplicate
-                } else if !sourcePaths.contains(target.path.lowercased()),
+                } else if !sourcePaths.contains(targetKey),
                           (try? fileManager.attributesOfItem(atPath: target.path)) != nil {
                     problem = .exists
                 }
@@ -139,35 +161,179 @@ public enum BatchRename {
         }
     }
 
-    /// 执行改名。先全部改成临时名再改成目标名，因此 a→b、b→c 这类首尾相接的改名也能完成；
-    /// 目标名被抢占时不覆盖（沿用 ExclusiveRename 的追加编号），中途失败的项还原为原名
-    public static func apply(_ entries: [BatchRenameEntry], fileManager: FileManager = .default) -> BatchRenameResult {
+    private enum PendingFailure {
+        case plain(name: String, reason: String)
+        case rollback(name: String, cause: String, rollback: ExclusiveRename.RollbackOutcome)
+    }
+
+    /// 执行改名。按父目录从深到浅分批执行两阶段改名（先全部改成临时名再改成目标名），
+    /// 因此既支持同时选择父目录与子文件，也能完成 a→b、b→c 这类首尾相接的改名；
+    /// 目标名被抢占时不覆盖（沿用 ExclusiveRename 的追加编号），中途失败的项安全回滚且不静默忽略恢复失败。
+    public static func apply(_ entries: [BatchRenameEntry], fileManager: FileManager = .default,
+                             localize: (String) -> String = { $0 }) -> BatchRenameResult {
         var result = BatchRenameResult()
-        var staged: [(entry: BatchRenameEntry, temp: URL)] = []
-        for entry in entries where entry.isReady {
-            let directory = entry.source.deletingLastPathComponent()
-            let temp = directory.appendingPathComponent(".finderright-rename-\(UUID().uuidString)")
-            do {
-                try fileManager.moveItem(at: entry.source, to: temp)
-                staged.append((entry, temp))
-            } catch {
-                result.failures.append((entry.source.lastPathComponent, error.localizedDescription))
+        let ready = entries.filter(\.isReady)
+        guard !ready.isEmpty else { return result }
+
+        // 按父目录分组，按路径深度从深到浅执行：先完成子目录内改名，再改父目录名
+        var groupIndexByDir: [String: Int] = [:]
+        var groups: [(directory: URL, depth: Int, order: Int, entries: [BatchRenameEntry])] = []
+        for entry in ready {
+            let dir = entry.source.deletingLastPathComponent().standardizedFileURL
+            let dirKey = dir.path
+            if let idx = groupIndexByDir[dirKey] {
+                groups[idx].entries.append(entry)
+            } else {
+                groupIndexByDir[dirKey] = groups.count
+                groups.append((dir, dir.pathComponents.count, groups.count, [entry]))
             }
         }
-        for (entry, temp) in staged {
-            let directory = entry.source.deletingLastPathComponent()
-            let (base, ext) = split(name: entry.newName)
-            do {
-                let final = try ExclusiveRename.move(temp, into: directory) { n in
-                    n == 0 ? entry.newName : UniqueName.candidateName(baseName: base, ext: ext, counter: n)
+        groups.sort { lhs, rhs in
+            if lhs.depth != rhs.depth { return lhs.depth > rhs.depth }
+            return lhs.order < rhs.order
+        }
+
+        var pendingFailures: [PendingFailure] = []
+
+        for group in groups {
+            let countBeforeGroup = result.renamed.count
+            let failureCountBeforeGroup = pendingFailures.count
+            var staged: [(entry: BatchRenameEntry, temp: URL, isDirectory: Bool)] = []
+            for entry in group.entries {
+                do {
+                    let isDir = isRealDirectory(entry.source, fileManager: fileManager)
+                    let temp = try ExclusiveRename.stage(entry.source, prefix: "finderright-rename", fileManager: fileManager)
+                    staged.append((entry, temp, isDir))
+                } catch {
+                    pendingFailures.append(.plain(name: entry.source.lastPathComponent, reason: error.localizedDescription))
                 }
-                result.renamed.append(.init(from: entry.source, to: final))
-            } catch {
-                try? fileManager.moveItem(at: temp, to: entry.source)
-                result.failures.append((entry.source.lastPathComponent, error.localizedDescription))
+            }
+
+            var directoryRelocations: [String: String] = [:]
+            /// 仅记录改名失败但实际位置发生变化的目录（不会进入 result.renamed / 撤销记录），需同步重写子项的 undoOriginal
+            var failedDirectoryRelocations: [String: String] = [:]
+            for (entry, temp, isDir) in staged {
+                let directory = entry.source.deletingLastPathComponent()
+                let oldPath = entry.source.standardizedFileURL.path
+                do {
+                    let final = try ExclusiveRename.moveWithConflictResolution(
+                        temp, into: directory, preferredName: entry.newName, isDirectory: isDir, fileManager: fileManager
+                    )
+                    result.renamed.append(.init(from: entry.source, to: final))
+                    let newPath = final.standardizedFileURL.path
+                    if isDir && oldPath != newPath {
+                        directoryRelocations[oldPath] = newPath
+                    }
+                } catch {
+                    let rollback = ExclusiveRename.rollbackStaged(
+                        temp, to: entry.source, isDirectory: isDir, fileManager: fileManager
+                    )
+                    pendingFailures.append(.rollback(
+                        name: entry.source.lastPathComponent,
+                        cause: error.localizedDescription,
+                        rollback: rollback
+                    ))
+                    if isDir {
+                        switch rollback {
+                        case .restoredOriginal:
+                            break
+                        case .relocated(let restoredURL):
+                            let newPath = restoredURL.standardizedFileURL.path
+                            if oldPath != newPath {
+                                directoryRelocations[oldPath] = newPath
+                                failedDirectoryRelocations[oldPath] = newPath
+                            }
+                        case .failed(let tempURL, _):
+                            let newPath = tempURL.standardizedFileURL.path
+                            if oldPath != newPath {
+                                directoryRelocations[oldPath] = newPath
+                                failedDirectoryRelocations[oldPath] = newPath
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 父目录实际位置变化（改名成功、回滚到备用编号名或滞留临时路径）后，
+            // 同步重写之前更深层所有子项的成功路径、备用恢复路径与隐藏临时文件路径（每项至多匹配一次）；
+            // 若父目录改名失败而迁移到了新位置，同时重写子项的 undoOriginal，避免撤销时将子项移入外部占位目录
+            if !directoryRelocations.isEmpty {
+                for i in 0..<countBeforeGroup {
+                    let pair = result.renamed[i]
+                    let currentTo = pair.to.standardizedFileURL.path
+                    let updatedTo = PathFormatter.rewriteAncestorPrefix(of: currentTo, using: directoryRelocations)
+                    let currentUndo = pair.undoOriginal.standardizedFileURL.path
+                    let updatedUndo = failedDirectoryRelocations.isEmpty
+                        ? currentUndo
+                        : PathFormatter.rewriteAncestorPrefix(of: currentUndo, using: failedDirectoryRelocations)
+                    if updatedTo != currentTo || updatedUndo != currentUndo {
+                        result.renamed[i] = .init(
+                            from: pair.from,
+                            to: updatedTo != currentTo ? URL(fileURLWithPath: updatedTo) : pair.to,
+                            undoOriginal: updatedUndo != currentUndo ? URL(fileURLWithPath: updatedUndo) : pair.undoOriginal
+                        )
+                    }
+                }
+                for i in 0..<failureCountBeforeGroup {
+                    guard case .rollback(let name, let cause, let rollback) = pendingFailures[i] else { continue }
+                    switch rollback {
+                    case .restoredOriginal:
+                        break
+                    case .relocated(let restoredURL):
+                        let currentPath = restoredURL.standardizedFileURL.path
+                        let updatedPath = PathFormatter.rewriteAncestorPrefix(of: currentPath, using: directoryRelocations)
+                        if updatedPath != currentPath {
+                            pendingFailures[i] = .rollback(
+                                name: name, cause: cause, rollback: .relocated(URL(fileURLWithPath: updatedPath))
+                            )
+                        }
+                    case .failed(let tempURL, let rollbackError):
+                        let currentPath = tempURL.standardizedFileURL.path
+                        let updatedPath = PathFormatter.rewriteAncestorPrefix(of: currentPath, using: directoryRelocations)
+                        if updatedPath != currentPath {
+                            pendingFailures[i] = .rollback(
+                                name: name, cause: cause,
+                                rollback: .failed(tempURL: URL(fileURLWithPath: updatedPath), errorMessage: rollbackError)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        result.failures = pendingFailures.map { failure in
+            switch failure {
+            case .plain(let name, let reason):
+                return (name, reason)
+            case .rollback(let name, let cause, let rollback):
+                return (name, ExclusiveRename.rollbackFailureDescription(cause: cause, rollback: rollback, localize: localize))
             }
         }
         return result
+    }
+
+    private static func isRealDirectory(_ url: URL, fileManager: FileManager) -> Bool {
+        let attrs = try? fileManager.attributesOfItem(atPath: url.path)
+        return (attrs?[.type] as? FileAttributeType) == .typeDirectory
+    }
+
+    private static func formattedSequenceNumber(start: Int, index: Int, digits: Int) -> String {
+        let clampedDigits = max(0, min(digits, 300))
+        if start >= 0 {
+            let raw = String(UInt64(start) + UInt64(index))
+            return String(repeating: "0", count: max(0, clampedDigits - raw.count)) + raw
+        }
+        let value = start + index
+        if value < 0 {
+            let raw = String(value.magnitude)
+            return "-" + String(repeating: "0", count: max(0, clampedDigits - raw.count)) + raw
+        }
+        let raw = String(value)
+        return String(repeating: "0", count: max(0, clampedDigits - raw.count)) + raw
+    }
+
+    private static func normalizedPathKey(_ url: URL) -> String {
+        url.standardizedFileURL.path.lowercased()
     }
 
     private static func split(name: String) -> (base: String, ext: String) {

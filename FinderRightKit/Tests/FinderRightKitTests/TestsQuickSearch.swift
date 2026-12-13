@@ -228,6 +228,124 @@ enum QuickSearchTests {
             try assertEqual(index.activeCount, countBeforeCompact)
             try assertEqual(index.deletedCount, 0)
             try assertEqual(index.search(query: "fresh-nested").map(\.name), ["fresh-nested.md"])
+
+            // 目录内容未变化时再次增量更新应返回 false（避免无效写盘和重复搜索）
+            try assertTrue(!index.updateDirectory(atPath: folder.path), "目录内容未变化不应触发更新")
+            try assertTrue(!index.updateDirectory(atPath: folder.path, recursive: true), "递归检查内容未变化也不应触发更新")
+        }
+
+        runTest("快速搜索：递归增量更新（MustScanSubDirs 语义）与超预算降级信号") {
+            let home = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: home) }
+
+            let fm = FileManager.default
+            let parent = home.appendingPathComponent("Projects", isDirectory: true)
+            let existingSub = parent.appendingPathComponent("App", isDirectory: true)
+            let deepSub = existingSub.appendingPathComponent("Sources", isDirectory: true)
+            try fm.createDirectory(at: deepSub, withIntermediateDirectories: true)
+            let oldFile = deepSub.appendingPathComponent("old.swift")
+            try Data("old".utf8).write(to: oldFile)
+
+            guard let index = FileSearchIndex.build(roots: [home.path], home: home.path, concurrency: 2) else {
+                throw TestFailure(message: "建索引失败")
+            }
+            try assertEqual(index.search(query: "old.swift").count, 1)
+
+            // 在已有深层子目录中增删文件（父目录 Projects 的直接子项名称未变）
+            try fm.removeItem(at: oldFile)
+            try Data("new".utf8).write(to: deepSub.appendingPathComponent("deep-added.swift"))
+
+            // 非递归模式只看直接子项，不深入已有子目录 App
+            _ = index.updateDirectory(atPath: parent.path, recursive: false)
+            try assertTrue(index.search(query: "deep-added").isEmpty, "非递归更新不应重扫已有子目录")
+
+            // 递归模式（MustScanSubDirs）应完整同步深层增删
+            let recursiveUpdated = index.updateDirectory(atPath: parent.path, recursive: true)
+            try assertTrue(recursiveUpdated, "递归更新应检测到深层文件变化")
+            try assertTrue(index.search(query: "old.swift").isEmpty, "深层已删文件应从索引移除")
+            try assertEqual(index.search(query: "deep-added").map(\.name), ["deep-added.swift"])
+            try assertTrue(!index.updateDirectory(atPath: parent.path, recursive: true), "同步完毕后再递归扫描应返回 false")
+
+            // 超出目录预算时应返回 .needsFullRebuild 避免漏更新
+            let overBudget = FileSearchIndex.scanDirectoryUpdate(
+                atPath: parent.path,
+                roots: [home.path],
+                rootDevices: index.rootDevices,
+                home: home.path,
+                includeHiddenDirectories: false,
+                existingChildDirNames: [],
+                recursive: true,
+                maxVisitedDirs: 1
+            )
+            if case .needsFullRebuild = overBudget {
+                // 符合预期
+            } else {
+                throw TestFailure(message: "超出目录预算的递归扫描应返回 .needsFullRebuild")
+            }
+        }
+
+        runTest("快速搜索：冷扫描、增量更新与快照加载的节点上限保持一致") {
+            let home = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: home) }
+
+            let fm = FileManager.default
+            let docs = home.appendingPathComponent("Docs", isDirectory: true)
+            try fm.createDirectory(at: docs, withIntermediateDirectories: true)
+            for i in 0..<6 {
+                try Data("f".utf8).write(to: docs.appendingPathComponent("file-\(i).txt"))
+            }
+
+            let cap = 8 // root(1) + Docs(1) + 6 files = 8，恰好满额
+            guard let index = FileSearchIndex.build(
+                roots: [home.path],
+                home: home.path,
+                concurrency: 2,
+                maxNodes: cap
+            ) else {
+                throw TestFailure(message: "带上限建索引失败")
+            }
+            try assertEqual(index.maxNodeCount, cap)
+            try assertTrue(index.nodes.count <= cap, "冷扫描节点数不应超过上限")
+
+            // 增量新增更多文件：不能突破 maxNodeCount，且仍能合法序列化/反序列化
+            for i in 6..<15 {
+                try Data("more".utf8).write(to: docs.appendingPathComponent("extra-\(i).txt"))
+            }
+            _ = index.updateDirectory(atPath: docs.path)
+            try assertTrue(index.nodes.count <= cap, "增量更新后节点数不能超过上限：\(index.nodes.count) > \(cap)")
+
+            let data = index.serialize(lastEventId: 123)
+            guard let restored = FileSearchIndex.deserialize(
+                data: data,
+                expectedRoots: [home.path],
+                home: home.path,
+                includeHiddenDirectories: false,
+                maxNodes: cap
+            ) else {
+                throw TestFailure(message: "同上限快照应可正常反序列化")
+            }
+            try assertEqual(restored.index.maxNodeCount, cap)
+            try assertTrue(restored.index.nodes.count <= cap)
+            try assertNil(
+                FileSearchIndex.deserialize(
+                    data: data,
+                    expectedRoots: [home.path],
+                    home: home.path,
+                    includeHiddenDirectories: false,
+                    maxNodes: cap - 1
+                ),
+                "低于快照节点数的上限应拒绝加载"
+            )
+
+            // 删除全部旧文件并只留一个新文件：应自动压缩回收墓碑槽位，装入新文件且不超上限
+            for name in try fm.contentsOfDirectory(atPath: docs.path) {
+                try fm.removeItem(at: docs.appendingPathComponent(name))
+            }
+            try Data("fresh".utf8).write(to: docs.appendingPathComponent("after-cleanup.txt"))
+            let updatedAfterCleanup = restored.index.updateDirectory(atPath: docs.path)
+            try assertTrue(updatedAfterCleanup)
+            try assertTrue(restored.index.nodes.count <= cap)
+            try assertEqual(restored.index.search(query: "after-cleanup").map(\.name), ["after-cleanup.txt"])
         }
 
         runTest("快速搜索：FRIDX003 二进制快照序列化、配置校验与损坏拦截") {

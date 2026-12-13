@@ -171,3 +171,88 @@ public enum FileTransferCheck: Equatable {
         return .ok
     }
 }
+
+/// 批量移动 / 复制结果：区分实际完成、缺失源文件、已在目标目录与其他失败，避免部分源缺失被静默记为全部成功。
+public struct FileTransferBatchResult: Equatable {
+    public struct Pair: Equatable {
+        public let current: URL
+        public let original: URL?
+
+        public init(current: URL, original: URL?) {
+            self.current = current
+            self.original = original
+        }
+    }
+
+    public var done: [URL] = []
+    public var transferred: [Pair] = []
+    public var failed: Int = 0
+    public var missing: Int = 0
+    public var alreadyInDestination: Int = 0
+    public var firstError: String?
+
+    public init() {}
+
+    /// 是否全部源文件均不存在（无成功、无已在目标目录、且所有项均因源缺失失败）
+    public func allSourcesMissing(totalCount: Int) -> Bool {
+        done.isEmpty && alreadyInDestination == 0 && missing == totalCount && missing == failed
+    }
+}
+
+public enum FileTransferBatch {
+
+    /// 执行批量移动到 / 复制到目标目录。调用方须已确认 `destDir` 为存在的目录。
+    public static func execute(
+        sourcePaths: [String],
+        destDir: URL,
+        mode: FileTransferCheck.Mode,
+        missingSourceMessage: String,
+        destinationInsideSourceMessage: String,
+        fileManager: FileManager = .default
+    ) -> FileTransferBatchResult {
+        let destPath = destDir.resolvingSymlinksInPath().path
+        var result = FileTransferBatchResult()
+
+        for sourcePath in sourcePaths {
+            let sourceURL = URL(fileURLWithPath: sourcePath)
+            // 使用不跟随符号链接的检查，悬空符号链接仍按存在处理，真正缺失则计入失败
+            guard UniqueName.itemExists(atPath: sourcePath) else {
+                result.missing += 1
+                result.failed += 1
+                if result.firstError == nil { result.firstError = missingSourceMessage }
+                continue
+            }
+            switch FileTransferCheck.check(source: sourceURL.resolvingSymlinksInPath().path,
+                                           destinationDirectory: destPath, mode: mode) {
+            case .alreadyInDestination:
+                result.alreadyInDestination += 1
+                continue
+            case .destinationInsideSource:
+                result.failed += 1
+                if result.firstError == nil { result.firstError = destinationInsideSourceMessage }
+                continue
+            case .ok:
+                break
+            }
+            // 重名时自动编号，非包目录保留完整目录名
+            let (baseName, ext) = UniqueName.splitName(for: sourceURL, fileManager: fileManager)
+            let destURL = UniqueName.fileURL(baseName: baseName,
+                                             ext: ext, in: destDir, fileManager: fileManager)
+            do {
+                if mode == .move {
+                    try fileManager.moveItem(at: sourceURL, to: destURL)
+                } else {
+                    // APFS 上 copyItem 为克隆，大文件也几乎瞬间完成
+                    try fileManager.copyItem(at: sourceURL, to: destURL)
+                }
+                result.done.append(destURL)
+                result.transferred.append(.init(current: destURL, original: mode == .move ? sourceURL : nil))
+            } catch {
+                result.failed += 1
+                if result.firstError == nil { result.firstError = error.localizedDescription }
+            }
+        }
+
+        return result
+    }
+}

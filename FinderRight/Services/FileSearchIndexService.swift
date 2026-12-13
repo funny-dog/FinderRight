@@ -40,12 +40,18 @@ final class FileSearchIndexService: ObservableObject {
         case loadingCache
         case indexing(scanned: Int)
         case ready(count: Int, lastUpdated: Date)
+        case watchFailed(count: Int, lastUpdated: Date)
 
         var isBusy: Bool {
             switch self {
             case .loadingCache, .indexing: return true
-            case .disabled, .ready: return false
+            case .disabled, .ready, .watchFailed: return false
             }
+        }
+
+        var isWatchFailed: Bool {
+            if case .watchFailed = self { return true }
+            return false
         }
 
         var statusText: String {
@@ -58,6 +64,8 @@ final class FileSearchIndexService: ObservableObject {
                 return String(format: NSLocalizedString("正在索引 %d 项…", comment: ""), count)
             case .ready(let count, _):
                 return String(format: NSLocalizedString("已索引 %d 项", comment: ""), count)
+            case .watchFailed(let count, _):
+                return String(format: NSLocalizedString("已索引 %d 项（实时监听失败）", comment: ""), count)
             }
         }
     }
@@ -66,6 +74,7 @@ final class FileSearchIndexService: ObservableObject {
     @Published private(set) var includeHiddenDirectories: Bool
     @Published private(set) var state: State
     @Published private(set) var indexedCount: Int = 0
+    @Published private(set) var indexRevision: UInt64 = 0
     @Published private(set) var snapshotByteCount: Int64 = 0
     @Published private(set) var estimatedMemoryBytes: Int64 = 0
     @Published private(set) var hasFullDiskAccess: Bool = false
@@ -74,11 +83,15 @@ final class FileSearchIndexService: ObservableObject {
     private let snapshotURL: URL
     private let homePath: String
     private let roots: [String]
+    private let eventDebounceInterval: TimeInterval
+    private let fullRebuildDebounceInterval: TimeInterval
+    private let eventStreamStarter: ((_ since: UInt64) -> Bool)?
 
     private let rwLock = RWLock()
     private var index: FileSearchIndex?
     private var lastEventId: UInt64 = UInt64(kFSEventStreamEventIdSinceNow)
     private var isDirty = false
+    private var needsFullRebuildPending = false
     private var lastSnapshotSaveDate = Date.distantPast
 
     private let generationLock = NSLock()
@@ -90,16 +103,29 @@ final class FileSearchIndexService: ObservableObject {
     private let workQueue = DispatchQueue(label: "com.finderright.app.fileSearchIndex.work", qos: .utility)
     private let fsEventQueue = DispatchQueue(label: "com.finderright.app.fileSearchIndex.fsevents", qos: .utility)
     private var eventStream: FSEventStreamRef?
-    private var pendingEventPaths = Set<String>()
+    private var streamGeneration: UInt64 = 0
+    private var pendingEventPaths: [String: Bool] = [:]
+    private var pendingMaxEventId: UInt64 = 0
     private var pendingDrainScheduled = false
     private var pendingFullRebuildWork: DispatchWorkItem?
 
-    init(config: SharedConfig = .shared, snapshotURL: URL? = nil, homePath: String? = nil) {
+    init(
+        config: SharedConfig = .shared,
+        snapshotURL: URL? = nil,
+        homePath: String? = nil,
+        roots: [String]? = nil,
+        eventDebounceInterval: TimeInterval = 0.25,
+        fullRebuildDebounceInterval: TimeInterval = 2.0,
+        eventStreamStarter: ((_ since: UInt64) -> Bool)? = nil
+    ) {
         self.config = config
         self.snapshotURL = snapshotURL ?? IPCBridge.rootDirectory.appendingPathComponent("file-search-index.bin")
         let home = homePath ?? IPCBridge.realUserHomeDirectory.path
         self.homePath = FileSearchIndexPolicy.normalizePath(home)
-        self.roots = FileSearchIndexPolicy.defaultRoots(home: self.homePath)
+        self.roots = (roots ?? FileSearchIndexPolicy.defaultRoots(home: self.homePath)).map(FileSearchIndexPolicy.normalizePath)
+        self.eventDebounceInterval = max(0, eventDebounceInterval)
+        self.fullRebuildDebounceInterval = max(0, fullRebuildDebounceInterval)
+        self.eventStreamStarter = eventStreamStarter
         let enabled = config.fileSearchIndexEnabled
         let includeHidden = config.fileSearchIncludeHiddenDirs
         self.isEnabled = enabled
@@ -108,6 +134,14 @@ final class FileSearchIndexService: ObservableObject {
         self.includeHiddenSetting = includeHidden
         self.state = enabled ? .loadingCache : .disabled
         self.snapshotByteCount = Self.diskSnapshotSize(at: self.snapshotURL)
+    }
+
+    var currentLastEventId: UInt64 {
+        rwLock.read { lastEventId }
+    }
+
+    var hasPendingFullRebuild: Bool {
+        rwLock.read { needsFullRebuildPending }
     }
 
     deinit {
@@ -209,7 +243,12 @@ final class FileSearchIndexService: ObservableObject {
         workQueue.sync {
             self.pendingFullRebuildWork?.cancel()
             self.pendingFullRebuildWork = nil
-            self.persistSnapshotIfDirty(force: true)
+            if self.isFullRebuildRequired() {
+                // 等待全量重建或重建被取消时，磁盘快照已不再可信；必须作废以便下次启动执行全量补齐
+                self.invalidateDiskSnapshot()
+            } else {
+                self.persistSnapshotIfDirty(force: true)
+            }
         }
     }
 
@@ -273,10 +312,15 @@ final class FileSearchIndexService: ObservableObject {
                 self.index = restored.index
                 self.lastEventId = restored.lastEventId
                 self.isDirty = false
+                self.needsFullRebuildPending = false
                 self.lastSnapshotSaveDate = Date()
             }
-            publishReadyState(index: restored.index, generation: generation)
-            startEventStream(since: restored.lastEventId)
+            let watching = startEventStreamSync(since: restored.lastEventId, generation: generation)
+            guard currentGeneration() == generation else {
+                stopEventStreamSync()
+                return
+            }
+            publishReadyState(index: restored.index, watching: watching, generation: generation)
             return
         }
 
@@ -284,6 +328,8 @@ final class FileSearchIndexService: ObservableObject {
     }
 
     private func performFullRebuild(generation: UInt64) {
+        pendingFullRebuildWork?.cancel()
+        pendingFullRebuildWork = nil
         guard currentGeneration() == generation else { return }
         stopEventStreamSync()
         let includeHidden = currentIncludeHidden()
@@ -314,20 +360,28 @@ final class FileSearchIndexService: ObservableObject {
             }
         )
 
-        guard let built, currentGeneration() == generation else { return }
+        guard let built else { return }
 
-        rwLock.write {
+        let committed = rwLock.write { () -> Bool in
+            guard self.currentGeneration() == generation else { return false }
             self.index = built
             self.lastEventId = startEventId
             self.isDirty = true
+            self.needsFullRebuildPending = false
+            return true
         }
+        guard committed else { return }
         persistSnapshotIfDirty(force: true)
 
-        publishReadyState(index: built, generation: generation)
-        startEventStream(since: startEventId)
+        let watching = startEventStreamSync(since: startEventId, generation: generation)
+        guard currentGeneration() == generation else {
+            stopEventStreamSync()
+            return
+        }
+        publishReadyState(index: built, watching: watching, generation: generation)
     }
 
-    private func publishReadyState(index: FileSearchIndex, generation: UInt64) {
+    private func publishReadyState(index: FileSearchIndex, watching: Bool, generation: UInt64) {
         let count = index.activeCount
         let memBytes = index.estimatedMemoryBytes
         let diskBytes = Self.diskSnapshotSize(at: snapshotURL)
@@ -336,7 +390,9 @@ final class FileSearchIndexService: ObservableObject {
             self.indexedCount = count
             self.snapshotByteCount = diskBytes
             self.estimatedMemoryBytes = memBytes
-            self.state = .ready(count: count, lastUpdated: Date())
+            self.indexRevision &+= 1
+            let now = Date()
+            self.state = watching ? .ready(count: count, lastUpdated: now) : .watchFailed(count: count, lastUpdated: now)
         }
     }
 
@@ -351,6 +407,7 @@ final class FileSearchIndexService: ObservableObject {
             self.rwLock.write {
                 self.index = nil
                 self.isDirty = false
+                self.needsFullRebuildPending = false
                 self.lastEventId = UInt64(kFSEventStreamEventIdSinceNow)
             }
             if removeSnapshot {
@@ -368,9 +425,9 @@ final class FileSearchIndexService: ObservableObject {
 
     // MARK: - FSEvents 增量同步
 
-    private func startEventStream(since eventId: UInt64) {
-        fsEventQueue.async { [weak self] in
-            self?.installEventStreamOnQueue(since: eventId)
+    private func startEventStreamSync(since eventId: UInt64, generation: UInt64) -> Bool {
+        fsEventQueue.sync {
+            self.installEventStreamOnQueue(since: eventId, generation: generation)
         }
     }
 
@@ -388,12 +445,19 @@ final class FileSearchIndexService: ObservableObject {
             eventStream = nil
         }
         pendingEventPaths.removeAll()
+        pendingMaxEventId = 0
         pendingDrainScheduled = false
     }
 
-    private func installEventStreamOnQueue(since eventId: UInt64) {
+    private func installEventStreamOnQueue(since eventId: UInt64, generation: UInt64) -> Bool {
         teardownEventStreamOnQueue()
-        guard !roots.isEmpty else { return }
+        streamGeneration = generation
+
+        if let starter = eventStreamStarter {
+            return starter(eventId)
+        }
+
+        guard !roots.isEmpty else { return false }
 
         var context = FSEventStreamContext(
             version: 0,
@@ -423,27 +487,46 @@ final class FileSearchIndexService: ObservableObject {
             flags
         ) else {
             NSLog("[FileSearchIndexService] 无法创建 FSEvents 监听")
-            return
+            return false
         }
         FSEventStreamSetDispatchQueue(stream, fsEventQueue)
-        FSEventStreamStart(stream)
+        guard FSEventStreamStart(stream) else {
+            FSEventStreamInvalidate(stream)
+            FSEventStreamRelease(stream)
+            NSLog("[FileSearchIndexService] 启动 FSEvents 监听失败")
+            return false
+        }
         self.eventStream = stream
+        return true
+    }
+
+    /// 供测试在 fsEventQueue 上直接注入 FSEvents 事件批次。
+    func enqueueFSEventsForTesting(paths: [String], flags: [FSEventStreamEventFlags], ids: [FSEventStreamEventId]) {
+        fsEventQueue.sync {
+            self.handleFSEvents(paths: paths, flags: flags, ids: ids)
+        }
     }
 
     private func handleFSEvents(paths: [String], flags: [FSEventStreamEventFlags], ids: [FSEventStreamEventId]) {
-        guard currentEnabled() else { return }
+        guard currentEnabled(), currentGeneration() == streamGeneration else { return }
         let includeHidden = currentIncludeHidden()
 
         let rebuildFlags = FSEventStreamEventFlags(
             kFSEventStreamEventFlagUserDropped
                 | kFSEventStreamEventFlagKernelDropped
                 | kFSEventStreamEventFlagRootChanged
+                | kFSEventStreamEventFlagEventIdsWrapped
         )
+        let mustScanSubDirsFlag = FSEventStreamEventFlags(kFSEventStreamEventFlagMustScanSubDirs)
+        let historyDoneFlag = FSEventStreamEventFlags(kFSEventStreamEventFlagHistoryDone)
 
         var needsFullRebuild = false
         var maxEventId: UInt64 = 0
         for (idx, path) in paths.enumerated() {
             let flag = idx < flags.count ? flags[idx] : 0
+            if (flag & historyDoneFlag) != 0 {
+                continue
+            }
             let eventId = idx < ids.count ? UInt64(ids[idx]) : 0
             if eventId > maxEventId && eventId != UInt64(kFSEventStreamEventIdSinceNow) {
                 maxEventId = eventId
@@ -458,103 +541,211 @@ final class FileSearchIndexService: ObservableObject {
                 home: homePath,
                 includeHiddenDirectories: includeHidden
             ) {
-                pendingEventPaths.insert(FileSearchIndexPolicy.normalizePath(path))
+                let normalized = FileSearchIndexPolicy.normalizePath(path)
+                let recursive = (flag & mustScanSubDirsFlag) != 0
+                pendingEventPaths[normalized] = (pendingEventPaths[normalized] ?? false) || recursive
             }
         }
 
-        if maxEventId > 0 {
-            rwLock.write {
-                if maxEventId > self.lastEventId || self.lastEventId == UInt64(kFSEventStreamEventIdSinceNow) {
-                    self.lastEventId = maxEventId
-                }
-            }
-        }
-
+        // 不在 FSEvents 回调中提前推进 lastEventId，必须等 workQueue 实际应用完成后再推进，
+        // 避免快照落盘时的 lastEventId 超前于内存索引状态导致重启漏事件。
         if needsFullRebuild {
+            markFullRebuildRequired()
             pendingEventPaths.removeAll()
-            scheduleDebouncedFullRebuild()
+            pendingMaxEventId = 0
+            pendingDrainScheduled = false
+            scheduleDebouncedFullRebuild(generation: streamGeneration)
             return
         }
 
-        guard !pendingEventPaths.isEmpty, !pendingDrainScheduled else { return }
+        // 等待全量重建期间不再接收增量事件，也不允许后续正常事件推进 lastEventId 或覆盖快照
+        if isFullRebuildRequired() {
+            pendingEventPaths.removeAll()
+            pendingMaxEventId = 0
+            pendingDrainScheduled = false
+            return
+        }
+
+        if maxEventId > pendingMaxEventId {
+            pendingMaxEventId = maxEventId
+        }
+
+        guard (!pendingEventPaths.isEmpty || pendingMaxEventId > 0), !pendingDrainScheduled else { return }
         pendingDrainScheduled = true
-        fsEventQueue.asyncAfter(deadline: .now() + 0.25) { [weak self] in
-            self?.flushPendingEvents()
+        let expectedGeneration = streamGeneration
+        let delay = eventDebounceInterval
+        if delay <= 0 {
+            fsEventQueue.async { [weak self] in
+                self?.flushPendingEvents(expectedGeneration: expectedGeneration)
+            }
+        } else {
+            fsEventQueue.asyncAfter(deadline: .now() + delay) { [weak self] in
+                self?.flushPendingEvents(expectedGeneration: expectedGeneration)
+            }
         }
     }
 
-    private func flushPendingEvents() {
-        let batch = pendingEventPaths
-        pendingEventPaths.removeAll()
+    private func flushPendingEvents(expectedGeneration: UInt64) {
         pendingDrainScheduled = false
-        guard !batch.isEmpty else { return }
+        let batch = pendingEventPaths
+        let batchMaxEventId = pendingMaxEventId
+        pendingEventPaths.removeAll()
+        pendingMaxEventId = 0
+        guard streamGeneration == expectedGeneration, !isFullRebuildRequired() else { return }
+        guard !batch.isEmpty || batchMaxEventId > 0 else { return }
 
         workQueue.async { [weak self] in
-            self?.applyDirectoryUpdates(paths: batch)
+            self?.applyDirectoryUpdates(paths: batch, maxEventId: batchMaxEventId, generation: expectedGeneration)
         }
     }
 
-    private func applyDirectoryUpdates(paths: Set<String>) {
+    private func applyDirectoryUpdates(paths: [String: Bool], maxEventId: UInt64, generation: UInt64) {
+        guard currentEnabled(), currentGeneration() == generation, !isFullRebuildRequired() else { return }
         let includeHidden = currentIncludeHidden()
-        let sorted = paths.sorted { $0.count < $1.count }
+        let sorted = paths.sorted { lhs, rhs in
+            if lhs.key.count != rhs.key.count { return lhs.key.count < rhs.key.count }
+            return lhs.key < rhs.key
+        }
         var changed = false
+        var coveredRecursivePrefixes: [String] = []
 
-        for path in sorted {
-            let (existingChildren, rootDevs): (Set<String>, [dev_t]) = rwLock.read {
-                (
-                    index?.existingChildDirectoryNames(atPath: path) ?? [],
-                    index?.rootDevices ?? []
-                )
+        for (rawPath, rawRecursive) in sorted {
+            guard currentGeneration() == generation, !isFullRebuildRequired() else { return }
+            if coveredRecursivePrefixes.contains(where: { rawPath.hasPrefix($0) }) {
+                continue
             }
+
+            let (targetPath, recursive, existingChildren, rootDevs): (String, Bool, Set<String>, [dev_t]) = rwLock.read {
+                guard let current = index else { return (rawPath, rawRecursive, [], []) }
+                if current.nodeIndex(forPath: rawPath) != nil {
+                    return (
+                        rawPath,
+                        rawRecursive,
+                        current.existingChildDirectoryNames(atPath: rawPath),
+                        current.rootDevices
+                    )
+                }
+                // 若磁盘上该目录已存在但索引里尚缺其节点（例如中间父目录漏事件），向上回溯到最近已索引祖先做递归补扫
+                var st = stat()
+                if lstat(rawPath, &st) == 0, (st.st_mode & S_IFMT) == S_IFDIR,
+                   let ancestor = current.nearestIndexedPath(forPath: rawPath) {
+                    return (
+                        ancestor,
+                        true,
+                        current.existingChildDirectoryNames(atPath: ancestor),
+                        current.rootDevices
+                    )
+                }
+                return (rawPath, rawRecursive, [], current.rootDevices)
+            }
+
+            if coveredRecursivePrefixes.contains(where: { targetPath.hasPrefix($0) }) {
+                continue
+            }
+
             guard let snapshot = FileSearchIndex.scanDirectoryUpdate(
-                atPath: path,
+                atPath: targetPath,
                 roots: roots,
                 rootDevices: rootDevs,
                 home: homePath,
                 includeHiddenDirectories: includeHidden,
-                existingChildDirNames: existingChildren
+                existingChildDirNames: existingChildren,
+                recursive: recursive
             ) else {
                 continue
             }
+
+            if case .needsFullRebuild = snapshot {
+                markFullRebuildRequired()
+                invalidateDiskSnapshot()
+                scheduleDebouncedFullRebuildOnWorkQueue(generation: generation)
+                return
+            }
+
             let updated = rwLock.write { () -> Bool in
-                guard let current = self.index else { return false }
+                guard self.currentGeneration() == generation,
+                      !self.needsFullRebuildPending,
+                      let current = self.index else { return false }
                 let didUpdate = current.applyDirectoryUpdate(snapshot)
                 if didUpdate { self.isDirty = true }
                 return didUpdate
             }
             if updated { changed = true }
+            if recursive {
+                coveredRecursivePrefixes.append(FileSearchIndexPolicy.pathPrefix(for: targetPath))
+            }
         }
 
-        if changed {
+        let shouldPublishAndPersist = rwLock.write { () -> Bool in
+            guard self.currentGeneration() == generation, !self.needsFullRebuildPending else { return false }
+            if maxEventId > 0,
+               (maxEventId > self.lastEventId || self.lastEventId == UInt64(kFSEventStreamEventIdSinceNow)) {
+                self.lastEventId = maxEventId
+            }
+            return changed
+        }
+
+        if shouldPublishAndPersist {
             let (count, memBytes) = rwLock.read {
                 (index?.activeCount ?? 0, index?.estimatedMemoryBytes ?? 0)
             }
             DispatchQueue.main.async {
+                guard self.currentGeneration() == generation else { return }
                 self.indexedCount = count
                 self.estimatedMemoryBytes = memBytes
-                if case .ready = self.state {
+                self.indexRevision &+= 1
+                switch self.state {
+                case .ready:
                     self.state = .ready(count: count, lastUpdated: Date())
+                case .watchFailed:
+                    self.state = .watchFailed(count: count, lastUpdated: Date())
+                case .disabled, .loadingCache, .indexing:
+                    break
                 }
             }
             persistSnapshotIfDirty(force: false)
         }
     }
 
-    private func scheduleDebouncedFullRebuild() {
-        workQueue.async { [weak self] in
-            guard let self, self.currentEnabled() else { return }
-            self.pendingFullRebuildWork?.cancel()
-            let item = DispatchWorkItem { [weak self] in
-                self?.rebuildIndex()
-            }
-            self.pendingFullRebuildWork = item
-            self.workQueue.asyncAfter(deadline: .now() + 2.0, execute: item)
+    private func isFullRebuildRequired() -> Bool {
+        rwLock.read { needsFullRebuildPending }
+    }
+
+    private func markFullRebuildRequired() {
+        rwLock.write {
+            needsFullRebuildPending = true
         }
+    }
+
+    private func invalidateDiskSnapshot() {
+        try? FileManager.default.removeItem(at: snapshotURL)
+        let diskBytes = Self.diskSnapshotSize(at: snapshotURL)
+        DispatchQueue.main.async {
+            self.snapshotByteCount = diskBytes
+        }
+    }
+
+    private func scheduleDebouncedFullRebuild(generation: UInt64) {
+        workQueue.async { [weak self] in
+            guard let self, self.currentEnabled(), self.currentGeneration() == generation else { return }
+            self.invalidateDiskSnapshot()
+            self.scheduleDebouncedFullRebuildOnWorkQueue(generation: generation)
+        }
+    }
+
+    private func scheduleDebouncedFullRebuildOnWorkQueue(generation: UInt64) {
+        pendingFullRebuildWork?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            guard let self, self.currentEnabled(), self.currentGeneration() == generation else { return }
+            self.rebuildIndex()
+        }
+        pendingFullRebuildWork = item
+        workQueue.asyncAfter(deadline: .now() + fullRebuildDebounceInterval, execute: item)
     }
 
     private func persistSnapshotIfDirty(force: Bool) {
         let snapshotData: Data? = rwLock.read {
-            guard isDirty, let index else { return nil }
+            guard isDirty, !needsFullRebuildPending, let index else { return nil }
             if !force && Date().timeIntervalSince(lastSnapshotSaveDate) < 60 {
                 return nil
             }
@@ -565,6 +756,10 @@ final class FileSearchIndexService: ObservableObject {
             try PrivateStorage.ensurePrivateDirectory(snapshotURL.deletingLastPathComponent())
             try data.write(to: snapshotURL, options: .atomic)
             PrivateStorage.restrictFile(snapshotURL)
+            if isFullRebuildRequired() {
+                invalidateDiskSnapshot()
+                return
+            }
             rwLock.write {
                 self.isDirty = false
                 self.lastSnapshotSaveDate = Date()
