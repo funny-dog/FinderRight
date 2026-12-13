@@ -46,6 +46,16 @@ public enum ChangelogCatalog {
 
     public static let entries: [ChangelogRelease] = [
         ChangelogRelease(
+            version: "1.14.4",
+            date: "2026-12-13",
+            items: [
+                ChangelogEntry(type: .fix, textKey: "修复批量重命名与撤销的边缘异常：支持父子项同选、首尾相接及仅改大小写的安全撤销，失败回滚时绝不覆盖已有文件并明确提示恢复路径"),
+                ChangelogEntry(type: .fix, textKey: "修复批量移动或复制到常用目录时，部分源文件不存在仍显示全部成功的问题"),
+                ChangelogEntry(type: .fix, textKey: "修复快速搜索索引稳定性：实时监听启动失败时明确提示并支持一键重试，避免重启漏同步变更及快速输入后回车误触旧结果"),
+                ChangelogEntry(type: .fix, textKey: "修复轻量剪贴板从展开窗口收起时未恢复简略窗口原位置的问题")
+            ]
+        ),
+        ChangelogRelease(
             version: "1.14.3",
             date: "2026-12-08",
             items: [

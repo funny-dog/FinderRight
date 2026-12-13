@@ -1127,6 +1127,12 @@
 "正在粘贴，请完成后再清空剪切队列" = "Paste is in progress. Please wait until it finishes before clearing the cut queue.";
 "清空剪切队列失败：%@" = "Failed to clear cut queue: %@";
 
+/* v1.14.4 更新日志 */
+"修复批量重命名与撤销的边缘异常：支持父子项同选、首尾相接及仅改大小写的安全撤销，失败回滚时绝不覆盖已有文件并明确提示恢复路径" = "Fixed edge cases in Batch Rename and Undo: safely handles parent-child selections, chained or case-only renames, never overwrites existing files on rollback, and clearly reports recovery paths on failure";
+"修复批量移动或复制到常用目录时，部分源文件不存在仍显示全部成功的问题" = "Fixed an issue where Move To / Copy To reported full success when some selected source files were missing";
+"修复快速搜索索引稳定性：实时监听启动失败时明确提示并支持一键重试，避免重启漏同步变更及快速输入后回车误触旧结果" = "Improved Quick Search indexing reliability: shows a clear warning with one-click retry if live monitoring fails to start, prevents missed updates across restarts, and prevents pressing Return right after typing from acting on stale results";
+"修复轻量剪贴板从展开窗口收起时未恢复简略窗口原位置的问题" = "Fixed an issue where collapsing Lightweight Clipboard from its expanded view did not restore the compact window's previous position";
+
 /* v1.14.3 更新日志 */
 "将「打开路径」升级为「快速搜索」：支持本机文件名实时索引与秒查、多词与扩展名过滤、路径直达与 Tab 补全、⌘C 复制路径及当前会话临时固定窗口" = "Upgraded Open Path to Quick Search with live local filename indexing, multi-term and extension filtering, direct path navigation with Tab completion, ⌘C copy path, and per-session window pinning";
 "快速查看增强：压缩包底栏汇总文件总数与解压后总大小" = "Enhanced Quick Look: archive footers now summarize total file count and uncompressed size";
