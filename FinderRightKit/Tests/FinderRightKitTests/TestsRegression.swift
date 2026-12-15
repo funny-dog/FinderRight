@@ -662,5 +662,50 @@ enum RegressionTests {
             try assertEqual(ClipboardWindowLayout.decodeFrame([Double.nan, 2.0, 100.0, 100.0]), nil)
             try assertEqual(ClipboardWindowLayout.decodeFrame([1.0, Double.infinity, 100.0, 100.0]), nil)
         }
+
+        runTest("隐私设置深链：macOS 27.3 以下保持旧版深链，27.3 及以上切到隐私与安全顶层") {
+            let legacyVersions = [
+                OperatingSystemVersion(majorVersion: 13, minorVersion: 0, patchVersion: 0),
+                OperatingSystemVersion(majorVersion: 15, minorVersion: 8, patchVersion: 4),
+                OperatingSystemVersion(majorVersion: 26, minorVersion: 7, patchVersion: 4),
+                OperatingSystemVersion(majorVersion: 27, minorVersion: 2, patchVersion: 9),
+            ]
+            for version in legacyVersions {
+                try assertTrue(
+                    !PrivacySettingsURL.usesRedesignedPrivacySettings(osVersion: version),
+                    "macOS \(version.majorVersion).\(version.minorVersion).\(version.patchVersion) 不应启用 27.3 新版引导"
+                )
+                try assertEqual(
+                    PrivacySettingsURL.fullDiskAccess(osVersion: version).absoluteString,
+                    "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"
+                )
+            }
+
+            let redesignedVersions = [
+                OperatingSystemVersion(majorVersion: 27, minorVersion: 3, patchVersion: 0),
+                OperatingSystemVersion(majorVersion: 27, minorVersion: 3, patchVersion: 1),
+                OperatingSystemVersion(majorVersion: 27, minorVersion: 4, patchVersion: 0),
+                OperatingSystemVersion(majorVersion: 28, minorVersion: 0, patchVersion: 0),
+            ]
+            for version in redesignedVersions {
+                try assertTrue(
+                    PrivacySettingsURL.usesRedesignedPrivacySettings(osVersion: version),
+                    "macOS \(version.majorVersion).\(version.minorVersion).\(version.patchVersion) 应启用 27.3 新版引导"
+                )
+                try assertEqual(
+                    PrivacySettingsURL.fullDiskAccess(osVersion: version).absoluteString,
+                    "x-apple.systempreferences:com.apple.preference.security?Privacy"
+                )
+            }
+
+            try assertEqual(
+                PrivacySettingsURL.accessibility.absoluteString,
+                "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+            )
+            try assertEqual(
+                PrivacySettingsURL.screenCapture.absoluteString,
+                "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+            )
+        }
     }
 }

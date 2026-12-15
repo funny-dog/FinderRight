@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import FinderRightKit
 
 /// 完全磁盘访问（FDA）状态检测和引导界面
 struct FullDiskAccessView: View {
@@ -13,12 +14,7 @@ struct FullDiskAccessView: View {
             deniedDetail: "未授权 — 在 ~/Pictures、~/Documents 等受保护目录将无法工作",
             explanation: "用于在「文稿」「桌面」「下载」等受保护目录执行操作。",
             openTitle: "打开系统设置授权…",
-            steps: [
-                "1. 点击上方按钮，会自动跳转到「完全磁盘访问」列表",
-                "2. 点击列表底部 +，添加 FinderRight.app",
-                "3. 打开 FinderRight 旁边的开关",
-                "4. 回到此处点击「重新检测」",
-            ],
+            steps: Self.guideSteps,
             onOpen: FullDiskAccessChecker.openSettings,
             onRecheck: { hasFDA = FullDiskAccessChecker.check() }
         )
@@ -29,6 +25,22 @@ struct FullDiskAccessView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             hasFDA = FullDiskAccessChecker.check()
         }
+    }
+
+    private static var guideSteps: [LocalizedStringKey] {
+        if PrivacySettingsURL.usesRedesignedPrivacySettings() {
+            return [
+                "1. 点击上方按钮打开「隐私与安全」，向下找到并进入「完全磁盘访问权限」",
+                "2. 点击列表底部 +，添加 FinderRight.app 并按系统提示允许",
+                "3. 回到此处点击「重新检测」（若提示需重启应用，按提示重新打开即可）",
+            ]
+        }
+        return [
+            "1. 点击上方按钮，会自动跳转到「完全磁盘访问」列表",
+            "2. 点击列表底部 +，添加 FinderRight.app",
+            "3. 打开 FinderRight 旁边的开关",
+            "4. 回到此处点击「重新检测」",
+        ]
     }
 }
 
@@ -61,8 +73,6 @@ enum FullDiskAccessChecker {
     }
 
     static func openSettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
-            NSWorkspace.shared.open(url)
-        }
+        NSWorkspace.shared.open(PrivacySettingsURL.fullDiskAccess())
     }
 }

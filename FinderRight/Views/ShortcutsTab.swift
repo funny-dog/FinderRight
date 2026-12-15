@@ -314,7 +314,7 @@ struct ShortcutsTab: View {
     /// 系统弹窗会把 FinderRight 加进辅助功能列表；再打开设置页，用户只需打开开关
     private func requestAccessibility() {
         _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
-        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+        NSWorkspace.shared.open(PrivacySettingsURL.accessibility)
     }
 
     private func confirmRestoreDefaults() {

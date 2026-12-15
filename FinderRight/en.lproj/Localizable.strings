@@ -319,6 +319,9 @@
 "2. 点击列表底部 +，添加 FinderRight.app" = "2. Click + at the bottom and add FinderRight.app";
 "3. 打开 FinderRight 旁边的开关" = "3. Turn on the switch next to FinderRight";
 "4. 回到此处点击「重新检测」" = "4. Come back and click \"Re-check\"";
+"1. 点击上方按钮打开「隐私与安全」，向下找到并进入「完全磁盘访问权限」" = "1. Click the button above to open Privacy & Security, then open Full Disk Access";
+"2. 点击列表底部 +，添加 FinderRight.app 并按系统提示允许" = "2. Click + at the bottom, add FinderRight.app, and follow the system prompt to allow";
+"3. 回到此处点击「重新检测」（若提示需重启应用，按提示重新打开即可）" = "3. Come back and click \"Re-check\" (if prompted to quit and reopen, follow the prompt)";
 
 /* Accessibility */
 "辅助功能" = "Accessibility";
@@ -329,6 +332,9 @@
 "1. 点击上方按钮，会跳转到「辅助功能」列表" = "1. Click the button above to jump to the Accessibility list";
 "2. 找到 FinderRight 并打开开关；如果列表里没有，点 + 添加 FinderRight.app" = "2. Find FinderRight and turn it on; if it's not listed, click + and add FinderRight.app";
 "3. 版本更新后若未生效：先选中 FinderRight 点「-」删除旧项，再点「+」重新添加" = "3. After updates: if still inactive, select FinderRight, click \"-\" to remove the old entry, then click \"+\" to re-add";
+"1. 点击上方按钮，会跳转到「系统与App保护覆盖」列表" = "1. Click the button above to jump to the System & App Protection Override list";
+"2. 点击 + 添加 FinderRight.app（或在列表中找到 FinderRight），按系统提示允许控制" = "2. Click + to add FinderRight.app (or find it in the list) and follow the prompt to allow control";
+"3. 版本更新后若未生效：先移除 FinderRight 权限，再点「+」重新添加" = "3. After updates: if still inactive, remove FinderRight's access, then click \"+\" to re-add";
 
 /* Terminal */
 "系统默认" = "System Default";
