@@ -268,6 +268,109 @@ DMG_SHA_PATH="$PROJECT_DIR/build/FinderRight.dmg.sha256"
 ZIP_SHA_PATH="$PROJECT_DIR/build/FinderRight-v$VERSION.zip.sha256"
 rm -f "$DMG_PATH" "$ZIP_PATH" "$ZIP_SHA_PATH" "$DMG_SHA_PATH"
 
+# 直接生成确定性的 .DS_Store，固定 DMG 窗口尺寸、图标视图、图标大小与左右居中位置；
+# 避免依赖 Finder AppleScript（新版 macOS 下其 icon view options 写入常被本机默认排列覆盖，且依赖桌面会话）。
+python3 - "$STAGE_DIR/.DS_Store" <<'PY'
+import plistlib
+import struct
+import sys
+
+out_path = sys.argv[1]
+
+def encode_record(fname, rtype, dtype, payload):
+    f_utf16 = fname.encode("utf-16-be")
+    out = struct.pack(">I", len(fname)) + f_utf16 + rtype.encode("ascii") + dtype.encode("ascii")
+    if dtype == "blob":
+        return out + struct.pack(">I", len(payload)) + payload
+    if dtype == "type":
+        return out + payload
+    if dtype == "long":
+        return out + struct.pack(">I", payload)
+    raise ValueError(dtype)
+
+bwsp = plistlib.dumps({
+    "ContainerShowSidebar": False,
+    "ShowPathbar": False,
+    "ShowSidebar": False,
+    "ShowStatusBar": False,
+    "ShowTabView": False,
+    "ShowToolbar": False,
+    "WindowBounds": "{{200, 340}, {540, 320}}",
+}, fmt=plistlib.FMT_BINARY)
+
+icvp = plistlib.dumps({
+    "arrangeBy": "none",
+    "backgroundColorBlue": 1.0,
+    "backgroundColorGreen": 1.0,
+    "backgroundColorRed": 1.0,
+    "backgroundType": 0,
+    "gridOffsetX": 0.0,
+    "gridOffsetY": 0.0,
+    "gridSpacing": 100.0,
+    "iconSize": 112.0,
+    "labelOnBottom": True,
+    "scrollPositionX": 0.0,
+    "scrollPositionY": 0.0,
+    "showIconPreview": True,
+    "showItemInfo": False,
+    "textSize": 13.0,
+    "viewOptionsVersion": 1,
+}, fmt=plistlib.FMT_BINARY)
+
+positions = {
+    "FinderRight.app": (150, 132),
+    "Applications": (390, 132),
+}
+
+records = [
+    (".", "bwsp", "blob", bwsp),
+    (".", "icvp", "blob", icvp),
+    (".", "vSrn", "long", 1),
+    (".", "vstl", "type", b"icnv"),
+]
+for name, (x, y) in positions.items():
+    records.append((name, "Iloc", "blob", struct.pack(">IIHHHH", x, y, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF)))
+records.sort(key=lambda r: (r[0].lower(), r[1]))
+
+leaf = bytearray(0x800)
+struct.pack_into(">II", leaf, 0, 0, len(records))
+p = 8
+for r in records:
+    enc = encode_record(*r)
+    leaf[p:p + len(enc)] = enc
+    p += len(enc)
+assert p <= len(leaf), f".DS_Store leaf overflow: {p}"
+
+dsdb = bytearray(0x20)
+struct.pack_into(">IIIII", dsdb, 0, 2, 0, len(records), 1, 0x1000)
+
+root = bytearray(0x800)
+q = 0
+struct.pack_into(">II", root, q, 3, 0); q += 8
+struct.pack_into(">III", root, q, 0x1800 | 11, 0x40 | 5, 0x1000 | 11)
+q += 256 * 4
+struct.pack_into(">IB", root, q, 1, 4); q += 5
+root[q:q + 4] = b"DSDB"; q += 4
+struct.pack_into(">I", root, q, 1); q += 4
+freelists = {5: [0x20, 0x60], 7: [0x80], 8: [0x100], 9: [0x200], 10: [0x400], 11: [0x800]}
+for exp in range(13, 31):
+    freelists[exp] = [1 << exp]
+for exp in range(32):
+    addrs = freelists.get(exp, [])
+    struct.pack_into(">I", root, q, len(addrs)); q += 4
+    for a in addrs:
+        struct.pack_into(">I", root, q, a); q += 4
+
+buf = bytearray(0x2000)
+buf[0:4] = b"Bud1"
+struct.pack_into(">IIII", buf, 4, 0x1800, 0x800, 0x1800, 0x100b)
+buf[0x40:0x60] = dsdb
+buf[0x1000:0x1800] = leaf
+buf[0x1800:0x2000] = root
+with open(out_path, "wb") as f:
+    f.write(b"\x00\x00\x00\x01" + bytes(buf))
+PY
+
 hdiutil create -volname "FinderRight" -srcfolder "$STAGE_DIR" -ov -format UDZO "$DMG_PATH"
 
 (cd "$STAGE_DIR" && zip -ry "$ZIP_PATH" FinderRight.app)
