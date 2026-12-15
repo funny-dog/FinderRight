@@ -46,6 +46,17 @@ public enum ChangelogCatalog {
 
     public static let entries: [ChangelogRelease] = [
         ChangelogRelease(
+            version: "1.14.5",
+            date: "2026-12-15",
+            items: [
+                ChangelogEntry(type: .improvement, textKey: "适配新版 macOS 27.3 系统权限界面：调整「完全磁盘访问」与「辅助功能」的跳转路径与引导步骤说明"),
+                ChangelogEntry(type: .improvement, textKey: "固定 DMG 安装包窗口尺寸与图标居中排版，拖动安装更清晰"),
+                ChangelogEntry(type: .improvement, textKey: "优化批量重命名大批量文件时的预览响应"),
+                ChangelogEntry(type: .improvement, textKey: "优化剪贴板历史稳定性与流畅度"),
+                ChangelogEntry(type: .improvement, textKey: "优化快速搜索索引与大目录撤销性能")
+            ]
+        ),
+        ChangelogRelease(
             version: "1.14.4",
             date: "2026-12-13",
             items: [

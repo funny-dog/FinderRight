@@ -1133,6 +1133,13 @@
 "正在粘贴，请完成后再清空剪切队列" = "Paste is in progress. Please wait until it finishes before clearing the cut queue.";
 "清空剪切队列失败：%@" = "Failed to clear cut queue: %@";
 
+/* v1.14.5 更新日志 */
+"适配新版 macOS 27.3 系统权限界面：调整「完全磁盘访问」与「辅助功能」的跳转路径与引导步骤说明" = "Adapted to the redesigned macOS 27.3 privacy settings: updated deep links and step-by-step guidance for Full Disk Access and Accessibility";
+"固定 DMG 安装包窗口尺寸与图标居中排版，拖动安装更清晰" = "Fixed DMG installer window size and centered icon layout for cleaner drag-to-install";
+"优化批量重命名大批量文件时的预览响应" = "Improved Batch Rename preview responsiveness for large file selections";
+"优化剪贴板历史稳定性与流畅度" = "Improved Clipboard History stability and responsiveness";
+"优化快速搜索索引与大目录撤销性能" = "Improved Quick Search indexing and large-directory Undo performance";
+
 /* v1.14.4 更新日志 */
 "修复批量重命名与撤销的边缘异常：支持父子项同选、首尾相接及仅改大小写的安全撤销，失败回滚时绝不覆盖已有文件并明确提示恢复路径" = "Fixed edge cases in Batch Rename and Undo: safely handles parent-child selections, chained or case-only renames, never overwrites existing files on rollback, and clearly reports recovery paths on failure";
 "修复批量移动或复制到常用目录时，部分源文件不存在仍显示全部成功的问题" = "Fixed an issue where Move To / Copy To reported full success when some selected source files were missing";
