@@ -5,6 +5,8 @@ import FinderRightKit
 // MARK: - 权限与扩展 Tab
 
 struct PermissionsTab: View {
+    @ObservedObject private var guide = PermissionGuideController.shared
+
     var body: some View {
         FRPage(title: "权限与扩展", subtitle: "管理访达扩展与系统授权") {
             // 从下载目录直接打开时先提醒：这种运行方式会让扩展状态与唤醒行为都不正常
@@ -14,15 +16,15 @@ struct PermissionsTab: View {
 
             FRSection("扩展") {
                 FRCard {
-                    FinderExtensionView()
+                    FinderExtensionView(source: .settings)
                 }
             }
 
             FRSection("系统权限") {
                 FRCard {
-                    FullDiskAccessView()
+                    FullDiskAccessView(source: .settings)
                     FRDivider()
-                    AccessibilityView()
+                    AccessibilityView(source: .settings)
                 }
 
                 FRFootnote(Text("「完全磁盘访问」用于受保护目录；「辅助功能」用于免重启切换隐藏文件及快捷键。"))
@@ -37,6 +39,7 @@ struct PermissionsTab: View {
                     }
                     .buttonStyle(.frLink)
                     .padding(.trailing, 4)
+                    .accessibilityIdentifier("settings.permissions.reopenOnboarding")
                 }
             } content: {
                 FRCard {
@@ -44,15 +47,31 @@ struct PermissionsTab: View {
                         HStack(spacing: 8) {
                             Button("重启访达") { FinderRelauncher.relaunch() }
                                 .buttonStyle(.frSecondary)
+                                .accessibilityIdentifier("settings.permissions.relaunchFinder")
 
                             Button("扩展设置...") {
                                 FinderExtensionChecker.openSettings()
                             }
                             .buttonStyle(.frSecondary)
+                            .accessibilityIdentifier("settings.permissions.openExtensionSettings")
                         }
                     }
                 }
             }
+        }
+        .background {
+            if guide.activeSession?.showsFloatingCard == true {
+                Button("") {
+                    guide.dismissGuide()
+                }
+                .keyboardShortcut(.cancelAction)
+                .frame(width: 0, height: 0)
+                .opacity(0)
+                .accessibilityHidden(true)
+            }
+        }
+        .onDisappear {
+            guide.cancelIfSourceIsSettings()
         }
     }
 

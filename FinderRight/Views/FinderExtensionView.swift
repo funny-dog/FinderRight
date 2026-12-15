@@ -6,11 +6,19 @@ import FinderRightKit
 /// 访达扩展启用状态检测与引导
 ///
 /// 右键菜单全部由 FinderRightSync 扩展提供：扩展未启用时，FinderRight 在访达里完全不可见。
+/// 访达扩展保持独立启用路径，不展示拖 App 授权卡。
 struct FinderExtensionView: View {
 
-    @FRState private var enabled: Bool = FinderExtensionChecker.check()
+    var source: PermissionGuideSource = .settings
+    @ObservedObject private var guide = PermissionGuideController.shared
+    @FRState private var hostWindow: NSWindow?
+
+    private var enabled: Bool {
+        guide.grantedStates[.finderExtension] ?? false
+    }
 
     var body: some View {
+        let feedback = guide.statusFeedback(for: .finderExtension, source: source)
         PermissionBlock(
             title: "访达扩展",
             granted: enabled,
@@ -23,17 +31,22 @@ struct FinderExtensionView: View {
                 "1. 点击上方按钮，会跳转到系统设置的扩展管理",
                 "2. 在列表中找到 FinderRight",
                 "3. 打开 FinderRight 的访达扩展开关",
-                "4. 回到此处，状态会自动刷新",
+                "4. 启用后状态会自动刷新，也可点「重新检测」",
             ],
-            onOpen: FinderExtensionChecker.openSettings,
-            onRecheck: { enabled = FinderExtensionChecker.check() }
+            accessibilityScope: source.accessibilityScope(for: .finderExtension),
+            statusMessage: feedback?.message,
+            statusTone: feedback?.tone ?? .neutral,
+            onRevealApp: nil,
+            onOpen: { guide.startGuide(kind: .finderExtension, source: source, hostWindow: hostWindow) },
+            onRecheck: { guide.refreshStatus(for: .finderExtension, userInitiatedRecheck: true) }
         )
+        .background(PermissionHostWindowReader { hostWindow = $0 })
         .onAppear {
-            enabled = FinderExtensionChecker.check()
+            guide.refreshStatus(for: .finderExtension)
         }
         // 从系统设置启用后切回本 App 时自动刷新
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            enabled = FinderExtensionChecker.check()
+            guide.refreshStatus(for: .finderExtension)
         }
     }
 }

@@ -21,6 +21,8 @@ final class BatchRenameModel: ObservableObject {
     /// 超过该数量时自动切换为后台防抖计算，避免大批量重命名输入规则时阻塞主线程
     private static let asyncPreviewThreshold = 80
     private static let textDebounceInterval: TimeInterval = 0.06
+    /// 后台预览阶段有界预计算差异的条数上限；超出部分由 LazyVStack 按可见行惰性计算并缓存
+    private static let eagerDiffLimit = 120
 
     @Published var items: [URL] = [] {
         didSet {
@@ -48,6 +50,12 @@ final class BatchRenameModel: ObservableObject {
     @Published private(set) var problemCount: Int = 0
     @Published private(set) var isRuleInvalid: Bool = false
     @Published private(set) var isPreviewUpdating: Bool = false
+    @Published var expandedSourcePath: String? = nil
+
+    private struct DiffCacheKey: Hashable {
+        let oldName: String
+        let newName: String
+    }
 
     private let previewQueue = DispatchQueue(label: "com.finderright.app.batchRename.preview", qos: .userInitiated)
     private let stateLock = NSLock()
@@ -55,6 +63,8 @@ final class BatchRenameModel: ObservableObject {
     private var pendingPreviewWork: DispatchWorkItem?
     private var preparedItemsKey: [URL] = []
     private var preparedContext: BatchRename.PreparedContext?
+    /// 仅在主线程读写，按当前预览批次缓存已算过的差异，避免 SwiftUI 重绘重复计算整批
+    private var diffCache: [DiffCacheKey: BatchRenameNameDiff] = [:]
 
     deinit {
         cancelPendingPreview()
@@ -68,6 +78,24 @@ final class BatchRenameModel: ObservableObject {
         case .date: return .date(format: dateFormat, atStart: dateAtStart)
         case .letterCase: return .letterCase(letterCase)
         }
+    }
+
+    /// 返回有变化条目的字符级差异（仅计算并缓存确有变化的行，未变化行返回 nil）。
+    func diff(for entry: BatchRenameEntry) -> BatchRenameNameDiff? {
+        guard entry.isChanged else { return nil }
+        let oldName = entry.source.lastPathComponent
+        let key = DiffCacheKey(oldName: oldName, newName: entry.newName)
+        if let cached = diffCache[key] {
+            return cached
+        }
+        let computed = BatchRename.diff(oldName: oldName, newName: entry.newName)
+        diffCache[key] = computed
+        return computed
+    }
+
+    func toggleExpanded(for entry: BatchRenameEntry) {
+        let path = entry.source.path
+        expandedSourcePath = (expandedSourcePath == path) ? nil : path
     }
 
     func cancelPendingPreview() {
@@ -94,6 +122,7 @@ final class BatchRenameModel: ObservableObject {
         previewQueue.async { [weak self] in
             let freshPrepared = BatchRename.prepare(items: currentItems)
             let freshEntries = BatchRename.plan(prepared: freshPrepared, rule: currentRule) ?? []
+            let precomputedDiffs = Self.precomputeDiffs(for: freshEntries, limit: Self.eagerDiffLimit)
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 guard self.isCurrentGeneration(gen) else {
@@ -106,7 +135,7 @@ final class BatchRenameModel: ObservableObject {
                     self.preparedContext = freshPrepared
                 }
                 self.stateLock.unlock()
-                self.applyPreviewEntries(freshEntries, isRuleInvalid: currentRule.isInvalid)
+                self.applyPreviewEntries(freshEntries, isRuleInvalid: currentRule.isInvalid, precomputedDiffs: precomputedDiffs)
                 if self.problemCount == 0 && self.changedCount > 0 && freshEntries == displayedEntries {
                     completion(.apply(freshEntries))
                 } else {
@@ -148,7 +177,7 @@ final class BatchRenameModel: ObservableObject {
 
         let gen = bumpPreviewGeneration()
         guard !currentItems.isEmpty else {
-            applyPreviewEntries([], isRuleInvalid: invalid)
+            applyPreviewEntries([], isRuleInvalid: invalid, precomputedDiffs: [:])
             return
         }
 
@@ -156,7 +185,8 @@ final class BatchRenameModel: ObservableObject {
         if currentItems.count <= Self.asyncPreviewThreshold {
             let context = cachedOrPrepareContext(for: currentItems)
             let planned = BatchRename.plan(prepared: context, rule: currentRule) ?? []
-            applyPreviewEntries(planned, isRuleInvalid: invalid)
+            let precomputed = Self.precomputeDiffs(for: planned, limit: Self.eagerDiffLimit)
+            applyPreviewEntries(planned, isRuleInvalid: invalid, precomputedDiffs: precomputed)
             return
         }
 
@@ -174,9 +204,13 @@ final class BatchRenameModel: ObservableObject {
             ) else {
                 return
             }
+            let precomputed = Self.precomputeDiffs(for: planned, limit: Self.eagerDiffLimit) { [weak self] in
+                !(self?.isCurrentGeneration(gen) ?? false)
+            }
+            guard self.isCurrentGeneration(gen) else { return }
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.isCurrentGeneration(gen) else { return }
-                self.applyPreviewEntries(planned, isRuleInvalid: invalid)
+                self.applyPreviewEntries(planned, isRuleInvalid: invalid, precomputedDiffs: precomputed)
             }
         }
 
@@ -189,6 +223,26 @@ final class BatchRenameModel: ObservableObject {
         } else {
             previewQueue.asyncAfter(deadline: .now() + Self.textDebounceInterval, execute: work)
         }
+    }
+
+    private static func precomputeDiffs(
+        for entries: [BatchRenameEntry],
+        limit: Int,
+        isCancelled: () -> Bool = { false }
+    ) -> [DiffCacheKey: BatchRenameNameDiff] {
+        var result: [DiffCacheKey: BatchRenameNameDiff] = [:]
+        result.reserveCapacity(min(entries.count, limit))
+        var computed = 0
+        for entry in entries where entry.isChanged {
+            if isCancelled() || computed >= limit { break }
+            let oldName = entry.source.lastPathComponent
+            let key = DiffCacheKey(oldName: oldName, newName: entry.newName)
+            if result[key] == nil {
+                result[key] = BatchRename.diff(oldName: oldName, newName: entry.newName)
+                computed += 1
+            }
+        }
+        return result
     }
 
     private func cachedOrPrepareContext(for targetItems: [URL]) -> BatchRename.PreparedContext {
@@ -207,7 +261,11 @@ final class BatchRenameModel: ObservableObject {
         return prepared
     }
 
-    private func applyPreviewEntries(_ newEntries: [BatchRenameEntry], isRuleInvalid: Bool) {
+    private func applyPreviewEntries(
+        _ newEntries: [BatchRenameEntry],
+        isRuleInvalid: Bool,
+        precomputedDiffs: [DiffCacheKey: BatchRenameNameDiff]
+    ) {
         var changed = 0
         var problems = 0
         for entry in newEntries where entry.isChanged {
@@ -216,9 +274,14 @@ final class BatchRenameModel: ObservableObject {
                 problems += 1
             }
         }
+        self.diffCache = precomputedDiffs
         self.entries = newEntries
         self.changedCount = changed
         self.problemCount = problems
+        if let expanded = expandedSourcePath,
+           !newEntries.contains(where: { $0.source.path == expanded }) {
+            expandedSourcePath = nil
+        }
         if self.isRuleInvalid != isRuleInvalid {
             self.isRuleInvalid = isRuleInvalid
         }
@@ -245,12 +308,14 @@ struct BatchRenameView: View {
             FRSegmentedPicker(label: "改名规则", selection: $model.mode,
                               options: BatchRenameModel.Mode.allCases.map { ($0, $0.title) })
                 .padding(.top, 14)
+                .accessibilityIdentifier("batchRename.mode")
 
             ruleFields.padding(.top, 10)
 
             if model.isRuleInvalid {
                 Label(L("正则表达式不合法"), systemImage: "exclamationmark.triangle.fill")
                     .font(.system(size: 12)).foregroundColor(FRTheme.warnText).padding(.top, 8)
+                    .accessibilityIdentifier("batchRename.invalidRule")
             }
 
             HStack {
@@ -259,10 +324,12 @@ struct BatchRenameView: View {
                     ProgressView()
                         .controlSize(.small)
                         .scaleEffect(0.7)
+                        .accessibilityHidden(true)
                 }
                 Spacer()
                 FRChip(text: Text(verbatim: String(format: L("%d 项将改名"), changedCount)),
                        kind: changedCount == 0 ? .neutral : .accent)
+                    .accessibilityIdentifier("batchRename.previewCount")
             }
             .padding(.top, 16).padding(.bottom, 6)
 
@@ -271,10 +338,18 @@ struct BatchRenameView: View {
                     LazyVStack(spacing: 0) {
                         ForEach(entries.indices, id: \.self) { index in
                             if index > 0 { FRDivider() }
-                            row(entries[index])
+                            let entry = entries[index]
+                            BatchRenamePreviewRow(
+                                entry: entry,
+                                diff: model.diff(for: entry),
+                                isExpanded: model.expandedSourcePath == entry.source.path,
+                                problemText: entry.problem.map(Self.text(for:)),
+                                onToggleExpand: { model.toggleExpanded(for: entry) }
+                            )
                         }
                     }
                 }
+                .accessibilityIdentifier("batchRename.list")
             }
             .frame(minHeight: 150)
 
@@ -282,13 +357,16 @@ struct BatchRenameView: View {
                 if problems > 0 {
                     Label(String(format: L("%d 项有问题，请调整规则"), problems), systemImage: "exclamationmark.triangle.fill")
                         .font(.system(size: 12)).foregroundColor(FRTheme.warnText)
+                        .accessibilityIdentifier("batchRename.problemBanner")
                 }
                 Spacer(minLength: 0)
                 Button(L("取消"), action: onCancel)
                     .buttonStyle(.frSecondary).keyboardShortcut(.cancelAction)
+                    .accessibilityIdentifier("batchRename.cancel")
                 Button(L("重命名"), action: onApply)
                     .buttonStyle(.frPrimary).keyboardShortcut(.defaultAction)
                     .disabled(problems > 0 || changedCount == 0 || model.isApplying || model.isPreviewUpdating)
+                    .accessibilityIdentifier("batchRename.apply")
             }
             .padding(.top, 14)
         }
@@ -302,6 +380,7 @@ struct BatchRenameView: View {
     private var header: some View {
         HStack(spacing: 10) {
             FRIconChip(systemName: "pencil.line", size: 28)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text(L("批量重命名")).font(.system(size: 14, weight: .semibold))
                 Text(verbatim: String(format: L("已选 %d 项"), model.items.count))
@@ -352,35 +431,181 @@ struct BatchRenameView: View {
         }
     }
 
-    private func row(_ entry: BatchRenameEntry) -> some View {
-        HStack(spacing: 10) {
-            Text(verbatim: entry.source.lastPathComponent)
-                .foregroundColor(entry.isChanged ? FRTheme.mute : FRTheme.text)
-                .lineLimit(1).truncationMode(.middle)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            if entry.isChanged {
-                Image(systemName: "arrow.right").font(.system(size: 10, weight: .semibold))
-                    .foregroundColor(FRTheme.mute).accessibilityHidden(true)
-                Text(verbatim: entry.newName)
-                    .fontWeight(.medium)
-                    .foregroundColor(entry.problem == nil ? FRTheme.okText : FRTheme.warnText)
-                    .lineLimit(1).truncationMode(.middle)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if let problem = entry.problem {
-                    FRChip(text: Text(verbatim: Self.text(for: problem)), kind: .warn)
-                }
-            }
-        }
-        .font(.system(size: 12.5))
-        .padding(.horizontal, 12).padding(.vertical, 7)
-    }
-
     private static func text(for problem: BatchRenameEntry.Problem) -> String {
         switch problem {
         case .invalidName: return L("名称不合法")
         case .duplicate: return L("名称重复")
         case .exists: return L("已存在同名项目")
         }
+    }
+}
+
+// MARK: - 预览行与字符级 Diff 渲染
+
+private struct BatchRenamePreviewRow: View {
+    let entry: BatchRenameEntry
+    let diff: BatchRenameNameDiff?
+    let isExpanded: Bool
+    let problemText: String?
+    let onToggleExpand: () -> Void
+
+    private var oldName: String { entry.source.lastPathComponent }
+    private var rowStableHash: String { QuickSearchActionCatalog.stableHash(entry.source.path) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button(action: onToggleExpand) {
+                HStack(spacing: 10) {
+                    if entry.isChanged, let diff {
+                        Text(Self.attributedOldName(diff.oldSegments))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                        Image(systemName: "arrow.right")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundColor(FRTheme.mute)
+                            .accessibilityHidden(true)
+
+                        Text(Self.attributedNewName(diff.newSegments, hasProblem: entry.problem != nil))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                        if let problemText {
+                            FRChip(text: Text(verbatim: problemText), kind: .warn)
+                                .fixedSize()
+                        }
+                    } else {
+                        Text(verbatim: oldName)
+                            .foregroundColor(FRTheme.text)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(tooltipText)
+            .accessibilityElement(children: .ignore)
+            .accessibilityIdentifier("batchRename.row.\(rowStableHash)")
+            .accessibilityLabel(Text(verbatim: accessibilityLabelText))
+            .accessibilityValue(Text(verbatim: accessibilityValueText))
+            .accessibilityHint(Text(entry.isChanged ? "按空格或点击展开完整前后名称" : "未变化，按空格或点击查看完整名称"))
+
+            if isExpanded {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(L("原名"))
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundColor(FRTheme.mute)
+                            .frame(width: 32, alignment: .leading)
+                        if let diff {
+                            Text(Self.attributedOldName(diff.oldSegments))
+                                .font(.system(size: 12))
+                                .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
+                        } else {
+                            Text(verbatim: oldName)
+                                .font(.system(size: 12))
+                                .foregroundColor(FRTheme.text)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
+                        }
+                    }
+
+                    if entry.isChanged, let diff {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text(L("新名"))
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundColor(FRTheme.mute)
+                                .frame(width: 32, alignment: .leading)
+                            Text(Self.attributedNewName(diff.newSegments, hasProblem: entry.problem != nil))
+                                .font(.system(size: 12))
+                                .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
+                        }
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(FRTheme.field))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(FRTheme.fieldBorder, lineWidth: 1)
+                )
+                .accessibilityIdentifier("batchRename.detail.\(rowStableHash)")
+            }
+        }
+        .font(.system(size: 12.5))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+    }
+
+    private var tooltipText: String {
+        if entry.isChanged {
+            if let problemText {
+                return "\(oldName) → \(entry.newName) (\(problemText))"
+            }
+            return "\(oldName) → \(entry.newName)"
+        }
+        return oldName
+    }
+
+    private var accessibilityLabelText: String {
+        if entry.isChanged {
+            return String(format: L("原名 %@，改为 %@"), oldName, entry.newName)
+        }
+        return String(format: L("原名 %@，未变化"), oldName)
+    }
+
+    private var accessibilityValueText: String {
+        if let problemText {
+            return String(format: L("冲突：%@"), problemText)
+        }
+        return entry.isChanged ? L("将改名") : L("未变化")
+    }
+
+    private static func attributedOldName(_ segments: [BatchRenameDiffSegment]) -> AttributedString {
+        var result = AttributedString()
+        for segment in segments {
+            var part = AttributedString(segment.text)
+            switch segment.kind {
+            case .unchanged:
+                part.foregroundColor = FRTheme.mute
+            case .removed:
+                part.foregroundColor = FRTheme.danger
+                part.backgroundColor = FRTheme.danger.opacity(0.14)
+                part.strikethroughStyle = .single
+                part.font = .system(size: 12.5, weight: .medium)
+            case .added:
+                part.foregroundColor = FRTheme.mute
+            }
+            result.append(part)
+        }
+        return result
+    }
+
+    private static func attributedNewName(_ segments: [BatchRenameDiffSegment], hasProblem: Bool) -> AttributedString {
+        var result = AttributedString()
+        for segment in segments {
+            var part = AttributedString(segment.text)
+            switch segment.kind {
+            case .unchanged:
+                part.foregroundColor = hasProblem ? FRTheme.warnText.opacity(0.8) : FRTheme.text
+            case .added:
+                part.foregroundColor = hasProblem ? FRTheme.warnText : FRTheme.okText
+                part.backgroundColor = hasProblem ? FRTheme.warnBackground : FRTheme.okBackground
+                part.underlineStyle = .single
+                part.font = .system(size: 12.5, weight: .semibold)
+            case .removed:
+                part.foregroundColor = FRTheme.mute
+            }
+            result.append(part)
+        }
+        return result
     }
 }
 
@@ -398,6 +623,7 @@ final class BatchRenameController: NSObject, NSWindowDelegate {
             contentRect: NSRect(x: 0, y: 0, width: 560, height: 480),
             minSize: CGSize(width: 520, height: 440), autosaveKey: "batchRename")
         window.title = L("批量重命名")
+        window.setAccessibilityIdentifier("batchRename.panel")
         window.delegate = self
         window.contentView = NSHostingView(rootView: BatchRenameView(
             model: model,
@@ -467,6 +693,7 @@ private struct BatchRenameTogglePill: View {
         .onHover { isHovering = $0 }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isOn)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isHovering)
+        .accessibilityIdentifier("batchRename.regex")
         .accessibilityLabel(Text(L("正则")))
         .accessibilityAddTraits(isOn ? .isSelected : [])
     }

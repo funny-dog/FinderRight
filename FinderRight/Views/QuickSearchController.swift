@@ -8,6 +8,8 @@ import FinderRightKit
 final class QuickSearchPanel: NSPanel {
     var onCommandEnter: (() -> Void)?
     var onCommandCopy: (() -> Void)?
+    var onCommandActions: (() -> Void)?
+    var onCloseWindow: (() -> Void)?
     var onMoveUp: (() -> Void)?
     var onMoveDown: (() -> Void)?
     var onCancel: (() -> Void)?
@@ -37,34 +39,42 @@ final class QuickSearchPanel: NSPanel {
     private func handleShortcutEvent(_ event: NSEvent) -> Bool {
         let textView = firstResponder as? NSTextView
         let hasMarked = textView?.hasMarkedText() == true
+        // 中文输入法拼写选词时，所有快捷键都交给输入法
         guard !hasMarked else { return false }
 
         let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
-        // ⌘↩：直接打开选中文件或目录
+        let lowerChar = event.charactersIgnoringModifiers?.lowercased()
+
+        // ⌘K：在搜索层针对当前选中项进入动作层
+        if mods == .command && (event.keyCode == 40 || lowerChar == "k") {
+            onCommandActions?()
+            return true
+        }
+        // ⌘↩：搜索层直接打开选中文件或目录（动作层不穿透执行）
         if (event.keyCode == 36 || event.keyCode == 76) && mods == .command {
             onCommandEnter?()
             return true
         }
         // ⌘C：输入框无选区时复制选中结果路径；有选区时保留默认文本复制
-        if event.keyCode == 8 && mods == .command {
+        if (event.keyCode == 8 || lowerChar == "c") && mods == .command {
             let selectionLength = textView?.selectedRange().length ?? 0
             if selectionLength == 0 {
                 onCommandCopy?()
                 return true
             }
         }
-        // ⌘W：关闭快速搜索面板并交还焦点
-        if event.keyCode == 13 && mods == .command {
-            onCancel?()
+        // ⌘W：无论处于哪一层，直接关闭快速搜索面板并交还焦点
+        if (event.keyCode == 13 || lowerChar == "w") && mods == .command {
+            onCloseWindow?()
             return true
         }
-        // ⌃P / ⌃N 上下移动候选
+        // ⌃P / ⌃N 上下移动当前层候选
         if mods == .control {
-            if event.charactersIgnoringModifiers == "n" {
+            if lowerChar == "n" {
                 onMoveDown?()
                 return true
             }
-            if event.charactersIgnoringModifiers == "p" {
+            if lowerChar == "p" {
                 onMoveUp?()
                 return true
             }
@@ -79,7 +89,7 @@ final class QuickSearchPanel: NSPanel {
 
 // MARK: - 快速搜索控制器
 
-/// 管理「快速搜索」浮动面板的展示、焦点交接、防闪烁激活策略与可中断并行查询。
+/// 管理「快速搜索」浮动面板的展示、焦点交接、三层导航（搜索 / 动作 / 选项）与可中断并行查询。
 final class QuickSearchController: NSObject, NSWindowDelegate {
 
     static let panelWidth: CGFloat = 520
@@ -88,8 +98,9 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
     static let topPadding: CGFloat = 6
     static let bottomPadding: CGFloat = 16
     static let headerHeight: CGFloat = 24
+    static let targetBannerHeight: CGFloat = 28
     static let inputHeight: CGFloat = 34
-    static let errorBannerHeight: CGFloat = 18
+    static let statusBannerHeight: CGFloat = 20
     static let rowHeight: CGFloat = 44
     static let maxVisibleRows: Int = 7
     static let emptyBodyHeight: CGFloat = 92
@@ -102,18 +113,37 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
         return CGFloat(visible) * rowHeight + CGFloat(max(0, visible - 1))
     }
 
+    private struct SavedSearchState {
+        let query: String
+        let mode: QuickSearchMode
+        let items: [QuickSearchResultItem]
+        let selectedId: String?
+    }
+
     private let viewModel: QuickSearchViewModel
     private let panel: QuickSearchPanel
     private let indexService: FileSearchIndexService
     private let config: SharedConfig
     private let homePath: String
+    private let actionExecutor: QuickSearchActionExecutor
     private let searchQueue = DispatchQueue(label: "com.finderright.app.quickSearch.query", qos: .userInteractive)
     private var cachedFavorites: [String] = []
+
+    /// 本次呼出对应的访达上下文与轮次（与 ⌘K 结果锁定彼此独立）
+    private var finderContext: QuickSearchActionContext
+    private var currentLaunchRound: UInt64
+
+    /// 动作层状态与并发防串台代次
+    private var savedSearchState: SavedSearchState?
+    private var allAvailableActions: [QuickSearchAvailableAction] = []
+    private var actionSessionToken: UInt64 = 0
+    private var lastSubmittedActionId: String?
 
     private enum PendingSubmitAction {
         case reveal
         case open
         case copyPath
+        case openActions
     }
 
     private let generationLock = NSLock()
@@ -133,18 +163,25 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
     init(
         initialPath: String = "",
         failure: String? = nil,
+        finderContext: QuickSearchActionContext = .none,
+        launchRound: UInt64 = 0,
         indexService: FileSearchIndexService = .shared,
         config: SharedConfig = .shared,
+        actionExecutor: QuickSearchActionExecutor = QuickSearchActionExecutor(),
         onClose: (() -> Void)? = nil
     ) {
+        self.finderContext = finderContext
+        self.currentLaunchRound = launchRound
         self.indexService = indexService
         self.config = config
+        self.actionExecutor = actionExecutor
         self.homePath = IPCBridge.realUserHomeDirectory.path
         self.onClose = onClose
         self.viewModel = QuickSearchViewModel(
             initialQuery: initialPath,
             errorMessage: failure,
             isPinned: false,
+            homePath: self.homePath,
             indexService: indexService
         )
         self.panel = QuickSearchPanel(
@@ -164,10 +201,16 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
         configurePanel()
         refreshFavoritesCache()
         bindIndexUpdates()
-        runSearch(for: initialPath, immediate: true)
+        bindOperationNotifications()
+        if let filter = QuickSearchActionQuery.filterText(from: initialPath) {
+            enterFinderActions(initialFilter: filter)
+        } else {
+            runSearch(for: initialPath, immediate: true)
+        }
     }
 
     deinit {
+        NotificationCenter.default.removeObserver(self)
         focusRetryTimer?.invalidate()
         focusRetryTimer = nil
         pendingSearchWork?.cancel()
@@ -188,13 +231,21 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
         panel.becomesKeyOnlyIfNeeded = false
         panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.setAccessibilityIdentifier("quickSearch.panel")
+        panel.setAccessibilityTitle(NSLocalizedString("快速搜索", comment: ""))
         panel.delegate = self
 
         panel.onCommandEnter = { [weak self] in
-            self?.submitCurrentSelection(openDirectly: true)
+            self?.handleCommandEnter()
         }
         panel.onCommandCopy = { [weak self] in
-            self?.copyCurrentSelectionPath()
+            self?.handleCommandCopy()
+        }
+        panel.onCommandActions = { [weak self] in
+            self?.openActionsForCurrentSelection()
+        }
+        panel.onCloseWindow = { [weak self] in
+            self?.close(restoreFocus: true)
         }
         panel.onMoveUp = { [weak self] in
             self?.moveSelection(delta: -1)
@@ -203,16 +254,16 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
             self?.moveSelection(delta: 1)
         }
         panel.onCancel = { [weak self] in
-            self?.close(restoreFocus: true)
+            self?.handleCancelKey()
         }
 
         let rootView = QuickSearchView(
             viewModel: viewModel,
-            onQueryChange: { [weak self] query in
-                self?.runSearch(for: query, immediate: false)
+            onInputChange: { [weak self] text in
+                self?.handleInputChange(text)
             },
-            onSubmit: { [weak self] openDirectly in
-                self?.submitCurrentSelection(openDirectly: openDirectly)
+            onSubmit: { [weak self] isCommand in
+                self?.handleSubmit(isCommand: isCommand)
             },
             onMoveSelection: { [weak self] delta in
                 self?.moveSelection(delta: delta)
@@ -226,11 +277,26 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
             onCopyPath: { [weak self] item in
                 self?.copyPath(item)
             },
+            onOpenActionsForItem: { [weak self] item in
+                self?.enterActions(for: item)
+            },
+            onOpenActionsForCurrentSelection: { [weak self] in
+                self?.openActionsForCurrentSelection()
+            },
+            onActivateAction: { [weak self] action in
+                self?.activateAction(action)
+            },
+            onActivateOption: { [weak self] option in
+                self?.activateOption(option)
+            },
+            onNavigateBack: { [weak self] in
+                self?.navigateBackOneLayer()
+            },
             onTabComplete: { [weak self] in
                 self?.handleTabCompletion()
             },
             onCancel: { [weak self] in
-                self?.close(restoreFocus: true)
+                self?.handleCancelKey()
             },
             onEnableIndex: { [weak self] in
                 self?.indexService.setEnabled(true)
@@ -263,7 +329,8 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
                 guard let self else { return }
                 self.viewModel.isIndexEnabled = enabled
                 self.updatePanelHeight(anchorTop: true)
-                if self.viewModel.mode == .files {
+                // 动作层与选项层不受文件索引变化冲刷
+                if self.viewModel.layer == .search && self.viewModel.mode == .files {
                     self.runSearch(for: self.viewModel.query, immediate: true)
                 }
             }
@@ -285,7 +352,7 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
             .dropFirst()
             .debounce(for: .milliseconds(250), scheduler: DispatchQueue.main)
             .sink { [weak self] _ in
-                guard let self, self.viewModel.mode == .files else { return }
+                guard let self, self.viewModel.layer == .search, self.viewModel.mode == .files else { return }
                 self.runSearch(for: self.viewModel.query, immediate: true)
             }
             .store(in: &cancellables)
@@ -309,7 +376,63 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
             .store(in: &cancellables)
     }
 
-    // MARK: - 展示与复用
+    private func bindOperationNotifications() {
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleOperationFinished(_:)),
+            name: RecentOperations.didFinishNotification,
+            object: nil
+        )
+    }
+
+    @objc private func handleOperationFinished(_ notification: Notification) {
+        guard !isClosing, viewModel.isPinned, viewModel.layer != .search,
+              let record = notification.object as? OperationRecord,
+              let actionId = lastSubmittedActionId,
+              matchesSubmittedAction(actionId: actionId, recordKind: record.kind) else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.isClosing, self.viewModel.isPinned, self.viewModel.layer != .search else { return }
+            if record.cancelled {
+                self.viewModel.statusBanner = QuickSearchStatus(
+                    kind: .info,
+                    message: NSLocalizedString("操作已取消", comment: "")
+                )
+            } else if record.succeeded {
+                self.viewModel.statusBanner = QuickSearchStatus(
+                    kind: .succeeded,
+                    message: String(format: NSLocalizedString("已完成：%@", comment: ""),
+                                    OperationHistoryPresentation.actionTitle(record.kind))
+                )
+            } else {
+                let failureText = OperationHistoryPresentation.failureSummary(record)
+                let prefix = record.results.isEmpty
+                    ? NSLocalizedString("操作失败：", comment: "")
+                    : NSLocalizedString("部分失败：", comment: "")
+                self.viewModel.statusBanner = QuickSearchStatus(kind: .failed, message: prefix + failureText)
+                self.viewModel.errorMessage = prefix + failureText
+            }
+            self.updatePanelHeight(anchorTop: true)
+            self.refreshCurrentActionLayerPreservingStatus()
+        }
+    }
+
+    private func matchesSubmittedAction(actionId: String, recordKind: OperationRecord.Kind) -> Bool {
+        switch (actionId, recordKind) {
+        case (QuickSearchActionID.compressZip, .compress),
+             (QuickSearchActionID.decompress, .decompress),
+             (QuickSearchActionID.moveTo, .move),
+             (QuickSearchActionID.copyTo, .copy),
+             (QuickSearchActionID.convertImage, .convertImage),
+             (QuickSearchActionID.scaleImage, .scaleImage),
+             (QuickSearchActionID.newFile, .createFile),
+             (QuickSearchActionID.undo, .undo):
+            return true
+        default:
+            return false
+        }
+    }
+
+    // MARK: - 展示、复用与上下文更新
 
     func show() {
         indexService.refreshPermissionStatus()
@@ -320,19 +443,95 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
         scheduleFocusRetry()
     }
 
-    func bringToFront(initialPath: String? = nil, failure: String? = nil) {
+    func bringToFront(
+        initialPath: String? = nil,
+        failure: String? = nil,
+        finderContext: QuickSearchActionContext? = nil,
+        launchRound: UInt64? = nil
+    ) {
         refreshFavoritesCache()
+        let currentPID = NSRunningApplication.current.processIdentifier
+        if let frontmost = NSWorkspace.shared.frontmostApplication,
+           frontmost.processIdentifier != currentPID {
+            previousApp = frontmost
+        }
+
+        // 新一轮呼出：清除旧上下文与旧动作层，避免串目标
+        if let finderContext {
+            self.finderContext = finderContext
+            if let launchRound {
+                self.currentLaunchRound = launchRound
+            }
+            if viewModel.layer != .search {
+                resetToSearchRoot(clearQuery: true)
+            }
+        }
+
         if let initialPath, !initialPath.isEmpty {
-            viewModel.query = initialPath
-            runSearch(for: initialPath, immediate: true)
+            if let filter = QuickSearchActionQuery.filterText(from: initialPath) {
+                enterFinderActions(initialFilter: filter)
+            } else {
+                if viewModel.layer != .search {
+                    resetToSearchRoot(clearQuery: false)
+                }
+                viewModel.query = initialPath
+                runSearch(for: initialPath, immediate: true)
+            }
         }
         if let failure {
             viewModel.errorMessage = failure
+            viewModel.statusBanner = QuickSearchStatus(kind: .failed, message: failure)
             updatePanelHeight(anchorTop: true)
         }
         viewModel.focusToken += 1
         panel.makeKeyAndOrderFront(nil)
         scheduleFocusRetry()
+    }
+
+    /// 后台解析完大批量访达选区后回调：仅当轮次一致时更新；绝不覆盖 ⌘K 锁定的搜索结果目标。
+    func updateFinderContext(_ context: QuickSearchActionContext, forRound round: UInt64) {
+        guard !isClosing, round == currentLaunchRound else { return }
+        finderContext = context
+        guard viewModel.layer != .search, viewModel.actionEntry == .finderPrefix else { return }
+        viewModel.activeContext = context
+        if context.isResolving {
+            viewModel.statusBanner = QuickSearchStatus(kind: .resolving, message: NSLocalizedString("正在读取访达目标…", comment: ""))
+            allAvailableActions = []
+            viewModel.filteredActions = []
+            viewModel.selectedActionId = nil
+            updatePanelHeight(anchorTop: true)
+        } else {
+            if viewModel.statusBanner?.kind == .resolving {
+                viewModel.statusBanner = nil
+            }
+            loadActions(for: context, preservingFilter: viewModel.actionQuery, preservingSelection: viewModel.selectedActionId)
+        }
+    }
+
+    private func resetToSearchRoot(clearQuery: Bool) {
+        actionSessionToken &+= 1
+        lastSubmittedActionId = nil
+        savedSearchState = nil
+        allAvailableActions = []
+        viewModel.layer = .search
+        viewModel.actionEntry = nil
+        viewModel.activeContext = .none
+        viewModel.actionQuery = ""
+        viewModel.filteredActions = []
+        viewModel.selectedActionId = nil
+        viewModel.activeOptionAction = nil
+        viewModel.optionQuery = ""
+        viewModel.filteredOptions = []
+        viewModel.selectedOptionId = nil
+        viewModel.isLoadingActions = false
+        viewModel.isExecutingAction = false
+        viewModel.statusBanner = nil
+        viewModel.errorMessage = nil
+        if clearQuery {
+            viewModel.query = ""
+            runSearch(for: "", immediate: true)
+        }
+        updatePanelHeight(anchorTop: true)
     }
 
     private func refreshFavoritesCache() {
@@ -357,20 +556,25 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
     }
 
     private func desiredPanelHeight() -> CGFloat {
-        var contentHeight = Self.topPadding
-            + Self.headerHeight
-            + 12 + Self.inputHeight
-        if let err = viewModel.errorMessage, !err.isEmpty {
-            contentHeight += 8 + Self.errorBannerHeight
+        var contentHeight = Self.topPadding + Self.headerHeight
+        if viewModel.layer != .search {
+            contentHeight += 8 + Self.targetBannerHeight
         }
+        contentHeight += 12 + Self.inputHeight
+        if viewModel.visibleStatusBanner != nil {
+            contentHeight += 8 + Self.statusBannerHeight
+        }
+        let count = viewModel.activeRowCount
         let cardBodyHeight: CGFloat
-        if viewModel.items.isEmpty {
-            cardBodyHeight = viewModel.showsHiddenDirsHint ? Self.emptyBodyWithHintHeight : Self.emptyBodyHeight
+        if count == 0 {
+            cardBodyHeight = (viewModel.layer == .search && viewModel.showsHiddenDirsHint)
+                ? Self.emptyBodyWithHintHeight
+                : Self.emptyBodyHeight
         } else {
-            cardBodyHeight = Self.resultsListHeight(itemCount: viewModel.items.count)
+            cardBodyHeight = Self.resultsListHeight(itemCount: count)
         }
         contentHeight += 10 + cardBodyHeight
-        if viewModel.showsFullDiskWarning {
+        if viewModel.layer == .search && viewModel.showsFullDiskWarning {
             contentHeight += 8 + Self.fdaBannerHeight
         }
         contentHeight += 14 + Self.footerHeight + Self.bottomPadding
@@ -437,12 +641,9 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
         guard !isClosing else { return }
         isClosing = true
 
-        generationLock.lock()
-        latestQueryGeneration &+= 1
-        pendingSearchWork?.cancel()
-        pendingSearchWork = nil
-        generationLock.unlock()
-        pendingSubmit = nil
+        NotificationCenter.default.removeObserver(self)
+        actionSessionToken &+= 1
+        cancelPendingSearchAndSubmit()
 
         focusRetryTimer?.invalidate()
         focusRetryTimer = nil
@@ -451,6 +652,8 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
         panel.delegate = nil
         panel.onCommandEnter = nil
         panel.onCommandCopy = nil
+        panel.onCommandActions = nil
+        panel.onCloseWindow = nil
         panel.onMoveUp = nil
         panel.onMoveDown = nil
         panel.onCancel = nil
@@ -471,6 +674,440 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
         let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
         if frontPID == currentPID || frontPID == previousApp.processIdentifier {
             previousApp.activate(options: [.activateIgnoringOtherApps])
+        }
+    }
+
+    // MARK: - 统一输入与键盘路由
+
+    private func cancelPendingSearchAndSubmit() {
+        generationLock.lock()
+        latestQueryGeneration &+= 1
+        pendingSearchWork?.cancel()
+        pendingSearchWork = nil
+        generationLock.unlock()
+        pendingSubmit = nil
+    }
+
+    private func handleInputChange(_ rawValue: String) {
+        switch viewModel.layer {
+        case .search:
+            if let filter = QuickSearchActionQuery.filterText(from: rawValue) {
+                enterFinderActions(initialFilter: filter)
+                return
+            }
+            viewModel.query = rawValue
+            viewModel.errorMessage = nil
+            if viewModel.statusBanner?.kind == .failed || viewModel.statusBanner?.kind == .info {
+                viewModel.statusBanner = nil
+            }
+            runSearch(for: rawValue, immediate: false)
+
+        case .actions:
+            viewModel.actionQuery = rawValue
+            clearTransientErrorOnFilterEdit()
+            applyActionFilter(preservingSelection: viewModel.selectedActionId)
+
+        case .options:
+            viewModel.optionQuery = rawValue
+            clearTransientErrorOnFilterEdit()
+            applyOptionFilter(preservingSelection: viewModel.selectedOptionId)
+        }
+    }
+
+    private func clearTransientErrorOnFilterEdit() {
+        viewModel.errorMessage = nil
+        if viewModel.statusBanner?.kind == .failed {
+            viewModel.statusBanner = nil
+        }
+    }
+
+    private func handleSubmit(isCommand: Bool) {
+        switch viewModel.layer {
+        case .search:
+            submitCurrentSelection(openDirectly: isCommand)
+        case .actions:
+            // 动作层按 ↩ 或 ⌘↩ 绝不穿透执行底层搜索结果
+            guard !viewModel.isExecutingAction, !viewModel.activeContext.isResolving,
+                  let action = viewModel.selectedAction else { return }
+            activateAction(action)
+        case .options:
+            guard !viewModel.isExecutingAction, !viewModel.activeContext.isResolving,
+                  let option = viewModel.selectedOption else { return }
+            activateOption(option)
+        }
+    }
+
+    private func handleCommandEnter() {
+        guard viewModel.layer == .search else { return }
+        submitCurrentSelection(openDirectly: true)
+    }
+
+    private func handleCommandCopy() {
+        guard viewModel.layer == .search else { return }
+        copyCurrentSelectionPath()
+    }
+
+    private func handleCancelKey() {
+        if viewModel.layer == .search {
+            close(restoreFocus: true)
+        } else {
+            navigateBackOneLayer()
+        }
+    }
+
+    private func navigateBackOneLayer() {
+        switch viewModel.layer {
+        case .search:
+            break
+        case .options:
+            viewModel.layer = .actions
+            viewModel.activeOptionAction = nil
+            viewModel.optionQuery = ""
+            viewModel.filteredOptions = []
+            viewModel.selectedOptionId = nil
+            viewModel.errorMessage = nil
+            if viewModel.statusBanner?.kind == .failed {
+                viewModel.statusBanner = nil
+            }
+            viewModel.scrollRestoreToken += 1
+            viewModel.focusToken += 1
+            updatePanelHeight(anchorTop: true)
+
+        case .actions:
+            let previousEntry = viewModel.actionEntry
+            let restored = savedSearchState
+            actionSessionToken &+= 1
+            savedSearchState = nil
+            allAvailableActions = []
+            viewModel.layer = .search
+            viewModel.actionEntry = nil
+            viewModel.activeContext = .none
+            viewModel.actionQuery = ""
+            viewModel.filteredActions = []
+            viewModel.selectedActionId = nil
+            viewModel.activeOptionAction = nil
+            viewModel.optionQuery = ""
+            viewModel.filteredOptions = []
+            viewModel.selectedOptionId = nil
+            viewModel.isLoadingActions = false
+            viewModel.isExecutingAction = false
+            viewModel.errorMessage = nil
+            viewModel.statusBanner = nil
+
+            if let restored {
+                viewModel.query = restored.query
+                viewModel.mode = restored.mode
+                viewModel.items = restored.items
+                viewModel.selectedId = restored.selectedId
+            } else {
+                viewModel.query = ""
+                runSearch(for: "", immediate: true)
+            }
+
+            // 若从搜索结果入口返回且原目标在磁盘上已消失，明确提示，不自动选中相邻项执行
+            if case .resultItem(let item)? = previousEntry,
+               !FileManager.default.fileExists(atPath: item.path) {
+                viewModel.statusBanner = QuickSearchStatus(
+                    kind: .info,
+                    message: String(format: NSLocalizedString("原目标「%@」已移动或不存在", comment: ""), item.name)
+                )
+            }
+
+            viewModel.scrollRestoreToken += 1
+            viewModel.focusToken += 1
+            updatePanelHeight(anchorTop: true)
+        }
+    }
+
+    // MARK: - 动作层与选项层
+
+    private func enterFinderActions(initialFilter: String) {
+        cancelPendingSearchAndSubmit()
+        savedSearchState = SavedSearchState(
+            query: viewModel.query.hasPrefix(">") ? "" : viewModel.query,
+            mode: viewModel.mode,
+            items: viewModel.items,
+            selectedId: viewModel.selectedId
+        )
+        viewModel.layer = .actions
+        viewModel.actionEntry = .finderPrefix
+        viewModel.activeContext = finderContext
+        viewModel.actionQuery = initialFilter
+        viewModel.activeOptionAction = nil
+        viewModel.optionQuery = ""
+        viewModel.filteredOptions = []
+        viewModel.selectedOptionId = nil
+        viewModel.errorMessage = nil
+        viewModel.isExecutingAction = false
+
+        if finderContext.isResolving {
+            allAvailableActions = []
+            viewModel.filteredActions = []
+            viewModel.selectedActionId = nil
+            viewModel.isLoadingActions = true
+            viewModel.statusBanner = QuickSearchStatus(
+                kind: .resolving,
+                message: NSLocalizedString("正在读取访达目标…", comment: "")
+            )
+            updatePanelHeight(anchorTop: true)
+        } else {
+            viewModel.statusBanner = nil
+            loadActions(for: finderContext, preservingFilter: initialFilter, preservingSelection: nil)
+        }
+        viewModel.focusToken += 1
+    }
+
+    func openActionsForCurrentSelection() {
+        guard viewModel.layer == .search else { return }
+        let latestGen = currentQueryGeneration()
+        if appliedQueryGeneration == latestGen {
+            pendingSubmit = nil
+            guard let item = viewModel.selectedItem else { return }
+            enterActions(for: item)
+            return
+        }
+        // 快速换词后立刻按 ⌘K：等待该代次结果就绪后再进入，避免错绑旧行
+        let targetGen = hasPendingDebouncedSearch()
+            ? runSearch(for: viewModel.query, immediate: true)
+            : latestGen
+        pendingSubmit = (targetGen, .openActions)
+    }
+
+    func enterActions(for item: QuickSearchResultItem) {
+        cancelPendingSearchAndSubmit()
+        // 保存原搜索状态（右键非高亮行时保留原本高亮的 selectedId，动作层绑定被点行）
+        savedSearchState = SavedSearchState(
+            query: viewModel.query,
+            mode: viewModel.mode,
+            items: viewModel.items,
+            selectedId: viewModel.selectedId
+        )
+        let url = URL(fileURLWithPath: item.path, isDirectory: item.isDirectory)
+        actionSessionToken &+= 1
+        let token = actionSessionToken
+
+        viewModel.layer = .actions
+        viewModel.actionEntry = .resultItem(item)
+        viewModel.actionQuery = ""
+        viewModel.activeOptionAction = nil
+        viewModel.optionQuery = ""
+        viewModel.filteredOptions = []
+        viewModel.selectedOptionId = nil
+        viewModel.errorMessage = nil
+        viewModel.statusBanner = nil
+        viewModel.isExecutingAction = false
+        viewModel.isLoadingActions = true
+        viewModel.activeContext = .resolving
+        allAvailableActions = []
+        viewModel.filteredActions = []
+        viewModel.selectedActionId = nil
+        updatePanelHeight(anchorTop: true)
+        viewModel.focusToken += 1
+
+        let maxBytes = config.copyFileContentMaxBytes
+        actionExecutor.loadSnapshot { [weak self] snapshot in
+            guard let self, !self.isClosing, token == self.actionSessionToken else { return }
+            let context = QuickSearchActionContext.selection([url], source: .result, textMaxBytes: maxBytes)
+            self.applyLoadedActions(context: context, snapshot: snapshot, filter: self.viewModel.actionQuery, preservingSelection: nil)
+            if let only = context.items.first, !only.isPresent {
+                self.viewModel.statusBanner = QuickSearchStatus(
+                    kind: .failed,
+                    message: String(format: NSLocalizedString("目标「%@」已不存在，仅显示全局动作", comment: ""), item.name)
+                )
+                self.updatePanelHeight(anchorTop: true)
+            }
+        }
+    }
+
+    private func loadActions(
+        for context: QuickSearchActionContext,
+        preservingFilter filter: String,
+        preservingSelection selectedId: String?
+    ) {
+        actionSessionToken &+= 1
+        let token = actionSessionToken
+        viewModel.isLoadingActions = true
+        actionExecutor.loadSnapshot { [weak self] snapshot in
+            guard let self, !self.isClosing, token == self.actionSessionToken else { return }
+            self.applyLoadedActions(
+                context: context,
+                snapshot: snapshot,
+                filter: self.viewModel.actionQuery,
+                preservingSelection: selectedId
+            )
+        }
+    }
+
+    private func refreshCurrentActionLayerPreservingStatus() {
+        guard viewModel.layer != .search else { return }
+        let existingStatus = viewModel.statusBanner
+        let currentActionId: String?
+        if case .options(let id) = viewModel.layer {
+            currentActionId = id
+        } else {
+            currentActionId = viewModel.selectedActionId
+        }
+        let currentOptionId = viewModel.selectedOptionId
+        let baseContext = viewModel.activeContext
+
+        actionSessionToken &+= 1
+        let token = actionSessionToken
+        let maxBytes = config.copyFileContentMaxBytes
+        actionExecutor.loadSnapshot { [weak self] snapshot in
+            guard let self, !self.isClosing, token == self.actionSessionToken else { return }
+            let refreshed = baseContext.refreshed(textMaxBytes: maxBytes)
+            self.viewModel.activeContext = refreshed
+            self.allAvailableActions = QuickSearchActionCatalog.available(context: refreshed, snapshot: snapshot)
+            self.applyActionFilter(preservingSelection: currentActionId)
+
+            if case .options(let optionActionId) = self.viewModel.layer {
+                if let updated = self.allAvailableActions.first(where: { $0.id == optionActionId }), updated.hasOptions {
+                    self.viewModel.activeOptionAction = updated
+                    self.applyOptionFilter(preservingSelection: currentOptionId)
+                } else {
+                    self.viewModel.layer = .actions
+                    self.viewModel.activeOptionAction = nil
+                    self.viewModel.optionQuery = ""
+                    self.viewModel.filteredOptions = []
+                    self.viewModel.selectedOptionId = nil
+                }
+            }
+            if let existingStatus {
+                self.viewModel.statusBanner = existingStatus
+            }
+            self.updatePanelHeight(anchorTop: true)
+        }
+    }
+
+    private func applyLoadedActions(
+        context: QuickSearchActionContext,
+        snapshot: QuickSearchActionSnapshot,
+        filter: String,
+        preservingSelection selectedId: String?
+    ) {
+        viewModel.isLoadingActions = false
+        viewModel.activeContext = context
+        allAvailableActions = QuickSearchActionCatalog.available(context: context, snapshot: snapshot)
+        applyActionFilter(preservingSelection: selectedId)
+    }
+
+    private func applyActionFilter(preservingSelection preferredId: String?) {
+        let filtered = QuickSearchActionCatalog.filter(allAvailableActions, text: viewModel.actionQuery)
+        viewModel.filteredActions = filtered
+        if let preferredId, filtered.contains(where: { $0.id == preferredId }) {
+            viewModel.selectedActionId = preferredId
+        } else {
+            viewModel.selectedActionId = filtered.first?.id
+        }
+        updatePanelHeight(anchorTop: true)
+    }
+
+    private func applyOptionFilter(preservingSelection preferredId: String?) {
+        let options = viewModel.activeOptionAction?.options ?? []
+        let filtered = QuickSearchActionCatalog.filter(options, text: viewModel.optionQuery) { option in
+            option.titleIsLocalizationKey ? NSLocalizedString(option.title, comment: "") : option.title
+        }
+        viewModel.filteredOptions = filtered
+        if let preferredId, filtered.contains(where: { $0.id == preferredId }) {
+            viewModel.selectedOptionId = preferredId
+        } else {
+            viewModel.selectedOptionId = filtered.first(where: \.isEnabled)?.id ?? filtered.first?.id
+        }
+        updatePanelHeight(anchorTop: true)
+    }
+
+    private func activateAction(_ action: QuickSearchAvailableAction) {
+        guard !viewModel.isExecutingAction, !viewModel.activeContext.isResolving else { return }
+        viewModel.selectedActionId = action.id
+        if action.hasOptions {
+            viewModel.layer = .options(actionId: action.id)
+            viewModel.activeOptionAction = action
+            viewModel.optionQuery = ""
+            viewModel.errorMessage = nil
+            if viewModel.statusBanner?.kind == .failed {
+                viewModel.statusBanner = nil
+            }
+            applyOptionFilter(preservingSelection: nil)
+            viewModel.focusToken += 1
+            return
+        }
+        executeAction(actionId: action.id, optionId: nil)
+    }
+
+    private func activateOption(_ option: QuickSearchActionOption) {
+        guard !viewModel.isExecutingAction, !viewModel.activeContext.isResolving,
+              let action = viewModel.activeOptionAction else { return }
+        viewModel.selectedOptionId = option.id
+        guard option.isEnabled else {
+            let reason = option.disabledReasonKey.map { NSLocalizedString($0, comment: "") }
+                ?? NSLocalizedString("所选选项当前不可用", comment: "")
+            viewModel.errorMessage = reason
+            viewModel.statusBanner = QuickSearchStatus(kind: .failed, message: reason)
+            updatePanelHeight(anchorTop: true)
+            return
+        }
+        executeAction(actionId: action.id, optionId: option.id)
+    }
+
+    private func executeAction(actionId: String, optionId: String?) {
+        guard !viewModel.isExecutingAction else { return }
+        let context = viewModel.activeContext
+        let token = actionSessionToken
+        lastSubmittedActionId = actionId
+        viewModel.isExecutingAction = true
+        viewModel.errorMessage = nil
+        viewModel.statusBanner = QuickSearchStatus(
+            kind: .running,
+            message: NSLocalizedString("正在执行…", comment: "")
+        )
+        updatePanelHeight(anchorTop: true)
+
+        actionExecutor.execute(actionId: actionId, optionId: optionId, context: context) { [weak self] outcome in
+            guard let self, !self.isClosing, token == self.actionSessionToken else { return }
+            self.viewModel.isExecutingAction = false
+
+            switch outcome {
+            case .failed(let message):
+                // 失败保持当前层、当前目标和筛选词，方便用户更正
+                self.viewModel.errorMessage = message
+                self.viewModel.statusBanner = QuickSearchStatus(kind: .failed, message: message)
+                self.updatePanelHeight(anchorTop: true)
+                self.viewModel.focusToken += 1
+
+            case .accepted(let title, let handsOffFocus):
+                self.viewModel.statusBanner = QuickSearchStatus(
+                    kind: .accepted,
+                    message: String(format: NSLocalizedString("已受理：%@，正在后台处理", comment: ""), title)
+                )
+                self.updatePanelHeight(anchorTop: true)
+                if !self.viewModel.isPinned {
+                    self.close(restoreFocus: !handsOffFocus)
+                } else {
+                    self.refreshCurrentActionLayerPreservingStatus()
+                }
+
+            case .succeeded(let title, let handsOffFocus):
+                self.viewModel.statusBanner = QuickSearchStatus(
+                    kind: .succeeded,
+                    message: String(format: NSLocalizedString("已完成：%@", comment: ""), title)
+                )
+                self.updatePanelHeight(anchorTop: true)
+                if !self.viewModel.isPinned {
+                    self.close(restoreFocus: !handsOffFocus)
+                } else {
+                    self.refreshCurrentActionLayerPreservingStatus()
+                }
+
+            case .awaitingConfirmation(let title):
+                self.viewModel.statusBanner = QuickSearchStatus(
+                    kind: .awaitingConfirmation,
+                    message: String(format: NSLocalizedString("等待确认：%@", comment: ""), title)
+                )
+                self.updatePanelHeight(anchorTop: true)
+                if !self.viewModel.isPinned {
+                    self.close(restoreFocus: false)
+                }
+            }
         }
     }
 
@@ -499,13 +1136,49 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
         viewModel.moveSelection(delta: delta)
     }
 
-    /// 供测试或键盘输入变更调用，驱动当前查询。
+    /// 供测试或键盘输入变更调用，驱动当前层查询。
     func updateQueryForTesting(_ rawQuery: String, immediate: Bool = false) {
-        viewModel.query = rawQuery
-        runSearch(for: rawQuery, immediate: immediate)
+        if viewModel.layer == .search, let filter = QuickSearchActionQuery.filterText(from: rawQuery) {
+            enterFinderActions(initialFilter: filter)
+            return
+        }
+        switch viewModel.layer {
+        case .search:
+            viewModel.query = rawQuery
+            runSearch(for: rawQuery, immediate: immediate)
+        case .actions:
+            handleInputChange(rawQuery)
+        case .options:
+            handleInputChange(rawQuery)
+        }
     }
 
+    // MARK: - 轻量测试探针（无副作用）
+
+    var currentLayerForTesting: QuickSearchLayer { viewModel.layer }
+    var activeContextForTesting: QuickSearchActionContext { viewModel.activeContext }
+    var statusForTesting: QuickSearchStatus? { viewModel.statusBanner }
+    var filteredActionsForTesting: [QuickSearchAvailableAction] { viewModel.filteredActions }
+    var filteredOptionsForTesting: [QuickSearchActionOption] { viewModel.filteredOptions }
+    var selectedActionIdForTesting: String? { viewModel.selectedActionId }
+    var selectedOptionIdForTesting: String? { viewModel.selectedOptionId }
+    var selectedSearchItemIdForTesting: String? { viewModel.selectedId }
+    var searchQueryForTesting: String { viewModel.query }
+    var actionQueryForTesting: String { viewModel.actionQuery }
+    var isExecutingActionForTesting: Bool { viewModel.isExecutingAction }
+
+    func selectSearchItemForTesting(_ id: String?) { viewModel.selectedId = id }
+    func selectActionForTesting(_ id: String?) { viewModel.selectedActionId = id }
+    func selectOptionForTesting(_ id: String?) { viewModel.selectedOptionId = id }
+    func submitCurrentLayerForTesting(isCommand: Bool = false) { handleSubmit(isCommand: isCommand) }
+    func triggerBackForTesting() { navigateBackOneLayer() }
+    func triggerEscapeForTesting() { handleCancelKey() }
+
     func submitCurrentSelection(openDirectly: Bool) {
+        guard viewModel.layer == .search else {
+            handleSubmit(isCommand: openDirectly)
+            return
+        }
         let latestGen = currentQueryGeneration()
         if appliedQueryGeneration == latestGen {
             pendingSubmit = nil
@@ -520,6 +1193,7 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
     }
 
     func copyCurrentSelectionPath() {
+        guard viewModel.layer == .search else { return }
         let latestGen = currentQueryGeneration()
         if appliedQueryGeneration == latestGen {
             pendingSubmit = nil
@@ -572,7 +1246,8 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
                 ? QuickSearchEngine.hasExistingFavoriteDirectories(favorites)
                 : nil
             DispatchQueue.main.async { [weak self] in
-                guard let self, !self.isClosing, !self.isQueryCancelled(gen) else { return }
+                guard let self, !self.isClosing, !self.isQueryCancelled(gen),
+                      self.viewModel.layer == .search else { return }
                 if let hasConfigured, self.viewModel.hasConfiguredFavorites != hasConfigured {
                     self.viewModel.hasConfiguredFavorites = hasConfigured
                 }
@@ -594,6 +1269,7 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
                         case .reveal: self.performAction(on: item, openDirectly: false)
                         case .open: self.performAction(on: item, openDirectly: true)
                         case .copyPath: self.copyPath(item)
+                        case .openActions: self.enterActions(for: item)
                         }
                     }
                 }
@@ -612,6 +1288,7 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
     }
 
     private func handleTabCompletion() {
+        guard viewModel.layer == .search else { return }
         let isCurrent = appliedQueryGeneration == currentQueryGeneration()
         let activeMode = isCurrent ? viewModel.mode : QuickSearchEngine.mode(for: viewModel.query)
         guard activeMode == .path else { return }
@@ -626,7 +1303,7 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
         }
     }
 
-    // MARK: - 结果动作
+    // MARK: - 搜索结果动作
 
     private func revealInFinder(_ item: QuickSearchResultItem) {
         performAction(on: item, openDirectly: false)

@@ -381,6 +381,304 @@ enum DeveloperTests {
             try assertEqual(breakdown?.items.first(where: { $0.name == "sub1" })?.bytes, singleBytes, "同目录树下的硬链接子目录不应翻倍")
         }
 
+        runTest("磁盘占用 流式扫描：慢子目录不阻塞已完成项且最终结果与无回调路径完全一致") {
+            let root = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: root) }
+
+            let fastDir = root.appendingPathComponent("fast-dir", isDirectory: true)
+            let slowDir = root.appendingPathComponent("slow-dir", isDirectory: true)
+            try FileManager.default.createDirectory(at: fastDir, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: slowDir, withIntermediateDirectories: true)
+            try Data(repeating: 0x11, count: 16 * 1024).write(to: root.appendingPathComponent("flat-a.bin"))
+            try Data(repeating: 0x22, count: 8 * 1024).write(to: root.appendingPathComponent("flat-b.bin"))
+            try Data(repeating: 0x33, count: 12 * 1024).write(to: fastDir.appendingPathComponent("inner.bin"))
+            try Data(repeating: 0x44, count: 32 * 1024).write(to: slowDir.appendingPathComponent("big.bin"))
+
+            let slowEntered = DispatchSemaphore(value: 0)
+            let releaseSlow = DispatchSemaphore(value: 0)
+            let fastObserved = DispatchSemaphore(value: 0)
+            let progressLock = NSLock()
+            var seenCompletedNames: Set<String> = []
+            var sawSlowPendingWhileOthersReady = false
+            var signaledFastObserved = false
+
+            var streamingResult: DiskUsageBreakdown?
+            let done = DispatchSemaphore(value: 0)
+            DispatchQueue.global(qos: .userInitiated).async {
+                streamingResult = DiskUsage.inspectDirectChildren(
+                    at: root,
+                    concurrency: 2,
+                    directoryBytesResolver: { url, deadline, conc, cancel in
+                        if url.lastPathComponent == "slow-dir" {
+                            slowEntered.signal()
+                            _ = releaseSlow.wait(timeout: .now() + 5)
+                        }
+                        return DiskUsage.allocatedBytes(at: url, deadline: deadline, concurrency: conc, isCancelled: cancel)
+                    },
+                    onProgress: { progress in
+                        progressLock.lock()
+                        for item in progress.completedItems {
+                            seenCompletedNames.insert(item.name)
+                        }
+                        let hasSlowPending = progress.pendingDirectories.contains(where: { $0.name == "slow-dir" })
+                        if hasSlowPending && seenCompletedNames.isSuperset(of: ["flat-a.bin", "flat-b.bin", "fast-dir"]) {
+                            sawSlowPendingWhileOthersReady = true
+                            if !signaledFastObserved {
+                                signaledFastObserved = true
+                                fastObserved.signal()
+                            }
+                        }
+                        progressLock.unlock()
+                    }
+                )
+                done.signal()
+            }
+
+            try assertTrue(slowEntered.wait(timeout: .now() + 5) == .success, "slow-dir 应进入扫描")
+            try assertTrue(fastObserved.wait(timeout: .now() + 5) == .success, "slow-dir 未完成前，平铺文件与 fast-dir 应已可见")
+            releaseSlow.signal()
+            try assertTrue(done.wait(timeout: .now() + 5) == .success, "放行 slow-dir 后应完成扫描")
+
+            let baseline = DiskUsage.inspectDirectChildren(at: root, concurrency: 2)
+            try assertTrue(sawSlowPendingWhileOthersReady)
+            try assertEqual(streamingResult, baseline, "流式扫描与无回调扫描的最终项目、排序、大小、占比和计数必须完全一致")
+        }
+
+        runTest("磁盘占用 流式扫描：仅有慢子目录不显示为 0 或空目录，不可读子目录跳过不伪造零字节") {
+            let root = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: root) }
+
+            let onlySlow = root.appendingPathComponent("only-slow", isDirectory: true)
+            let unreadable = root.appendingPathComponent("unreadable-dir", isDirectory: true)
+            try FileManager.default.createDirectory(at: onlySlow, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: unreadable, withIntermediateDirectories: true)
+            try Data(repeating: 0xAA, count: 16 * 1024).write(to: onlySlow.appendingPathComponent("payload.bin"))
+
+            let slowEntered = DispatchSemaphore(value: 0)
+            let releaseSlow = DispatchSemaphore(value: 0)
+            let progressLock = NSLock()
+            var sawOnlyPendingState = false
+
+            var result: DiskUsageBreakdown?
+            let done = DispatchSemaphore(value: 0)
+            DispatchQueue.global(qos: .userInitiated).async {
+                result = DiskUsage.inspectDirectChildren(
+                    at: root,
+                    concurrency: 2,
+                    directoryBytesResolver: { url, deadline, conc, cancel in
+                        if url.lastPathComponent == "unreadable-dir" {
+                            return nil
+                        }
+                        if url.lastPathComponent == "only-slow" {
+                            slowEntered.signal()
+                            _ = releaseSlow.wait(timeout: .now() + 5)
+                        }
+                        return DiskUsage.allocatedBytes(at: url, deadline: deadline, concurrency: conc, isCancelled: cancel)
+                    },
+                    onProgress: { progress in
+                        progressLock.lock()
+                        if progress.completedItems.isEmpty
+                            && progress.pendingDirectories.contains(where: { $0.name == "only-slow" }) {
+                            sawOnlyPendingState = true
+                        }
+                        progressLock.unlock()
+                    }
+                )
+                done.signal()
+            }
+
+            try assertTrue(slowEntered.wait(timeout: .now() + 5) == .success)
+            releaseSlow.signal()
+            try assertTrue(done.wait(timeout: .now() + 5) == .success)
+
+            try assertTrue(sawOnlyPendingState, "仅有慢子目录时尚无字节也应展示正在统计的目录")
+            try assertEqual(result?.items.map(\.name), ["only-slow"], "不可读子目录跳过，不得作为 0 字节项出现")
+            try assertEqual(result?.directDirectoryCount, 2)
+        }
+
+        runTest("磁盘占用 流式扫描：大批平铺文件分批枚举、空目录、同大小名称排序与取消中止") {
+            let root = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: root) }
+
+            // 1. 空目录
+            let emptyDir = root.appendingPathComponent("empty", isDirectory: true)
+            try FileManager.default.createDirectory(at: emptyDir, withIntermediateDirectories: true)
+            var emptyProgressCount = 0
+            let emptyBreakdown = DiskUsage.inspectDirectChildren(at: emptyDir, onProgress: { _ in emptyProgressCount += 1 })
+            try assertEqual(emptyBreakdown?.items, [])
+            try assertEqual(emptyBreakdown?.totalBytes, 0)
+            try assertEqual(emptyProgressCount, 0, "空目录无需发无意义中间态")
+
+            // 2. 大批平铺文件分批枚举 + 同大小条目按名称稳定排序
+            let flatDir = root.appendingPathComponent("flat-many", isDirectory: true)
+            try FileManager.default.createDirectory(at: flatDir, withIntermediateDirectories: true)
+            let payload = Data(repeating: 0x41, count: 4096)
+            for i in 1...180 {
+                try payload.write(to: flatDir.appendingPathComponent(String(format: "file_%03d_long_name_for_batch_split.dat", i)))
+            }
+            var batches = 0
+            var totalDelivered = 0
+            let streamedFlat = DiskUsage.inspectDirectChildren(
+                at: flatDir,
+                batchBufferSize: 4096,
+                onProgress: { progress in
+                    if !progress.completedItems.isEmpty {
+                        batches += 1
+                        totalDelivered += progress.completedItems.count
+                    }
+                }
+            )
+            let plainFlat = DiskUsage.inspectDirectChildren(at: flatDir)
+            try assertTrue(batches >= 2, "小缓冲区下 180 个平铺文件应分多批交付，实际批次：\(batches)")
+            try assertEqual(totalDelivered, 180)
+            try assertEqual(streamedFlat, plainFlat, "分批平铺扫描与无回调扫描终态应完全一致")
+            // 同大小条目按名称自然升序
+            try assertEqual(streamedFlat?.items.first?.name, "file_001_long_name_for_batch_split.dat")
+            try assertEqual(streamedFlat?.items.last?.name, "file_180_long_name_for_batch_split.dat")
+
+            // 3. 取消后返回 nil 且停止后续回调
+            let cancelDir = root.appendingPathComponent("cancel-dir", isDirectory: true)
+            let sub = cancelDir.appendingPathComponent("blocked", isDirectory: true)
+            try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+            try payload.write(to: sub.appendingPathComponent("a.bin"))
+            let entered = DispatchSemaphore(value: 0)
+            let release = DispatchSemaphore(value: 0)
+            let cancelLock = NSLock()
+            var cancelled = false
+            var callbacksAfterCancel = 0
+            var cancelledResult: DiskUsageBreakdown?
+            let done = DispatchSemaphore(value: 0)
+            DispatchQueue.global(qos: .userInitiated).async {
+                cancelledResult = DiskUsage.inspectDirectChildren(
+                    at: cancelDir,
+                    isCancelled: {
+                        cancelLock.lock()
+                        defer { cancelLock.unlock() }
+                        return cancelled
+                    },
+                    directoryBytesResolver: { _, _, _, _ in
+                        entered.signal()
+                        _ = release.wait(timeout: .now() + 5)
+                        return 4096
+                    },
+                    onProgress: { _ in
+                        cancelLock.lock()
+                        if cancelled { callbacksAfterCancel += 1 }
+                        cancelLock.unlock()
+                    }
+                )
+                done.signal()
+            }
+            try assertTrue(entered.wait(timeout: .now() + 5) == .success)
+            cancelLock.lock()
+            cancelled = true
+            cancelLock.unlock()
+            release.signal()
+            try assertTrue(done.wait(timeout: .now() + 5) == .success)
+            try assertNil(cancelledResult, "取消扫描必须返回 nil")
+            try assertEqual(callbacksAfterCancel, 0, "取消后不得再触发新进度回调")
+        }
+
+        runTest("磁盘占用 流式扫描：有界并发、单调序号与增量合并无乱序") {
+            let root = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: root) }
+
+            let payload = Data(repeating: 0x33, count: 4096)
+            try payload.write(to: root.appendingPathComponent("top.bin"))
+            for i in 1...12 {
+                let sub = root.appendingPathComponent(String(format: "dir_%02d", i), isDirectory: true)
+                try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+                try payload.write(to: sub.appendingPathComponent("data.bin"))
+            }
+
+            let stateLock = NSLock()
+            var activeWorkers = 0
+            var maxObservedWorkers = 0
+            var resolvedDirs = 0
+            var lastSequence: UInt64 = 0
+            var lastBytes: Int64 = 0
+            var sawEnumFinished = false
+            var callbackCount = 0
+            var deliveredPaths = Set<String>()
+            var duplicateDelivered = 0
+            var incrementalPending = Set<String>()
+
+            // 在第 1 次回调中短暂暂停，让并发 worker 连续完成多个目录并触发生产端自动合并
+            let allResolvedGate = DispatchSemaphore(value: 0)
+            var gatedFirstCallback = false
+
+            let result = DiskUsage.inspectDirectChildren(
+                at: root,
+                concurrency: 2,
+                directoryBytesResolver: { url, deadline, conc, cancel in
+                    stateLock.lock()
+                    activeWorkers += 1
+                    if activeWorkers > maxObservedWorkers { maxObservedWorkers = activeWorkers }
+                    stateLock.unlock()
+
+                    let bytes = DiskUsage.allocatedBytes(at: url, deadline: deadline, concurrency: conc, isCancelled: cancel)
+
+                    stateLock.lock()
+                    activeWorkers -= 1
+                    resolvedDirs += 1
+                    let doneCount = resolvedDirs
+                    stateLock.unlock()
+                    if doneCount == 12 {
+                        allResolvedGate.signal()
+                    }
+                    return bytes
+                },
+                onProgress: { progress in
+                    stateLock.lock()
+                    let shouldWaitOnFirst = !gatedFirstCallback
+                    gatedFirstCallback = true
+                    stateLock.unlock()
+
+                    if shouldWaitOnFirst {
+                        // 等待若干子目录完成，验证生产端串行排空时会自动合并变化，绝不每项刷一次回调
+                        _ = allResolvedGate.wait(timeout: .now() + 2)
+                    }
+
+                    stateLock.lock()
+                    callbackCount += 1
+                    let seqOk = progress.sequence > lastSequence
+                    lastSequence = progress.sequence
+                    let bytesOk = progress.accumulatedBytes >= lastBytes
+                    lastBytes = progress.accumulatedBytes
+                    let enumOk = !sawEnumFinished || progress.isDirectoryEnumerationFinished
+                    if progress.isDirectoryEnumerationFinished { sawEnumFinished = true }
+                    for item in progress.completedItems {
+                        if !deliveredPaths.insert(item.path).inserted {
+                            duplicateDelivered += 1
+                        }
+                    }
+                    if progress.usesIncrementalPending {
+                        for added in progress.addedPendingDirectories {
+                            incrementalPending.insert(added.path)
+                        }
+                        for finished in progress.finishedDirectoryPaths {
+                            incrementalPending.remove(finished)
+                        }
+                    }
+                    stateLock.unlock()
+
+                    if !seqOk || !bytesOk || !enumOk {
+                        stateLock.lock()
+                        duplicateDelivered += 1000 // 触发后续断言失败
+                        stateLock.unlock()
+                    }
+                }
+            )
+
+            let baseline = DiskUsage.inspectDirectChildren(at: root, concurrency: 2)
+            try assertEqual(result, baseline, "有界并发流式结果必须与基线完全一致")
+            try assertTrue(maxObservedWorkers <= 2, "并发度上限为 2 时，在途工作线程不得超过 2，实际：\(maxObservedWorkers)")
+            try assertEqual(duplicateDelivered, 0, "序号、累计字节与枚举完成标记必须单调且无重复完成项")
+            try assertEqual(deliveredPaths.count, 13, "1 个平铺文件 + 12 个子目录应全部交付")
+            try assertTrue(incrementalPending.isEmpty, "全部完成后增量维护的待处理目录集合应为空")
+            try assertTrue(callbackCount < 12, "高频完成应自动合并回调，实际回调次数：\(callbackCount)")
+        }
+
         // MARK: - 开发者工具与自定义命令
 
         runTest("开发者工具：项目相对路径、多选、嵌套仓库与仓库根") {

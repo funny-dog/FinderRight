@@ -172,7 +172,76 @@ public enum FileTransferCheck: Equatable {
     }
 }
 
-/// 批量移动 / 复制结果：区分实际完成、缺失源文件、已在目标目录与其他失败，避免部分源缺失被静默记为全部成功。
+/// 批量移动 / 复制中单个输入项的互斥结果分类。
+public enum FileTransferItemOutcome: Equatable {
+    /// 已完成移动或复制；`destination` 为自动编号后的真实落盘位置，`original` 仅移动时有值，`fingerprint` 为该项完成当下立即采集的指纹。
+    case completed(destination: URL, original: URL?, fingerprint: FileFingerprint?)
+    /// 未完成（包含源文件缺失、目标位于源内部、权限或磁盘写入失败）。
+    case failed(reason: String, isMissing: Bool)
+    /// 移动时源文件已在目标目录，无需改动。
+    case skippedAlreadyInDestination
+    /// 用户取消批次后，在开始处理该项前即停止，未做任何磁盘写入。
+    case notStarted
+}
+
+/// 批量移动 / 复制中单个输入项的结果记录（保持原始输入顺序）。
+public struct FileTransferItemResult: Equatable {
+    public let sourcePath: String
+    public let outcome: FileTransferItemOutcome
+
+    public init(sourcePath: String, outcome: FileTransferItemOutcome) {
+        self.sourcePath = sourcePath
+        self.outcome = outcome
+    }
+
+    public var sourceName: String {
+        URL(fileURLWithPath: sourcePath).lastPathComponent
+    }
+
+    public var destinationURL: URL? {
+        if case .completed(let destination, _, _) = outcome { return destination }
+        return nil
+    }
+
+    public var originalURL: URL? {
+        if case .completed(_, let original, _) = outcome { return original }
+        return nil
+    }
+}
+
+/// 批量移动 / 复制过程中的实时进度快照（按项目数统计，不伪造字节百分比或剩余时间）。
+public struct FileTransferBatchProgress: Equatable {
+    public let processedCount: Int
+    public let totalCount: Int
+    public let currentIndex: Int?
+    public let currentSourcePath: String?
+    public let completedCount: Int
+    public let failedCount: Int
+    public let skippedCount: Int
+    public let latestResult: FileTransferItemResult?
+
+    public init(
+        processedCount: Int,
+        totalCount: Int,
+        currentIndex: Int?,
+        currentSourcePath: String?,
+        completedCount: Int,
+        failedCount: Int,
+        skippedCount: Int,
+        latestResult: FileTransferItemResult?
+    ) {
+        self.processedCount = processedCount
+        self.totalCount = totalCount
+        self.currentIndex = currentIndex
+        self.currentSourcePath = currentSourcePath
+        self.completedCount = completedCount
+        self.failedCount = failedCount
+        self.skippedCount = skippedCount
+        self.latestResult = latestResult
+    }
+}
+
+/// 批量移动 / 复制结果：严格互斥区分已完成、失败（含缺失源）、已跳过与未开始，保留编号后路径、原路径及逐项即时指纹。
 public struct FileTransferBatchResult: Equatable {
     public struct Pair: Equatable {
         public let current: URL
@@ -186,22 +255,36 @@ public struct FileTransferBatchResult: Equatable {
 
     public var done: [URL] = []
     public var transferred: [Pair] = []
+    public var undoableItems: [UndoRecord.Item] = []
+    public var itemResults: [FileTransferItemResult] = []
     public var failed: Int = 0
     public var missing: Int = 0
     public var alreadyInDestination: Int = 0
+    public var notStarted: Int = 0
+    public var fingerprintFailedCount: Int = 0
+    public var cancelled: Bool = false
     public var firstError: String?
 
     public init() {}
 
-    /// 是否全部源文件均不存在（无成功、无已在目标目录、且所有项均因源缺失失败）
+    /// 构造整批在开始前即被取消的结果（零磁盘写入，全部项标记为未开始）。
+    public static func cancelledBeforeStart(sourcePaths: [String]) -> FileTransferBatchResult {
+        var result = FileTransferBatchResult()
+        result.cancelled = true
+        result.notStarted = sourcePaths.count
+        result.itemResults = sourcePaths.map { FileTransferItemResult(sourcePath: $0, outcome: .notStarted) }
+        return result
+    }
+
+    /// 是否全部源文件均不存在（无成功、无已在目标目录、无未开始、且所有项均因源缺失失败）
     public func allSourcesMissing(totalCount: Int) -> Bool {
-        done.isEmpty && alreadyInDestination == 0 && missing == totalCount && missing == failed
+        done.isEmpty && alreadyInDestination == 0 && notStarted == 0 && missing == totalCount && missing == failed
     }
 }
 
 public enum FileTransferBatch {
 
-    /// 执行批量移动到 / 复制到目标目录。调用方须已确认 `destDir` 为存在的目录。
+    /// 执行批量移动到 / 复制到目标目录（无取消回调兼容入口）。调用方须已确认 `destDir` 为存在的目录。
     public static func execute(
         sourcePaths: [String],
         destDir: URL,
@@ -210,47 +293,151 @@ public enum FileTransferBatch {
         destinationInsideSourceMessage: String,
         fileManager: FileManager = .default
     ) -> FileTransferBatchResult {
-        let destPath = destDir.resolvingSymlinksInPath().path
-        var result = FileTransferBatchResult()
+        execute(
+            sourcePaths: sourcePaths,
+            destDir: destDir,
+            mode: mode,
+            missingSourceMessage: missingSourceMessage,
+            destinationInsideSourceMessage: destinationInsideSourceMessage,
+            fileManager: fileManager,
+            isCancelled: { false },
+            captureFingerprint: nil,
+            onProgress: nil
+        )
+    }
 
-        for sourcePath in sourcePaths {
+    /// 执行批量移动到 / 复制到目标目录，支持单项边界取消、逐项完成即采指纹与按项目数进度回调。
+    ///
+    /// 取消语义：仅在每个源项目开始前检查 `isCancelled()`。
+    /// - 取消发生在某项开始前：当前项及后续所有项标记为 `.notStarted`，置 `cancelled = true` 并立刻停止；
+    /// - 取消发生在最后一项执行期间：最后一项仍完整落地并自然结束，`cancelled` 保持 `false`，不把已完成批次误报为取消。
+    public static func execute(
+        sourcePaths: [String],
+        destDir: URL,
+        mode: FileTransferCheck.Mode,
+        missingSourceMessage: String,
+        destinationInsideSourceMessage: String,
+        fileManager: FileManager = .default,
+        isCancelled: () -> Bool = { false },
+        captureFingerprint: ((URL) -> FileFingerprint?)? = FileFingerprint.capture,
+        onProgress: ((FileTransferBatchProgress) -> Void)? = nil
+    ) -> FileTransferBatchResult {
+        let destPath = destDir.resolvingSymlinksInPath().path
+        let totalCount = sourcePaths.count
+        var result = FileTransferBatchResult()
+        result.itemResults.reserveCapacity(totalCount)
+
+        for index in 0..<totalCount {
+            if isCancelled() {
+                result.cancelled = true
+                for remainingIndex in index..<totalCount {
+                    result.notStarted += 1
+                    result.itemResults.append(
+                        FileTransferItemResult(sourcePath: sourcePaths[remainingIndex], outcome: .notStarted)
+                    )
+                }
+                break
+            }
+
+            let sourcePath = sourcePaths[index]
+            let processedBefore = result.done.count + result.failed + result.alreadyInDestination
+            onProgress?(FileTransferBatchProgress(
+                processedCount: processedBefore,
+                totalCount: totalCount,
+                currentIndex: index,
+                currentSourcePath: sourcePath,
+                completedCount: result.done.count,
+                failedCount: result.failed,
+                skippedCount: result.alreadyInDestination,
+                latestResult: nil
+            ))
+
             let sourceURL = URL(fileURLWithPath: sourcePath)
+            let itemResult: FileTransferItemResult
+
             // 使用不跟随符号链接的检查，悬空符号链接仍按存在处理，真正缺失则计入失败
-            guard UniqueName.itemExists(atPath: sourcePath) else {
+            if !UniqueName.itemExists(atPath: sourcePath) {
                 result.missing += 1
                 result.failed += 1
                 if result.firstError == nil { result.firstError = missingSourceMessage }
-                continue
-            }
-            switch FileTransferCheck.check(source: sourceURL.resolvingSymlinksInPath().path,
-                                           destinationDirectory: destPath, mode: mode) {
-            case .alreadyInDestination:
-                result.alreadyInDestination += 1
-                continue
-            case .destinationInsideSource:
-                result.failed += 1
-                if result.firstError == nil { result.firstError = destinationInsideSourceMessage }
-                continue
-            case .ok:
-                break
-            }
-            // 重名时自动编号，非包目录保留完整目录名
-            let (baseName, ext) = UniqueName.splitName(for: sourceURL, fileManager: fileManager)
-            let destURL = UniqueName.fileURL(baseName: baseName,
-                                             ext: ext, in: destDir, fileManager: fileManager)
-            do {
-                if mode == .move {
-                    try fileManager.moveItem(at: sourceURL, to: destURL)
-                } else {
-                    // APFS 上 copyItem 为克隆，大文件也几乎瞬间完成
-                    try fileManager.copyItem(at: sourceURL, to: destURL)
+                itemResult = FileTransferItemResult(
+                    sourcePath: sourcePath,
+                    outcome: .failed(reason: missingSourceMessage, isMissing: true)
+                )
+            } else {
+                switch FileTransferCheck.check(
+                    source: sourceURL.resolvingSymlinksInPath().path,
+                    destinationDirectory: destPath,
+                    mode: mode
+                ) {
+                case .alreadyInDestination:
+                    result.alreadyInDestination += 1
+                    itemResult = FileTransferItemResult(
+                        sourcePath: sourcePath,
+                        outcome: .skippedAlreadyInDestination
+                    )
+                case .destinationInsideSource:
+                    result.failed += 1
+                    if result.firstError == nil { result.firstError = destinationInsideSourceMessage }
+                    itemResult = FileTransferItemResult(
+                        sourcePath: sourcePath,
+                        outcome: .failed(reason: destinationInsideSourceMessage, isMissing: false)
+                    )
+                case .ok:
+                    // 重名时自动编号，非包目录保留完整目录名
+                    let (baseName, ext) = UniqueName.splitName(for: sourceURL, fileManager: fileManager)
+                    let destURL = UniqueName.fileURL(
+                        baseName: baseName,
+                        ext: ext,
+                        in: destDir,
+                        fileManager: fileManager
+                    )
+                    do {
+                        if mode == .move {
+                            try fileManager.moveItem(at: sourceURL, to: destURL)
+                        } else {
+                            // APFS 上 copyItem 为克隆，大文件也几乎瞬间完成
+                            try fileManager.copyItem(at: sourceURL, to: destURL)
+                        }
+                        let originalURL: URL? = mode == .move ? sourceURL : nil
+                        let fingerprint = captureFingerprint?(destURL)
+                        if let fingerprint {
+                            result.undoableItems.append(
+                                UndoRecord.Item(current: destURL, original: originalURL, fingerprint: fingerprint)
+                            )
+                        } else if captureFingerprint != nil {
+                            result.fingerprintFailedCount += 1
+                        }
+                        result.done.append(destURL)
+                        result.transferred.append(.init(current: destURL, original: originalURL))
+                        itemResult = FileTransferItemResult(
+                            sourcePath: sourcePath,
+                            outcome: .completed(destination: destURL, original: originalURL, fingerprint: fingerprint)
+                        )
+                    } catch {
+                        result.failed += 1
+                        let message = error.localizedDescription
+                        if result.firstError == nil { result.firstError = message }
+                        itemResult = FileTransferItemResult(
+                            sourcePath: sourcePath,
+                            outcome: .failed(reason: message, isMissing: false)
+                        )
+                    }
                 }
-                result.done.append(destURL)
-                result.transferred.append(.init(current: destURL, original: mode == .move ? sourceURL : nil))
-            } catch {
-                result.failed += 1
-                if result.firstError == nil { result.firstError = error.localizedDescription }
             }
+
+            result.itemResults.append(itemResult)
+            let processedAfter = result.done.count + result.failed + result.alreadyInDestination
+            onProgress?(FileTransferBatchProgress(
+                processedCount: processedAfter,
+                totalCount: totalCount,
+                currentIndex: nil,
+                currentSourcePath: nil,
+                completedCount: result.done.count,
+                failedCount: result.failed,
+                skippedCount: result.alreadyInDestination,
+                latestResult: itemResult
+            ))
         }
 
         return result

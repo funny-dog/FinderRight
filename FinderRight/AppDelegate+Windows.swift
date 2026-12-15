@@ -66,15 +66,27 @@ extension AppDelegate {
         ])
     }
 
-    func openGoToDirectory(initialPath: String = "", failure: String? = nil) {
+    func openGoToDirectory(
+        initialPath: String = "",
+        failure: String? = nil,
+        finderContext: QuickSearchActionContext = .none,
+        launchRound: UInt64 = 0
+    ) {
         if let quickSearchController {
-            quickSearchController.bringToFront(initialPath: initialPath, failure: failure)
+            quickSearchController.bringToFront(
+                initialPath: initialPath,
+                failure: failure,
+                finderContext: finderContext,
+                launchRound: launchRound
+            )
             return
         }
 
         let controller = QuickSearchController(
             initialPath: initialPath,
             failure: failure,
+            finderContext: finderContext,
+            launchRound: launchRound,
             onClose: { [weak self] in
                 self?.quickSearchController = nil
             }

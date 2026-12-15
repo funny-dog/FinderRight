@@ -146,7 +146,7 @@ struct OperationHistoryRow: View {
 
     private var details: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if outcome.needsAttention {
+            if outcome.needsAttention || (record.cancelled && record.failure != nil) {
                 failureCallout
             }
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 6) {

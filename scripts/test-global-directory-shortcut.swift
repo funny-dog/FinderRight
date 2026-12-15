@@ -325,6 +325,7 @@ struct GlobalDirectoryShortcutTests {
         print("✓ 全局截图快捷键：支持单独功能键注册与释放检查通过")
 
         try testFileSearchIndexAndQuickSearch(root: directory)
+        try testQuickSearchContextualActions(root: directory)
     }
 
     private static func waitUntil(timeout: TimeInterval, condition: () -> Bool) {
@@ -571,6 +572,485 @@ struct GlobalDirectoryShortcutTests {
         recoveredAfterCancel.prepareForTermination()
 
         print("✓ 快速搜索索引与面板：监听失败状态、MustScanSubDirs、lastEventId 一致性、等待全量重建快照一致性、无变化防重搜及快速输入回车防误触检查通过")
+    }
+
+    private static func testQuickSearchContextualActions(root: URL) throws {
+        let fm = FileManager.default
+        let workDir = root.appendingPathComponent("quick-actions", isDirectory: true)
+        let destDir = root.appendingPathComponent("quick-actions-dest", isDirectory: true)
+        let undoDir = root.appendingPathComponent("quick-actions-undo", isDirectory: true)
+        try fm.createDirectory(at: workDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: destDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: undoDir, withIntermediateDirectories: true)
+
+        let f1 = workDir.appendingPathComponent("b.txt")
+        let f2 = workDir.appendingPathComponent("a.txt")
+        let f3 = workDir.appendingPathComponent("c.txt")
+        let img = workDir.appendingPathComponent("photo.png")
+        try Data("one".utf8).write(to: f1)
+        try Data("two".utf8).write(to: f2)
+        try Data("three".utf8).write(to: f3)
+        try Data([0x89, 0x50, 0x4E, 0x47]).write(to: img)
+
+        // 1. 多入口上下文协调：服务完整多选、AX 回退、迟到回调忽略、无授权降级、越界拒绝
+        var presented: [(UInt64, QuickSearchActionContext)] = []
+        var finderFront = true
+        var axTrusted = true
+        var pressResult = true
+        let frontDir: URL? = workDir
+        let coordQueue = DispatchQueue(label: "test.quickSearch.coord")
+        let coordinator = QuickSearchContextCoordinator(
+            coordinator: QuickSearchLaunchCoordinator(lateWindow: 3),
+            workQueue: coordQueue,
+            serviceTimeout: 0.08,
+            providerBundleId: "com.finderright.test",
+            isFinderFrontmost: { finderFront },
+            isAccessibilityTrusted: { axTrusted },
+            pressFinderGoToDirectoryService: { pressResult },
+            readFinderFrontDirectory: { frontDir },
+            textMaxBytes: { 1_048_576 },
+            isSourcePathAllowed: { $0.hasPrefix(root.standardizedFileURL.path) },
+            onPresent: { presented.append(($0, $1)) },
+            onUpdateContext: { _, _ in }
+        )
+
+        // 1A. 访达前台快捷键触发服务并及时带 3 项有序返回
+        coordinator.invokeFromShortcut()
+        coordQueue.sync {}
+        coordinator.deliverService(urls: [f1, f2, f3], callerBundleId: "com.apple.finder")
+        waitUntil(timeout: 2) { presented.count == 1 }
+        precondition(presented[0].1.items.map(\.url.path) == [f1, f2, f3].map(\.standardizedFileURL.path),
+                     "服务完整多选应保留 3 项与原始顺序")
+
+        // 1B. 服务按下成功但超时无回调 → 回退到 AXDocument 容器；随后迟到回调必须被忽略
+        presented.removeAll()
+        coordinator.invokeFromShortcut()
+        waitUntil(timeout: 2) { presented.count == 1 }
+        precondition(presented[0].1.source == .finderDirectory && !presented[0].1.hasItems
+                     && presented[0].1.workingDirectory?.path == workDir.standardizedFileURL.path,
+                     "超时应回退为访达当前目录容器，不把目录当选中项")
+        coordinator.deliverService(urls: [f1], callerBundleId: "com.apple.finder")
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.08))
+        precondition(presented.count == 1, "迟到的服务回调不得重复开窗或覆盖已展示的目标")
+
+        // 1C. 访达无选中项（服务项不存在，按下失败）→ 立即回退到 AXDocument 目录
+        presented.removeAll()
+        pressResult = false
+        coordinator.invokeFromShortcut()
+        waitUntil(timeout: 2) { presented.count == 1 }
+        precondition(presented[0].1.source == .finderDirectory && presented[0].1.workingDirectory?.path == workDir.standardizedFileURL.path,
+                     "服务不可用时仍应打开快速搜索并回退到访达目录")
+
+        // 1D. 无 AX 权限（其他应用全局呼出或未授权）→ 降级为无文件目标，不猜测目录
+        presented.removeAll()
+        finderFront = false
+        axTrusted = false
+        coordinator.invokeFromShortcut()
+        waitUntil(timeout: 2) { presented.count == 1 }
+        precondition(presented[0].1 == .none, "无 AX 权限应降级为无文件目标")
+
+        // 1E. 外部应用调用服务传入越界路径 → 拒绝且不偷换为访达目录
+        presented.removeAll()
+        axTrusted = true
+        coordinator.deliverService(urls: [URL(fileURLWithPath: "/etc/hosts")], callerBundleId: "com.thirdparty.other")
+        waitUntil(timeout: 2) { presented.count == 1 }
+        precondition(presented[0].1 == .none, "外部应用传入越界目标应拒绝并降级为无目标，不能偷换目录")
+
+        // 1F. 跨轮次服务迟到与歧义防护（可控时间 + 两组不同路径）：绝不把旧轮次选区绑定为新一轮可执行目标
+        do {
+            var fakeNow = Date(timeIntervalSince1970: 1_800_000_000)
+            var crossPresented: [(UInt64, QuickSearchActionContext)] = []
+            var servicePressCount = 0
+            let crossQueue = DispatchQueue(label: "test.quickSearch.crossRound")
+            let crossCoord = QuickSearchContextCoordinator(
+                coordinator: QuickSearchLaunchCoordinator(lateWindow: 3),
+                workQueue: crossQueue,
+                serviceTimeout: 0.05,
+                now: { fakeNow },
+                providerBundleId: "com.finderright.test",
+                isFinderFrontmost: { true },
+                isAccessibilityTrusted: { true },
+                pressFinderGoToDirectoryService: {
+                    servicePressCount += 1
+                    return true
+                },
+                readFinderFrontDirectory: { workDir },
+                textMaxBytes: { 1_048_576 },
+                isSourcePathAllowed: { $0.hasPrefix(root.standardizedFileURL.path) },
+                onPresent: { crossPresented.append(($0, $1)) },
+                onUpdateContext: { _, _ in }
+            )
+
+            // 场景 1F-1：A 超时回退后立刻呼出 B → B 禁止重按服务，直接安全回退容器；A 迟到（groupA = [f1]）被吸收，不覆盖 B
+            crossCoord.invokeFromShortcut()
+            waitUntil(timeout: 2) { crossPresented.count == 1 }
+            precondition(servicePressCount == 1, "A 应触发一次系统服务")
+            precondition(crossPresented[0].1.source == .finderDirectory && !crossPresented[0].1.hasItems)
+
+            fakeNow = fakeNow.addingTimeInterval(0.31)
+            crossCoord.invokeFromShortcut()
+            waitUntil(timeout: 2) { crossPresented.count == 2 }
+            precondition(servicePressCount == 1, "存在未结清在途服务时，B 绝不得再触发第二次系统服务")
+            precondition(crossPresented[1].1.source == .finderDirectory && !crossPresented[1].1.hasItems,
+                         "存在歧义时 B 应安全回退到明确容器目录，绝不绑定未知选区")
+
+            // A 的回调在 0.1s 后到达（携带旧选区 f1）：必须被吸收，不得开第 3 次窗，也不得把 f1 绑为可写目标
+            fakeNow = fakeNow.addingTimeInterval(0.1)
+            crossCoord.deliverService(urls: [f1], callerBundleId: "com.apple.finder")
+            crossQueue.sync {}
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+            precondition(crossPresented.count == 2, "A 迟到回调不得再次触发 onPresent 或覆盖 B")
+
+            // A 回调已被吸收后，下一轮 C（groupB = [f2, f3]）恢复正常选区服务并准确绑定 groupB
+            fakeNow = fakeNow.addingTimeInterval(0.1)
+            crossCoord.invokeFromShortcut()
+            crossQueue.sync {}
+            precondition(servicePressCount == 2, "吸收迟到回调后新一轮 C 应恢复服务触发")
+            crossCoord.deliverService(urls: [f2, f3], callerBundleId: "com.apple.finder")
+            waitUntil(timeout: 2) { crossPresented.count == 3 }
+            precondition(crossPresented[2].1.items.map(\.url.path) == [f2, f3].map(\.standardizedFileURL.path),
+                         "恢复后的新一轮应准确绑定新选区 groupB，不残留旧选区 f1")
+
+            // 场景 1F-2：A 尚未超时且已按服务时立刻调用菜单栏无服务呼出；A 迟到到达不得二次开窗；A 永不回调过期后可恢复
+            crossPresented.removeAll()
+            servicePressCount = 0
+            crossCoord.invokeFromShortcut()
+            crossQueue.sync {}
+            precondition(servicePressCount == 1)
+            crossCoord.invokeFromMenuBar()
+            waitUntil(timeout: 2) { crossPresented.count == 1 }
+            precondition(crossPresented[0].1.source == .finderDirectory)
+            crossCoord.deliverService(urls: [f1], callerBundleId: "com.apple.finder")
+            crossQueue.sync {}
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+            precondition(crossPresented.count == 1, "菜单栏呼出后 A 的迟到回调不得二次开窗")
+
+            // A 永不回调：超时后推进时钟超过 lateWindow（3s），直接从服务菜单呼出即可正常受理
+            crossCoord.invokeFromShortcut()
+            waitUntil(timeout: 2) { crossPresented.count == 2 }
+            fakeNow = fakeNow.addingTimeInterval(4.0)
+            crossCoord.deliverService(urls: [f2], callerBundleId: "com.apple.finder")
+            waitUntil(timeout: 2) { crossPresented.count == 3 }
+            precondition(crossPresented[2].1.items.map(\.url.path) == [f2.standardizedFileURL.path],
+                         "迟到窗口过期后直接系统服务呼出应恢复正常选区绑定")
+        }
+
+        // 2. 控制器三层导航：访达入口 > zip、复用不串目标、快速换词后 ⌘K、右键非高亮行、两级返回、防连按与受理/失败反馈
+        let actionConfig = SharedConfig(fileURL: root.appendingPathComponent("action-settings.plist"))
+        actionConfig.fileSearchIndexEnabled = true
+        actionConfig.favoriteDirectories = [destDir.path]
+        let searchIndex = FileSearchIndexService(
+            config: actionConfig,
+            snapshotURL: root.appendingPathComponent("action-search.bin"),
+            homePath: workDir.path,
+            roots: [workDir.path],
+            eventDebounceInterval: 0.05,
+            eventStreamStarter: { _ in true }
+        )
+        searchIndex.start()
+        waitUntil(timeout: 5) {
+            if case .ready = searchIndex.state { return true }
+            return false
+        }
+
+        let allFeatureIds = Set(MenuFeatureCatalog.all.map(\.id))
+        let testTemplates = NewFileTemplateCatalog.builtInItems.filter { ["txt", "md"].contains($0.id) }
+        var enabledIds = allFeatureIds
+        var recordedRequests: [IPCRequest] = []
+        var nextHandlerResponse: ((IPCRequest) -> IPCResponse)? = nil
+        var delayExecution: DispatchSemaphore? = nil
+
+        let executor = QuickSearchActionExecutor(
+            config: actionConfig,
+            snapshotProvider: {
+                QuickSearchActionSnapshot(
+                    enabledFeatureIds: enabledIds,
+                    templates: testTemplates,
+                    favorites: [.init(path: destDir.path, name: "Dest", isAvailable: true)],
+                    cutQueueCount: 1,
+                    undoTitle: "撤销复制"
+                )
+            },
+            terminalBundleIdProvider: { "com.apple.Terminal" },
+            isAccessibilityTrusted: { true },
+            requestHandler: { req in
+                if let sem = delayExecution {
+                    _ = sem.wait(timeout: .now() + 2)
+                }
+                recordedRequests.append(req)
+                if let custom = nextHandlerResponse {
+                    return custom(req)
+                }
+                return IPCResponse(id: req.id, success: true, message: nil)
+            }
+        )
+
+        let threeFilesContext = QuickSearchActionContext.selection([f1, f2, f3], source: .finderSelection)
+        let panelController = QuickSearchController(
+            finderContext: threeFilesContext,
+            launchRound: 1,
+            indexService: searchIndex,
+            config: actionConfig,
+            actionExecutor: executor
+        )
+        panelController.togglePin() // 固定面板便于连续验证三层状态和反馈
+
+        // 2A. 访达入口输入 "> zip" → 仅压缩出现，连按两次只派发一次完整三文件请求
+        panelController.updateQueryForTesting("> zip")
+        waitUntil(timeout: 3) {
+            panelController.currentLayerForTesting == .actions
+                && panelController.filteredActionsForTesting.map(\.id) == [QuickSearchActionID.compressZip]
+        }
+        let gate = DispatchSemaphore(value: 0)
+        delayExecution = gate
+        panelController.submitCurrentLayerForTesting()
+        panelController.submitCurrentLayerForTesting() // 执行中连按必须防重
+        gate.signal()
+        waitUntil(timeout: 3) { !panelController.isExecutingActionForTesting && recordedRequests.count == 1 }
+        delayExecution = nil
+        precondition(recordedRequests.count == 1, "连按应只派发一次压缩请求，实际：\(recordedRequests.count)")
+        precondition(recordedRequests[0].action == "compressZip", "真实 action 应为 compressZip")
+        precondition(recordedRequests[0].payload["items"]?.stringArrayValue == [f1, f2, f3].map(\.standardizedFileURL.path),
+                     "压缩请求应包含完整有序的三文件路径")
+        precondition(panelController.statusForTesting?.kind == .accepted,
+                     "异步压缩应报告已受理而非提前报成功，实际：\(String(describing: panelController.statusForTesting))")
+
+        // 模拟受理后后台任务失败的通知：面板应更新为失败状态
+        NotificationCenter.default.post(
+            name: RecentOperations.didFinishNotification,
+            object: OperationRecord(kind: .compress, subject: "b.txt", failure: "磁盘已满")
+        )
+        waitUntil(timeout: 2) { panelController.statusForTesting?.kind == .failed }
+
+        // 2B. 复用浮窗带新上下文 → 清空旧动作层且不串目标
+        panelController.bringToFront(finderContext: .directory(workDir), launchRound: 2)
+        precondition(panelController.currentLayerForTesting == .search, "新一轮唤起应回到搜索根层避免残留旧动作层")
+
+        // 2C. 快速换词后立刻按 ⌘K → 等待新查询代次就绪后才锁定 photo.png
+        panelController.updateQueryForTesting("photo", immediate: false)
+        panelController.openActionsForCurrentSelection()
+        waitUntil(timeout: 3) {
+            panelController.currentLayerForTesting == .actions
+                && panelController.activeContextForTesting.items.first?.url.lastPathComponent == "photo.png"
+        }
+        // 后台访达上下文更新不得覆盖 ⌘K 锁定的结果项
+        panelController.updateFinderContext(threeFilesContext, forRound: 2)
+        precondition(panelController.activeContextForTesting.items.first?.url.lastPathComponent == "photo.png",
+                     "访达上下文更新不得覆盖 ⌘K 锁定的搜索结果")
+
+        // 2D. 筛选转换 → ↩ 进二级格式选项 → Esc 退回一级保留筛选与选中 → Esc 退回搜索恢复原查询与选中项
+        panelController.updateQueryForTesting("转换")
+        precondition(panelController.filteredActionsForTesting.map(\.id) == [QuickSearchActionID.convertImage])
+        panelController.submitCurrentLayerForTesting()
+        precondition(panelController.currentLayerForTesting == .options(actionId: QuickSearchActionID.convertImage))
+        precondition(panelController.filteredOptionsForTesting.map(\.id) == ["format.jpeg", "format.heic"],
+                     "PNG 图片应列出 JPEG 与 HEIC 选项")
+
+        // 同步返回失败时保持当前层、筛选和目标，不提前报成功
+        nextHandlerResponse = { req in IPCResponse(id: req.id, success: false, message: "模拟图片转换拒绝") }
+        panelController.submitCurrentLayerForTesting()
+        waitUntil(timeout: 3) { !panelController.isExecutingActionForTesting && panelController.statusForTesting?.kind == .failed }
+        precondition(panelController.currentLayerForTesting == .options(actionId: QuickSearchActionID.convertImage),
+                     "执行失败后应停留在当前选项层以便用户修正")
+        nextHandlerResponse = nil
+
+        // 两级返回：先退回一级动作并保留筛选 "转换"，再退回搜索恢复 "photo"
+        panelController.triggerEscapeForTesting()
+        precondition(panelController.currentLayerForTesting == .actions && panelController.actionQueryForTesting == "转换",
+                     "第一下 Esc 应退回动作层并保留原筛选词")
+        panelController.triggerEscapeForTesting()
+        precondition(panelController.currentLayerForTesting == .search && panelController.searchQueryForTesting == "photo",
+                     "第二下 Esc 应退回搜索层并恢复原查询")
+
+        // 2E. 右键非高亮行「更多动作…」→ 必须绑定被点行，退出后恢复原高亮
+        panelController.updateQueryForTesting("txt", immediate: true)
+        waitUntil(timeout: 3) { panelController.selectedSearchItemIdForTesting?.hasSuffix(".txt") == true }
+        let originalSelectedId = panelController.selectedSearchItemIdForTesting
+        let nonHighlighted = QuickSearchResultItem(
+            path: img.path,
+            name: img.lastPathComponent,
+            displayParentPath: workDir.path,
+            isDirectory: false,
+            kind: .indexedMatch
+        )
+        precondition(originalSelectedId != nonHighlighted.id, "夹具应确保被点行与当前高亮行不同")
+        panelController.enterActions(for: nonHighlighted)
+        waitUntil(timeout: 3) {
+            panelController.currentLayerForTesting == .actions
+                && panelController.activeContextForTesting.items.first?.url.path == img.standardizedFileURL.path
+        }
+        panelController.triggerEscapeForTesting()
+        precondition(panelController.currentLayerForTesting == .search
+                     && panelController.selectedSearchItemIdForTesting == originalSelectedId,
+                     "右键非高亮行返回后应恢复原本的高亮项")
+
+        panelController.close(restoreFocus: false)
+        searchIndex.prepareForTermination()
+
+        // 3. 隔离目录文件安全、同名保护、历史与撤销验证（不触碰用户真实历史/撤销/剪切队列）
+        let isolatedHistory = RecentOperations(capacity: 20, storageURL: nil)
+        let isolatedUndo = UndoCenter(stateDirectory: undoDir)
+        var safetyCalls = 0
+
+        let fileSafetyExecutor = QuickSearchActionExecutor(
+            config: actionConfig,
+            snapshotProvider: {
+                QuickSearchActionSnapshot(
+                    enabledFeatureIds: enabledIds,
+                    templates: testTemplates,
+                    favorites: [.init(path: destDir.path, name: "Dest", isAvailable: true)]
+                )
+            },
+            terminalBundleIdProvider: { "com.apple.Terminal" },
+            isAccessibilityTrusted: { true },
+            requestHandler: { req in
+                safetyCalls += 1
+                switch req.action {
+                case "createFile":
+                    guard let dir = req.payload["directory"]?.stringValue,
+                          let base = req.payload["baseName"]?.stringValue,
+                          let ext = req.payload["ext"]?.stringValue,
+                          let content = req.payload["content"]?.stringValue else {
+                        return IPCResponse(id: req.id, success: false, message: "参数缺失")
+                    }
+                    guard PathAccessPolicy.isAllowed(dir, role: .destination, home: root.path, temporaryDirectory: root.path) else {
+                        return IPCResponse(id: req.id, success: false, message: "路径越界")
+                    }
+                    let dirURL = URL(fileURLWithPath: dir, isDirectory: true)
+                    let target = UniqueName.fileURL(baseName: base, ext: ext, in: dirURL)
+                    do {
+                        try Data(content.utf8).write(to: target, options: .withoutOverwriting)
+                        if let fp = FileFingerprint.capture(target) {
+                            isolatedUndo.register(UndoRecord(kind: .createFile, name: target.lastPathComponent,
+                                                             items: [.init(current: target, original: nil, fingerprint: fp)],
+                                                             cutQueueBefore: nil, finderSnapshot: nil))
+                        }
+                        isolatedHistory.record(OperationRecord(kind: .createFile, subject: target.lastPathComponent,
+                                                               results: [target], location: dirURL))
+                        return IPCResponse(id: req.id, success: true, message: target.path)
+                    } catch {
+                        return IPCResponse(id: req.id, success: false, message: error.localizedDescription)
+                    }
+                case "transferItems":
+                    guard let items = req.payload["items"]?.stringArrayValue,
+                          let dest = req.payload["destination"]?.stringValue,
+                          let modeRaw = req.payload["mode"]?.stringValue,
+                          let mode = FileTransferCheck.Mode(rawValue: modeRaw) else {
+                        return IPCResponse(id: req.id, success: false, message: "参数缺失")
+                    }
+                    guard items.allSatisfy({ PathAccessPolicy.isAllowed($0, role: .source, home: root.path, temporaryDirectory: root.path) }),
+                          PathAccessPolicy.isAllowed(dest, role: .destination, home: root.path, temporaryDirectory: root.path) else {
+                        return IPCResponse(id: req.id, success: false, message: "路径越界")
+                    }
+                    let destURL = URL(fileURLWithPath: dest, isDirectory: true)
+                    let result = FileTransferBatch.execute(
+                        sourcePaths: items,
+                        destDir: destURL,
+                        mode: mode,
+                        missingSourceMessage: "missing",
+                        destinationInsideSourceMessage: "inside"
+                    )
+                    guard result.firstError == nil, !result.done.isEmpty else {
+                        return IPCResponse(id: req.id, success: false, message: result.firstError ?? "empty")
+                    }
+                    let undoItems = result.transferred.compactMap { pair -> UndoRecord.Item? in
+                        FileFingerprint.capture(pair.current).map { UndoRecord.Item(current: pair.current, original: pair.original, fingerprint: $0) }
+                    }
+                    isolatedUndo.register(UndoRecord(kind: .move, name: destURL.lastPathComponent, items: undoItems,
+                                                     cutQueueBefore: nil, finderSnapshot: nil))
+                    isolatedHistory.record(OperationRecord(kind: .move, subject: destURL.lastPathComponent,
+                                                           results: result.done, location: destURL))
+                    return IPCResponse(id: req.id, success: true, message: nil)
+                default:
+                    return IPCResponse(id: req.id, success: false, message: "unsupported")
+                }
+            }
+        )
+
+        // 3A. 新建文件落盘、同名保护、历史与撤销
+        var createOutcome1: QuickSearchExecutionOutcome?
+        fileSafetyExecutor.execute(actionId: QuickSearchActionID.newFile, optionId: "template.txt",
+                                   context: .directory(workDir)) { createOutcome1 = $0 }
+        waitUntil(timeout: 2) { createOutcome1 != nil }
+        if case .succeeded = createOutcome1 {} else { preconditionFailure("首次新建文件应成功") }
+        let created1 = workDir.appendingPathComponent("untitled.txt")
+        try Data("keep-me".utf8).write(to: created1)
+
+        var createOutcome2: QuickSearchExecutionOutcome?
+        fileSafetyExecutor.execute(actionId: QuickSearchActionID.newFile, optionId: "template.txt",
+                                   context: .directory(workDir)) { createOutcome2 = $0 }
+        waitUntil(timeout: 2) { createOutcome2 != nil }
+        let created2 = workDir.appendingPathComponent("untitled 1.txt")
+        precondition(fm.fileExists(atPath: created2.path), "同名保护应生成 untitled 1.txt 而不覆盖原文件")
+        precondition((try? String(contentsOf: created1, encoding: .utf8)) == "keep-me", "原 untitled.txt 内容不得被覆盖")
+        precondition(isolatedHistory.records.count == 2, "新建操作应写入隔离历史")
+        if let undoRec = isolatedUndo.beginUndo() {
+            let undoRes = UndoExecutor.run(undoRec, trash: { try fm.removeItem(at: $0) })
+            isolatedUndo.endUndo()
+            precondition(undoRes.skipped.isEmpty && !fm.fileExists(atPath: created2.path), "撤销应安全移除新建文件")
+        } else {
+            preconditionFailure("新建文件应登记可撤销记录")
+        }
+
+        // 3B. 移动到常用目录落盘、同名保护、历史与撤销回原位
+        let moveSource = workDir.appendingPathComponent("move-me.txt")
+        try Data("payload".utf8).write(to: moveSource)
+        try Data("existing".utf8).write(to: destDir.appendingPathComponent("move-me.txt"))
+        var moveOutcome: QuickSearchExecutionOutcome?
+        fileSafetyExecutor.execute(
+            actionId: QuickSearchActionID.moveTo,
+            optionId: "favorite.\(QuickSearchActionCatalog.stableHash(destDir.path))",
+            context: .selection([moveSource])
+        ) { moveOutcome = $0 }
+        waitUntil(timeout: 2) { moveOutcome != nil }
+        if case .accepted = moveOutcome {} else { preconditionFailure("移动动作应被受理") }
+        let movedCopy = destDir.appendingPathComponent("move-me 1.txt")
+        precondition(!fm.fileExists(atPath: moveSource.path) && fm.fileExists(atPath: movedCopy.path),
+                     "移动应落盘并保护目标目录同名文件")
+        precondition((try? String(contentsOf: destDir.appendingPathComponent("move-me.txt"), encoding: .utf8)) == "existing",
+                     "目标目录原有同名文件不得被覆盖")
+        if let undoRec = isolatedUndo.beginUndo() {
+            let undoRes = UndoExecutor.run(undoRec, trash: { try fm.removeItem(at: $0) })
+            isolatedUndo.endUndo()
+            precondition(undoRes.skipped.isEmpty && fm.fileExists(atPath: moveSource.path) && !fm.fileExists(atPath: movedCopy.path),
+                         "撤销移动应将文件准确恢复到原位置")
+        } else {
+            preconditionFailure("移动应登记可撤销记录")
+        }
+
+        // 3C. 越界目录、目标移除与配置关停不写入
+        let callsBeforeGuards = safetyCalls
+        // 越界目录（/etc）
+        var outOfBoundsOutcome: QuickSearchExecutionOutcome?
+        fileSafetyExecutor.execute(actionId: QuickSearchActionID.newFile, optionId: "template.txt",
+                                   context: .directory(URL(fileURLWithPath: "/etc", isDirectory: true))) { outOfBoundsOutcome = $0 }
+        waitUntil(timeout: 2) { outOfBoundsOutcome != nil }
+        if case .failed = outOfBoundsOutcome {} else { preconditionFailure("越界目录必须拒绝写入") }
+
+        // 目标执行前移除 → 直接在复核阶段拦截，不调用 handler
+        let vanished = workDir.appendingPathComponent("vanish.txt")
+        try Data("bye".utf8).write(to: vanished)
+        let vanishedContext = QuickSearchActionContext.selection([vanished])
+        try fm.removeItem(at: vanished)
+        let callsBeforeVanish = safetyCalls
+        var vanishOutcome: QuickSearchExecutionOutcome?
+        fileSafetyExecutor.execute(actionId: QuickSearchActionID.compressZip, optionId: nil,
+                                   context: vanishedContext) { vanishOutcome = $0 }
+        waitUntil(timeout: 2) { vanishOutcome != nil }
+        if case .failed = vanishOutcome {} else { preconditionFailure("目标移除后必须安全失败") }
+        precondition(safetyCalls == callsBeforeVanish, "目标已移除时不得下发底层请求")
+
+        // 配置关停 → 直接在复核阶段拦截，不调用 handler
+        enabledIds.remove(MenuFeatureCatalog.newFile)
+        let callsBeforeDisabled = safetyCalls
+        var disabledOutcome: QuickSearchExecutionOutcome?
+        fileSafetyExecutor.execute(actionId: QuickSearchActionID.newFile, optionId: "template.txt",
+                                   context: .directory(workDir)) { disabledOutcome = $0 }
+        waitUntil(timeout: 2) { disabledOutcome != nil }
+        if case .failed = disabledOutcome {} else { preconditionFailure("功能关停后必须安全失败") }
+        precondition(safetyCalls == callsBeforeDisabled && callsBeforeGuards >= 0, "功能关停后不得下发底层请求")
+
+        print("✓ 快速搜索上下文动作集成与隔离文件安全测试全部通过")
     }
 
     static func canRegister(_ shortcut: ActionShortcut,

@@ -462,15 +462,18 @@ public struct UndoRecord: Equatable {
     public let finderSnapshot: FinderUndoSnapshot?
     /// 显示用项数；剪切没有 items（不动文件），由登记方给出本次新增的项数
     public var displayCount: Int?
+    /// 所属批量任务的稳定唯一标识；供「撤销本批」按身份原子领取，避免误撤销其他批次
+    public let batchId: UUID?
 
     public init(kind: Kind, name: String, items: [Item], cutQueueBefore: [String]?,
-                finderSnapshot: FinderUndoSnapshot?, displayCount: Int? = nil) {
+                finderSnapshot: FinderUndoSnapshot?, displayCount: Int? = nil, batchId: UUID? = nil) {
         self.kind = kind
         self.name = name
         self.items = items
         self.cutQueueBefore = cutQueueBefore
         self.finderSnapshot = finderSnapshot
         self.displayCount = displayCount
+        self.batchId = batchId
     }
 
     public var count: Int { displayCount ?? items.count }
@@ -499,7 +502,7 @@ public struct UndoRecord: Equatable {
             let currentSet = Set(cutQueue)
             let keptBefore = before.filter { currentSet.contains($0) }
             return UndoRecord(kind: kind, name: name, items: items, cutQueueBefore: keptBefore,
-                              finderSnapshot: finderSnapshot, displayCount: addedCount)
+                              finderSnapshot: finderSnapshot, displayCount: addedCount, batchId: batchId)
         }
         let kept = items.filter { item in
             locate(item.current).map { $0.isSameItem(as: item.fingerprint) } ?? false
@@ -507,6 +510,6 @@ public struct UndoRecord: Equatable {
         guard !kept.isEmpty else { return nil }
         guard kept.count != items.count else { return self }
         return UndoRecord(kind: kind, name: name, items: kept, cutQueueBefore: cutQueueBefore,
-                          finderSnapshot: finderSnapshot, displayCount: displayCount)
+                          finderSnapshot: finderSnapshot, displayCount: displayCount, batchId: batchId)
     }
 }

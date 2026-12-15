@@ -54,7 +54,7 @@
         <div class="hero-copy">
           <p class="meta-line" data-en="macOS 13+ · Apple Silicon · Free &amp; open source">macOS 13+ · Apple Silicon · 免费开源</p>
           <h1 class="display" data-en="Finder. A little <span class='accent'>better</span>.">Finder，再<span class="accent">顺手</span>一点。</h1>
-          <p class="hero-lede" data-en="Create files, see file and folder disk usage, open a terminal, and cut &amp; paste from Finder’s right-click menu.">右键新建文件、查看文件和文件夹占用、打开终端、剪切粘贴。</p>
+          <p class="hero-lede" data-en="Create files, inspect folder disk usage with incremental streaming, open a terminal, and cut &amp; paste from Finder’s right-click menu.">右键新建文件、逐批查看文件和文件夹磁盘占用、打开终端、剪切粘贴。</p>
           <div class="hero-actions">
             <a class="button button-primary" href="/download/FinderRight.dmg"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg><span data-en="Download for Mac">下载 Mac 版</span></a>
             <a class="button button-ghost" href="https://github.com/funny-dog/FinderRight" target="_blank" rel="noopener noreferrer" data-en="Go to GitHub to star">前往 GitHub 点 Star</a>
@@ -152,7 +152,7 @@
           <article class="feature">
             <div class="feature-top"><span class="feature-index">05</span><span class="feature-icon"><svg aria-hidden="true"><use href="assets/icons.svg#i-move"/></svg></span></div>
             <h3><button class="feature-toggle" type="button" aria-expanded="false" aria-controls="panel-move" data-en="Move · Copy · Compress">移动 · 复制 · 压缩</button></h3>
-            <p data-en="Move or copy to a favorite folder in one click, batch rename files, convert or scale images, or make and extract ZIPs in place.">一键移动或复制到常用目录，支持批量重命名、转换与缩放图片，也能压缩为 ZIP、解压到当前文件夹。</p>
+            <p data-en="Move or copy to a favorite folder in one click, batch rename with character-level diff preview, convert or scale images, or make and extract ZIPs in place.">一键移动或复制到常用目录，支持带字符级差异预览的批量重命名、转换与缩放图片，也能压缩为 ZIP、解压到当前文件夹。</p>
             <ul class="tags"><li data-en="Favorites">常用目录</li><li>ZIP</li><li data-en="Image tools">图片</li></ul>
           </article>
           <article class="feature">
@@ -357,7 +357,7 @@
 </div></div>
             <div class="panel-side">
               <p class="eyebrow"><span>04</span> <span data-en="Copy path">复制路径</span></p>
-              <ol class="panel-steps"><li><span class="step-n">1</span><span data-en="Right-click a file and choose Copy Path or Copy File Name.">选中文件右键「复制路径」或「复制文件名」。</span></li><li><span class="step-n">2</span><span data-en="In Settings → Features, choose the path format (absolute, ~, shell-escaped, or URL) and whether file names include extensions.">在设置「功能」里选择路径格式（绝对路径、~ 路径、终端转义或文件 URL）及文件名是否带扩展名。</span></li><li><span class="step-n">3</span><span data-en="Use Quick Search… to find local files by name or paste a path to reveal it in Finder, or enable Developer Tools for hashes, file comparison and Git status.">用「快速搜索…」按文件名查找或粘贴路径直接定位，也可开启「开发者工具」使用哈希、文件对比与 Git 状态。</span></li></ol>
+              <ol class="panel-steps"><li><span class="step-n">1</span><span data-en="Right-click a file and choose Copy Path or Copy File Name.">选中文件右键「复制路径」或「复制文件名」。</span></li><li><span class="step-n">2</span><span data-en="In Settings → Features, choose the path format (absolute, ~, shell-escaped, or URL) and whether file names include extensions.">在设置「功能」里选择路径格式（绝对路径、~ 路径、终端转义或文件 URL）及文件名是否带扩展名。</span></li><li><span class="step-n">3</span><span data-en="Use Quick Search… to find local files by name or jump to paths; type > to run actions on the current Finder target, or press ⌘K / right-click More Actions… on a result, using Esc or Backspace on empty input to step back (global actions still work without Accessibility or a Finder target; cloud selection depends on macOS Services).">用「快速搜索…」按文件名查找或粘贴路径定位；开头输入 &gt; 可对当前访达目标执行动作，选中结果按 ⌘K 或右键「更多动作…」进入二级操作，按 Esc / 空输入按 ⌫ 逐级返回（无辅助功能或未获选区/目录时仍可用全局动作；云盘选区视系统服务提供而定）。</span></li></ol>
             </div>
             <button class="panel-close icon-btn" type="button" aria-label="收起示意图" data-en-label="Close illustration"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
           </div>
@@ -409,7 +409,7 @@
 </div></div>
             <div class="panel-side">
               <p class="eyebrow"><span>05</span> <span data-en="Move · Copy · Compress">移动 · 复制 · 压缩</span></p>
-              <ol class="panel-steps"><li><span class="step-n">1</span><span data-en="Select files, choose Move To or Copy To, then pick a favorite folder.">选中文件右键「移动到」或「复制到」，选一个常用目录。</span></li><li><span class="step-n">2</span><span data-en="Add and reorder folders in Settings → Favorite Folders, with optional recent-first sorting.">在设置「常用目录」里添加文件夹、调整顺序，支持按最近使用优先排列。</span></li><li><span class="step-n">3</span><span data-en="Compress and extract are off by default; turn them on in Settings → Features for UTF-8 ZIPs without garbled Chinese names on Windows.">压缩和解压默认关闭，可在设置「功能」里打开，生成的 UTF-8 ZIP 在 Windows 上中文名不乱码。</span></li></ol>
+              <ol class="panel-steps"><li><span class="step-n">1</span><span data-en="Select files, choose Move To or Copy To, then pick a favorite folder. Longer batches show item progress where you can cancel remaining items and undo completed ones.">选中文件右键「移动到」或「复制到」，选一个常用目录；耗时批次会显示项目进度，支持停止后续项或撤销本批已完成项。</span></li><li><span class="step-n">2</span><span data-en="Add and reorder folders in Settings → Favorite Folders, with optional recent-first sorting.">在设置「常用目录」里添加文件夹、调整顺序，支持按最近使用优先排列。</span></li><li><span class="step-n">3</span><span data-en="Compress and extract are off by default; turn them on in Settings → Features for UTF-8 ZIPs without garbled Chinese names on Windows.">压缩和解压默认关闭，可在设置「功能」里打开，生成的 UTF-8 ZIP 在 Windows 上中文名不乱码。</span></li></ol>
             </div>
             <button class="panel-close icon-btn" type="button" aria-label="收起示意图" data-en-label="Close illustration"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
           </div>
@@ -590,7 +590,7 @@
         <div class="install-grid" id="panel-install-brew" role="tabpanel" aria-labelledby="tab-brew">
           <ol class="install-steps">
             <li><span class="step-n">1</span><div><h3 data-en="Install with one command">终端一行安装</h3><p data-en="Run the command on the right. Homebrew removes the quarantine attribute automatically.">运行右侧命令安装，Homebrew 会自动移除隔离属性，无需额外放行。</p></div></li>
-            <li><span class="step-n">2</span><div><h3 data-en="Enable the extension and permissions">启用扩展，完成授权</h3><p data-en="Open FinderRight, follow its guide to enable the Finder extension, then grant Full Disk Access and Accessibility.">打开 FinderRight，按应用引导启用访达扩展，再授予完全磁盘访问和辅助功能权限。</p></div></li>
+            <li><span class="step-n">2</span><div><h3 data-en="Enable the extension and permissions">启用扩展，完成授权</h3><p data-en="Open FinderRight, enable the Finder extension, then grant Full Disk Access and Accessibility—drag FinderRight.app from the side guide card into the list (or add it with &quot;+&quot;), and reopen the app if macOS prompts.">打开 FinderRight，按应用引导启用访达扩展，再授予完全磁盘访问和辅助功能权限；打开权限设置后可将旁边的 FinderRight.app 引导卡拖入列表（或点「+」手动添加），若系统提示则重新打开应用即可。</p></div></li>
           </ol>
           <aside class="term">
             <div class="term-bar" aria-hidden="true"><i></i><i></i><i></i><span>Terminal</span></div>
@@ -607,7 +607,7 @@
           <ol class="install-steps">
             <li><span class="step-n">1</span><div><h3 data-en="Drag into Applications">拖入「应用程序」</h3><p data-en="Open the downloaded FinderRight.dmg and drag FinderRight into Applications.">打开下载好的 FinderRight.dmg，把 FinderRight 拖进「应用程序」文件夹。</p></div></li>
             <li><span class="step-n">2</span><div><h3><span data-en="Remove quarantine attribute">移除隔离属性</span><span class="step-badge" data-en="Required">必做</span></h3><p data-en="The app is self-signed and not notarized by Apple. Run the command on the right in Terminal before opening it, or macOS will block launch.">应用使用自签名证书且未经 Apple 公证，首次打开前必须在终端执行右侧命令，否则会被 macOS 拦截。</p></div></li>
-            <li><span class="step-n">3</span><div><h3 data-en="Enable the extension and permissions">启用扩展，完成授权</h3><p data-en="Open FinderRight, follow its guide to enable the Finder extension, then grant Full Disk Access and Accessibility.">打开 FinderRight，按应用引导启用访达扩展，再授予完全磁盘访问和辅助功能权限。</p></div></li>
+            <li><span class="step-n">3</span><div><h3 data-en="Enable the extension and permissions">启用扩展，完成授权</h3><p data-en="Open FinderRight, enable the Finder extension, then grant Full Disk Access and Accessibility—drag FinderRight.app from the side guide card into the list (or add it with &quot;+&quot;), and reopen the app if macOS prompts.">打开 FinderRight，按应用引导启用访达扩展，再授予完全磁盘访问和辅助功能权限；打开权限设置后可将旁边的 FinderRight.app 引导卡拖入列表（或点「+」手动添加），若系统提示则重新打开应用即可。</p></div></li>
           </ol>
           <aside class="term">
             <div class="term-bar" aria-hidden="true"><i></i><i></i><i></i><span>Terminal</span></div>

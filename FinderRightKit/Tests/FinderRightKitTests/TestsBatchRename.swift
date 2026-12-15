@@ -906,6 +906,98 @@ enum BatchRenameTests {
             try assertEqual(b2Entry?.problem, .exists, "prepare 后新增的外部同名文件应实时检出 .exists 冲突")
         }
 
+        runTest("批量重命名：字符级 Diff 覆盖无改动、插入删除、大小写、序号、多处分离替换、重复字符与多字形簇") {
+            func verifyInvariants(_ oldName: String, _ newName: String) throws -> BatchRenameNameDiff {
+                let diff = BatchRename.diff(oldName: oldName, newName: newName)
+                try assertEqual(diff.oldSegments.map(\.text).joined(), oldName, "旧名片段应精确拼回原名")
+                try assertEqual(diff.newSegments.map(\.text).joined(), newName, "新名片段应精确拼回新名")
+                try assertTrue(diff.oldSegments.allSatisfy { $0.kind != .added }, "旧名侧不应含新增片段")
+                try assertTrue(diff.newSegments.allSatisfy { $0.kind != .removed }, "新名侧不应含删除片段")
+                return diff
+            }
+
+            // 1. 无改动
+            let same = try verifyInvariants("report.pdf", "report.pdf")
+            try assertEqual(same.oldSegments, [.init(text: "report.pdf", kind: .unchanged)])
+            try assertEqual(same.newSegments, [.init(text: "report.pdf", kind: .unchanged)])
+
+            // 2. 纯插入与纯删除
+            let inserted = try verifyInvariants("photo.jpg", "2026_photo_final.jpg")
+            try assertEqual(inserted.oldSegments, [.init(text: "photo.jpg", kind: .unchanged)])
+            try assertEqual(inserted.newSegments, [
+                .init(text: "2026_", kind: .added),
+                .init(text: "photo", kind: .unchanged),
+                .init(text: "_final", kind: .added),
+                .init(text: ".jpg", kind: .unchanged),
+            ])
+            let deleted = try verifyInvariants("draft_report_old.txt", "report.txt")
+            try assertEqual(deleted.oldSegments, [
+                .init(text: "draft_", kind: .removed),
+                .init(text: "report", kind: .unchanged),
+                .init(text: "_old", kind: .removed),
+                .init(text: ".txt", kind: .unchanged),
+            ])
+            try assertEqual(deleted.newSegments, [.init(text: "report.txt", kind: .unchanged)])
+
+            // 3. 多处分离变更之间保留未修改文字（不能把整个中间段标亮）
+            let multi = try verifyInvariants("archive.2025.old.tar.gz", "archive.2026.new.tar.gz")
+            try assertEqual(multi.oldSegments, [
+                .init(text: "archive.202", kind: .unchanged),
+                .init(text: "5", kind: .removed),
+                .init(text: ".", kind: .unchanged),
+                .init(text: "old", kind: .removed),
+                .init(text: ".tar.gz", kind: .unchanged),
+            ])
+            try assertEqual(multi.newSegments, [
+                .init(text: "archive.202", kind: .unchanged),
+                .init(text: "6", kind: .added),
+                .init(text: ".", kind: .unchanged),
+                .init(text: "new", kind: .added),
+                .init(text: ".tar.gz", kind: .unchanged),
+            ])
+            let multiWord = try verifyInvariants("report_2025_client_draft.pdf", "report_2026_client_final.pdf")
+            try assertTrue(multiWord.oldSegments.contains(.init(text: "_client_", kind: .unchanged)),
+                           "两处分离变更之间未修改的单词应保持 unchanged")
+
+            // 4. 大小写与序号
+            let letterCase = try verifyInvariants("Alpha_01.txt", "alpha_01.txt")
+            try assertEqual(letterCase.oldSegments, [
+                .init(text: "A", kind: .removed),
+                .init(text: "lpha_01.txt", kind: .unchanged),
+            ])
+            try assertEqual(letterCase.newSegments, [
+                .init(text: "a", kind: .added),
+                .init(text: "lpha_01.txt", kind: .unchanged),
+            ])
+            _ = try verifyInvariants("IMG_9981.HEIC", "trip_001.HEIC")
+
+            // 5. 重复字符对齐确定性
+            let rep1 = try verifyInvariants("aaabaaa.txt", "aabaa.txt")
+            let rep2 = BatchRename.diff(oldName: "aaabaaa.txt", newName: "aabaa.txt")
+            try assertEqual(rep1, rep2, "重复字符对齐结果必须确定一致")
+            try assertTrue(rep1.oldSegments.contains(.init(text: "b", kind: .unchanged)))
+
+            // 6. 中文、组合音标与家庭 emoji（完整 Character 字形簇不被拆断）
+            let cn = try verifyInvariants("产品设计稿_第一版.sketch", "产品设计稿_定稿版.sketch")
+            try assertTrue(cn.oldSegments.contains(.init(text: "产品设计稿_", kind: .unchanged)))
+            try assertTrue(cn.oldSegments.contains(.init(text: "第一", kind: .removed)))
+            try assertTrue(cn.newSegments.contains(.init(text: "定稿", kind: .added)))
+
+            let combiningOld = "cafe\u{0301}_draft.txt"
+            let combiningNew = "cafe\u{0301}_final.txt"
+            let combiningDiff = try verifyInvariants(combiningOld, combiningNew)
+            try assertTrue(combiningDiff.oldSegments.first == .init(text: "cafe\u{0301}_", kind: .unchanged),
+                           "组合音标 e+◌́ 应作为完整字形簇保持未变")
+
+            let emojiOld = "合影_👨‍👩‍👧‍👦_2025.png"
+            let emojiNew = "合影_👨‍👩‍👧‍👦_2026.png"
+            let emojiDiff = try verifyInvariants(emojiOld, emojiNew)
+            try assertTrue(emojiDiff.oldSegments.first == .init(text: "合影_👨‍👩‍👧‍👦_202", kind: .unchanged),
+                           "家庭 emoji 应作为单个完整 Character 保持未变")
+            try assertTrue(emojiDiff.oldSegments.contains(.init(text: "5", kind: .removed)))
+            try assertTrue(emojiDiff.newSegments.contains(.init(text: "6", kind: .added)))
+        }
+
         runTest("撤销指纹：大目录批量采集与流式早退校验覆盖符号链接、增删改及浅指纹拒绝") {
             let root = makeTempDirectory()
             defer { try? FileManager.default.removeItem(at: root) }

@@ -430,3 +430,157 @@ public enum BatchRename {
         return (ns.deletingPathExtension, ns.pathExtension)
     }
 }
+
+// MARK: - 字符级文件名差异（纯展示计算，不改变改名计划与执行语义）
+
+public struct BatchRenameDiffSegment: Equatable {
+    public enum Kind: Equatable {
+        case unchanged
+        case removed
+        case added
+    }
+
+    public let text: String
+    public let kind: Kind
+
+    public init(text: String, kind: Kind) {
+        self.text = text
+        self.kind = kind
+    }
+}
+
+public struct BatchRenameNameDiff: Equatable {
+    public let oldSegments: [BatchRenameDiffSegment]
+    public let newSegments: [BatchRenameDiffSegment]
+
+    public init(oldSegments: [BatchRenameDiffSegment], newSegments: [BatchRenameDiffSegment]) {
+        self.oldSegments = oldSegments
+        self.newSegments = newSegments
+    }
+}
+
+public extension BatchRename {
+    /// 按 Swift `Character`（完整字形簇）计算原名与新名的字符级差异。
+    /// - 保留多处分离变更之间未修改的文字，不只做首尾公共前后缀裁剪；
+    /// - 重复字符按确定性规则对齐（LCS DP + 固定平局偏好），两侧片段始终可精确拼回完整原名与新名；
+    /// - 对超长中间段提供有界回退，避免极端输入下的内存与时间开销。
+    static func diff(oldName: String, newName: String) -> BatchRenameNameDiff {
+        if oldName == newName {
+            let segment = oldName.isEmpty ? [] : [BatchRenameDiffSegment(text: oldName, kind: .unchanged)]
+            return BatchRenameNameDiff(oldSegments: segment, newSegments: segment)
+        }
+
+        let oldChars = Array(oldName)
+        let newChars = Array(newName)
+        let minCount = min(oldChars.count, newChars.count)
+
+        var prefixLen = 0
+        while prefixLen < minCount && oldChars[prefixLen] == newChars[prefixLen] {
+            prefixLen += 1
+        }
+
+        var suffixLen = 0
+        while suffixLen < (minCount - prefixLen)
+                && oldChars[oldChars.count - 1 - suffixLen] == newChars[newChars.count - 1 - suffixLen] {
+            suffixLen += 1
+        }
+
+        var oldSegments: [BatchRenameDiffSegment] = []
+        var newSegments: [BatchRenameDiffSegment] = []
+
+        func append(_ chars: ArraySlice<Character>, kind: BatchRenameDiffSegment.Kind, to target: inout [BatchRenameDiffSegment]) {
+            guard !chars.isEmpty else { return }
+            let text = String(chars)
+            if let last = target.last, last.kind == kind {
+                target[target.count - 1] = BatchRenameDiffSegment(text: last.text + text, kind: kind)
+            } else {
+                target.append(BatchRenameDiffSegment(text: text, kind: kind))
+            }
+        }
+
+        if prefixLen > 0 {
+            append(oldChars[0..<prefixLen], kind: .unchanged, to: &oldSegments)
+            append(newChars[0..<prefixLen], kind: .unchanged, to: &newSegments)
+        }
+
+        let midOld = Array(oldChars[prefixLen..<(oldChars.count - suffixLen)])
+        let midNew = Array(newChars[prefixLen..<(newChars.count - suffixLen)])
+        let m = midOld.count
+        let n = midNew.count
+
+        if m == 0 {
+            if n > 0 {
+                append(midNew[0..<n], kind: .added, to: &newSegments)
+            }
+        } else if n == 0 {
+            append(midOld[0..<m], kind: .removed, to: &oldSegments)
+        } else if m * n <= 65_536 {
+            // 递归按「最长公共连续子串」对齐（类似 difflib.SequenceMatcher）：
+            // 既保留多处分离变更之间未修改的文字，又避免裸 LCS 把完整单词拆成零散单字母碎片；
+            // 平局时固定取更靠左的匹配位置，保证重复字符对齐结果 100% 确定。
+            func align(oldRange: Range<Int>, newRange: Range<Int>) {
+                let oldLen = oldRange.count
+                let newLen = newRange.count
+                if oldLen == 0 {
+                    if newLen > 0 { append(midNew[newRange], kind: .added, to: &newSegments) }
+                    return
+                }
+                if newLen == 0 {
+                    append(midOld[oldRange], kind: .removed, to: &oldSegments)
+                    return
+                }
+
+                var prevRow = [Int](repeating: 0, count: newLen + 1)
+                var currRow = [Int](repeating: 0, count: newLen + 1)
+                var bestLen = 0
+                var bestOldStart = oldRange.lowerBound
+                var bestNewStart = newRange.lowerBound
+
+                for oi in 0..<oldLen {
+                    let cOld = midOld[oldRange.lowerBound + oi]
+                    for ni in 0..<newLen {
+                        if cOld == midNew[newRange.lowerBound + ni] {
+                            let run = prevRow[ni] + 1
+                            currRow[ni + 1] = run
+                            if run > bestLen {
+                                bestLen = run
+                                bestOldStart = oldRange.lowerBound + oi + 1 - run
+                                bestNewStart = newRange.lowerBound + ni + 1 - run
+                            }
+                        } else {
+                            currRow[ni + 1] = 0
+                        }
+                    }
+                    swap(&prevRow, &currRow)
+                    for k in 0...newLen { currRow[k] = 0 }
+                }
+
+                guard bestLen > 0 else {
+                    append(midOld[oldRange], kind: .removed, to: &oldSegments)
+                    append(midNew[newRange], kind: .added, to: &newSegments)
+                    return
+                }
+
+                align(oldRange: oldRange.lowerBound..<bestOldStart,
+                      newRange: newRange.lowerBound..<bestNewStart)
+                append(midOld[bestOldStart..<(bestOldStart + bestLen)], kind: .unchanged, to: &oldSegments)
+                append(midNew[bestNewStart..<(bestNewStart + bestLen)], kind: .unchanged, to: &newSegments)
+                align(oldRange: (bestOldStart + bestLen)..<oldRange.upperBound,
+                      newRange: (bestNewStart + bestLen)..<newRange.upperBound)
+            }
+
+            align(oldRange: 0..<m, newRange: 0..<n)
+        } else {
+            // 极端超长中间段有界回退
+            append(midOld[0..<m], kind: .removed, to: &oldSegments)
+            append(midNew[0..<n], kind: .added, to: &newSegments)
+        }
+
+        if suffixLen > 0 {
+            append(oldChars[(oldChars.count - suffixLen)..<oldChars.count], kind: .unchanged, to: &oldSegments)
+            append(newChars[(newChars.count - suffixLen)..<newChars.count], kind: .unchanged, to: &newSegments)
+        }
+
+        return BatchRenameNameDiff(oldSegments: oldSegments, newSegments: newSegments)
+    }
+}

@@ -87,9 +87,9 @@ public enum DiskUsage {
 
     // MARK: - 目录直属项占用分析
 
-    /// 扫描目录的直接子项占用并降序排列。
+    /// 扫描目录的直接子项占用并降序排列，支持在读取批次和子目录完成时增量回调。
     /// - 符号链接不跟随、不进入；
-    /// - 并发扫描直接子目录，缩短多目录场景下的总耗时；
+    /// - 并发扫描直接子目录，且不阻塞顶层平铺文件批次的即时产出；
     /// - 用户取消时立即中止并返回 nil；
     /// - 个别子目录若无权限读取则安全跳过，不让单项权限阻断整体统计；
     /// - 仅统计真实目录与常规文件，过滤套接字、管道等特殊文件。
@@ -98,6 +98,28 @@ public enum DiskUsage {
         deadline: Date? = nil,
         concurrency: Int = defaultConcurrency,
         isCancelled: @escaping () -> Bool = { false }
+    ) -> DiskUsageBreakdown? {
+        inspectDirectChildren(
+            at: directoryURL,
+            deadline: deadline,
+            concurrency: concurrency,
+            isCancelled: isCancelled,
+            onProgress: nil
+        )
+    }
+
+    /// 流式增量扫描入口：原有调用保持兼容，提供 `onProgress` 时按读取批次和子目录完成增量回调。
+    /// - Parameters:
+    ///   - batchBufferSize: `getattrlistbulk` 单批缓冲区字节数（默认 256 KiB；测试可传较小值触发多批枚举）。
+    ///   - directoryBytesResolver: 可选子目录占用计算注入点（默认复用 `allocatedBytes`，供测试构建确定性同步点）。
+    public static func inspectDirectChildren(
+        at directoryURL: URL,
+        deadline: Date? = nil,
+        concurrency: Int = defaultConcurrency,
+        batchBufferSize: Int = 256 * 1024,
+        isCancelled: @escaping () -> Bool = { false },
+        directoryBytesResolver: ((URL, Date?, Int, @escaping () -> Bool) -> Int64?)? = nil,
+        onProgress: ((DiskUsageProgress) -> Void)?
     ) -> DiskUsageBreakdown? {
         guard directoryURL.isFileURL else { return nil }
 
@@ -116,62 +138,268 @@ public enum DiskUsage {
 
         if shouldStop() { return nil }
 
-        guard let entries = try? BulkDirectoryAttributes.entries(atPath: directoryURL.path) else {
+        let workerLimit = max(1, concurrency)
+        let childConcurrency = max(1, workerLimit / 2)
+        let resolver = directoryBytesResolver ?? { url, dl, conc, cancel in
+            allocatedBytes(at: url, deadline: dl, concurrency: conc, isCancelled: cancel)
+        }
+
+        // 有界固定 worker 池：最多启动 workerLimit 个全局队列任务，避免海量同级子目录创建成千上万个阻塞工作项
+        let workCondition = NSCondition()
+        var pendingQueue: [(name: String, path: String)] = []
+        var pendingQueueHead = 0
+        var enumerationCompleteForWorkers = false
+        var spawnedWorkers = 0
+        let group = DispatchGroup()
+
+        let lock = NSLock()
+        var dirCount = 0
+        var fileCount = 0
+        var accumulatedBytes: Int64 = 0
+        var rawItems: [(name: String, path: String, isDirectory: Bool, bytes: Int64)] = []
+        // O(1) 维护活跃待处理目录（swap-with-last 删除），彻底消除对历史目录的 O(N^2) 全量遍历
+        var activePending: [DiskUsageProgress.PendingDirectory] = []
+        var activePendingIndex: [String: Int] = [:]
+        var enumerationFinished = false
+
+        // 生产端串行合并派发器：不持锁回调外部 onProgress，且严格按 sequence 单调顺序发出，高频完成自动合并
+        let inlinePendingSnapshotLimit = 64
+        var sequence: UInt64 = 0
+        var isEmitting = false
+        var hasPendingEmission = false
+        var bufferedCompletedItems: [DiskUsageItem] = []
+        var bufferedAddedPending: [DiskUsageProgress.PendingDirectory] = []
+        var bufferedFinishedDirPaths: [String] = []
+
+        func removeActivePendingLocked(_ path: String) {
+            guard let idx = activePendingIndex.removeValue(forKey: path) else { return }
+            let lastIdx = activePending.count - 1
+            if idx != lastIdx {
+                let moved = activePending[lastIdx]
+                activePending[idx] = moved
+                activePendingIndex[moved.path] = idx
+            }
+            activePending.removeLast()
+        }
+
+        // 绝不在持锁状态下调用外部回调；串行排空缓冲区，杜绝并发乱序与重复全量遍历
+        func drainProgressEmissions() {
+            guard let onProgress else { return }
+            while true {
+                lock.lock()
+                if isEmitting || shouldStop() || !hasPendingEmission {
+                    lock.unlock()
+                    return
+                }
+                isEmitting = true
+                hasPendingEmission = false
+                let completed = bufferedCompletedItems
+                bufferedCompletedItems.removeAll(keepingCapacity: true)
+                let added = bufferedAddedPending
+                bufferedAddedPending.removeAll(keepingCapacity: true)
+                let finished = bufferedFinishedDirPaths
+                bufferedFinishedDirPaths.removeAll(keepingCapacity: true)
+                let pendingSnapshot = activePending.count <= inlinePendingSnapshotLimit ? activePending : []
+                sequence &+= 1
+                let payload = DiskUsageProgress(
+                    directoryURL: directoryURL,
+                    completedItems: completed,
+                    pendingDirectories: pendingSnapshot,
+                    accumulatedBytes: accumulatedBytes,
+                    discoveredDirectoryCount: dirCount,
+                    discoveredFileCount: fileCount,
+                    isDirectoryEnumerationFinished: enumerationFinished,
+                    sequence: sequence,
+                    addedPendingDirectories: added,
+                    finishedDirectoryPaths: finished,
+                    usesIncrementalPending: true
+                )
+                lock.unlock()
+
+                if !shouldStop() {
+                    onProgress(payload)
+                }
+
+                lock.lock()
+                isEmitting = false
+                let hasMore = hasPendingEmission && !shouldStop()
+                lock.unlock()
+                if !hasMore { return }
+            }
+        }
+
+        func runWorkerLoop() {
+            defer { group.leave() }
+            while true {
+                workCondition.lock()
+                while pendingQueueHead >= pendingQueue.count && !enumerationCompleteForWorkers && !shouldStop() {
+                    workCondition.wait(until: Date(timeIntervalSinceNow: 0.05))
+                }
+                if shouldStop() {
+                    workCondition.unlock()
+                    return
+                }
+                if pendingQueueHead >= pendingQueue.count {
+                    // 队列空且枚举已结束
+                    workCondition.unlock()
+                    return
+                }
+                let task = pendingQueue[pendingQueueHead]
+                pendingQueueHead += 1
+                if pendingQueueHead >= 256 && pendingQueueHead * 2 >= pendingQueue.count {
+                    pendingQueue.removeFirst(pendingQueueHead)
+                    pendingQueueHead = 0
+                }
+                workCondition.unlock()
+
+                let subURL = URL(fileURLWithPath: task.path)
+                let bytes = resolver(subURL, deadline, childConcurrency, shouldStop)
+
+                lock.lock()
+                removeActivePendingLocked(task.path)
+                if onProgress != nil {
+                    bufferedFinishedDirPaths.append(task.path)
+                    hasPendingEmission = true
+                }
+                if let bytes, !shouldStop() {
+                    rawItems.append((name: task.name, path: task.path, isDirectory: true, bytes: bytes))
+                    accumulatedBytes += bytes
+                    if onProgress != nil {
+                        bufferedCompletedItems.append(DiskUsageItem(
+                            name: task.name,
+                            path: task.path,
+                            isDirectory: true,
+                            bytes: bytes,
+                            totalBytes: 0
+                        ))
+                    }
+                }
+                lock.unlock()
+
+                drainProgressEmissions()
+            }
+        }
+
+        func enqueueSubdirectories(_ dirs: [(name: String, path: String)]) {
+            guard !dirs.isEmpty else { return }
+            var workersToSpawn = 0
+            workCondition.lock()
+            pendingQueue.append(contentsOf: dirs)
+            let queuedCount = pendingQueue.count - pendingQueueHead
+            let desired = min(workerLimit, spawnedWorkers + queuedCount)
+            if desired > spawnedWorkers {
+                workersToSpawn = desired - spawnedWorkers
+                spawnedWorkers = desired
+            }
+            workCondition.broadcast()
+            workCondition.unlock()
+
+            for _ in 0..<workersToSpawn {
+                group.enter()
+                DispatchQueue.global(qos: .userInitiated).async {
+                    runWorkerLoop()
+                }
+            }
+        }
+
+        func finishWorkerQueue() {
+            workCondition.lock()
+            enumerationCompleteForWorkers = true
+            workCondition.broadcast()
+            workCondition.unlock()
+        }
+
+        do {
+            try BulkDirectoryAttributes.enumerateBatches(
+                atPath: directoryURL.path,
+                batchBufferSize: batchBufferSize,
+                isCancelled: shouldStop
+            ) { batch in
+                var newlyDiscoveredDirs: [(name: String, path: String)] = []
+
+                lock.lock()
+                for entry in batch {
+                    if shouldStop() { break }
+                    let itemPath = (directoryURL.path as NSString).appendingPathComponent(entry.name)
+                    if entry.isDirectory {
+                        dirCount += 1
+                        let pending = DiskUsageProgress.PendingDirectory(name: entry.name, path: itemPath)
+                        activePendingIndex[itemPath] = activePending.count
+                        activePending.append(pending)
+                        if onProgress != nil {
+                            bufferedAddedPending.append(pending)
+                            hasPendingEmission = true
+                        }
+                        newlyDiscoveredDirs.append((name: entry.name, path: itemPath))
+                    } else if entry.isRegularFile {
+                        fileCount += 1
+                        rawItems.append((name: entry.name, path: itemPath, isDirectory: false, bytes: entry.allocatedSize))
+                        accumulatedBytes += entry.allocatedSize
+                        if onProgress != nil {
+                            bufferedCompletedItems.append(DiskUsageItem(
+                                name: entry.name,
+                                path: itemPath,
+                                isDirectory: false,
+                                bytes: entry.allocatedSize,
+                                totalBytes: 0
+                            ))
+                            hasPendingEmission = true
+                        }
+                    }
+                    // 忽略符号链接、套接字、管道等非目录且非普通文件的子项
+                }
+                lock.unlock()
+
+                if !shouldStop() {
+                    enqueueSubdirectories(newlyDiscoveredDirs)
+                    drainProgressEmissions()
+                }
+            }
+        } catch {
+            finishWorkerQueue()
+            group.wait()
             return nil
         }
 
-        var dirCount = 0
-        var fileCount = 0
-        var rawItems: [(name: String, path: String, isDirectory: Bool, bytes: Int64)] = []
-        var dirEntries: [(name: String, path: String)] = []
-
-        for entry in entries {
-            if shouldStop() { return nil }
-            let itemPath = (directoryURL.path as NSString).appendingPathComponent(entry.name)
-            if entry.isDirectory {
-                dirCount += 1
-                dirEntries.append((name: entry.name, path: itemPath))
-            } else if entry.isRegularFile {
-                fileCount += 1
-                rawItems.append((name: entry.name, path: itemPath, isDirectory: false, bytes: entry.allocatedSize))
-            }
-            // 忽略符号链接、套接字、管道等非目录且非普通文件的子项
-        }
-
-        if !dirEntries.isEmpty {
-            let workerLimit = max(1, concurrency)
-            let childConcurrency = dirEntries.count <= 2 ? workerLimit : max(1, workerLimit / 2)
-            let group = DispatchGroup()
-            let semaphore = DispatchSemaphore(value: workerLimit)
-            let lock = NSLock()
-
-            for dir in dirEntries {
-                if shouldStop() { break }
-                group.enter()
-                semaphore.wait()
-                DispatchQueue.global(qos: .userInitiated).async {
-                    defer { semaphore.signal(); group.leave() }
-                    guard !shouldStop() else { return }
-                    let subURL = URL(fileURLWithPath: dir.path)
-                    if let bytes = allocatedBytes(at: subURL, deadline: deadline, concurrency: childConcurrency, isCancelled: shouldStop) {
-                        lock.lock()
-                        rawItems.append((name: dir.name, path: dir.path, isDirectory: true, bytes: bytes))
-                        lock.unlock()
-                    }
-                }
-            }
+        if shouldStop() {
+            finishWorkerQueue()
             group.wait()
+            return nil
         }
+
+        finishWorkerQueue()
+
+        lock.lock()
+        enumerationFinished = true
+        let hasPendingAfterEnumeration = !activePending.isEmpty
+        if onProgress != nil && hasPendingAfterEnumeration {
+            hasPendingEmission = true
+        }
+        lock.unlock()
+
+        if hasPendingAfterEnumeration {
+            // 枚举结束后若仍有慢子目录在扫，立刻同步枚举完成标记与进行中子目录
+            drainProgressEmissions()
+        }
+
+        group.wait()
+        drainProgressEmissions()
 
         if shouldStop() { return nil }
 
-        rawItems.sort {
+        lock.lock()
+        var finalRawItems = rawItems
+        let finalDirCount = dirCount
+        let finalFileCount = fileCount
+        lock.unlock()
+
+        finalRawItems.sort {
             if $0.bytes != $1.bytes { return $0.bytes > $1.bytes }
             return $0.name.localizedStandardCompare($1.name) == .orderedAscending
         }
 
-        let totalBytes = rawItems.reduce(0) { $0 + $1.bytes }
-        let items = rawItems.map { raw in
+        let totalBytes = finalRawItems.reduce(0) { $0 + $1.bytes }
+        let items = finalRawItems.map { raw in
             DiskUsageItem(
                 name: raw.name,
                 path: raw.path,
@@ -185,8 +413,8 @@ public enum DiskUsage {
             directoryURL: directoryURL,
             totalBytes: totalBytes,
             items: items,
-            directDirectoryCount: dirCount,
-            directFileCount: fileCount
+            directDirectoryCount: finalDirCount,
+            directFileCount: finalFileCount
         )
     }
 
@@ -412,6 +640,20 @@ enum BulkDirectoryAttributes {
 
     /// 读取目录的直接子项（不含 . 与 ..）
     static func entries(atPath path: String) throws -> [Entry] {
+        var result: [Entry] = []
+        try enumerateBatches(atPath: path) { batch in
+            result.append(contentsOf: batch)
+        }
+        return result
+    }
+
+    /// 按 `getattrlistbulk` 读取批次逐批交付直接子项（不含 . 与 ..），避免大目录必须读完才输出。
+    static func enumerateBatches(
+        atPath path: String,
+        batchBufferSize: Int = 256 * 1024,
+        isCancelled: () -> Bool = { false },
+        onBatch: ([Entry]) -> Void
+    ) throws {
         let fd = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
         guard fd >= 0 else { throw BulkError.openFailed(errno: errno) }
         defer { close(fd) }
@@ -426,13 +668,12 @@ enum BulkDirectoryAttributes {
         attrList.fileattr = attrgroup_t(ATTR_FILE_LINKCOUNT)
             | attrgroup_t(ATTR_FILE_ALLOCSIZE)
 
-        // 256 KiB 一批：经验值，再大对小目录是浪费，再小会多几次调用
-        let bufferSize = 256 * 1024
+        // 256 KiB 一批：经验值，再大对小目录是浪费，再小会多几次调用；下限 4 KiB 保证至少能装下单条长文件名
+        let bufferSize = max(4 * 1024, batchBufferSize)
         let buffer = UnsafeMutableRawPointer.allocate(byteCount: bufferSize, alignment: 8)
         defer { buffer.deallocate() }
 
-        var result: [Entry] = []
-        while true {
+        while !isCancelled() {
             let count = withUnsafeMutablePointer(to: &attrList) { listPtr in
                 getattrlistbulk(fd, listPtr, buffer, bufferSize, 0)
             }
@@ -441,6 +682,8 @@ enum BulkDirectoryAttributes {
                 if errno == EINTR { continue }
                 throw BulkError.openFailed(errno: errno)
             }
+            var batch: [Entry] = []
+            batch.reserveCapacity(Int(count))
             var cursor = buffer
             for _ in 0..<count {
                 // 缓冲区不保证 4/8 字节对齐，必须用 loadUnaligned，否则 arm64 上直接崩溃
@@ -490,7 +733,7 @@ enum BulkDirectoryAttributes {
                 }
 
                 if !name.isEmpty, name != ".", name != ".." {
-                    result.append(Entry(
+                    batch.append(Entry(
                         name: name,
                         device: device,
                         fileID: fileID,
@@ -502,8 +745,10 @@ enum BulkDirectoryAttributes {
                 }
                 cursor = cursor.advanced(by: entryLength)
             }
+            if !batch.isEmpty && !isCancelled() {
+                onBatch(batch)
+            }
         }
-        return result
     }
 }
 
@@ -856,6 +1101,62 @@ public struct DiskUsageItem: Identifiable, Equatable {
         self.bytes = bytes
         self.formattedSize = DiskUsage.formatted(bytes)
         self.percentage = totalBytes > 0 ? min(1.0, max(0.0, Double(bytes) / Double(totalBytes))) : 0.0
+    }
+}
+
+public struct DiskUsageProgress: Equatable {
+    public struct PendingDirectory: Identifiable, Equatable {
+        public let id: String
+        public let name: String
+        public let path: String
+
+        public init(name: String, path: String) {
+            self.id = path
+            self.name = name
+            self.path = path
+        }
+    }
+
+    public let directoryURL: URL
+    public let completedItems: [DiskUsageItem]
+    public let pendingDirectories: [PendingDirectory]
+    public let accumulatedBytes: Int64
+    public let discoveredDirectoryCount: Int
+    public let discoveredFileCount: Int
+    public let isDirectoryEnumerationFinished: Bool
+    /// 同一轮扫描内严格单调递增的事件序号（0 表示手工构造的兼容快照）。
+    public let sequence: UInt64
+    /// 增量模式下本批次新发现的待处理子目录。
+    public let addedPendingDirectories: [PendingDirectory]
+    /// 增量模式下本批次已结束（完成或不可读跳过）的子目录路径。
+    public let finishedDirectoryPaths: [String]
+    /// 是否由消费端按增量维护待处理目录集合（避免海量同级子目录每次拷贝全表）。
+    public let usesIncrementalPending: Bool
+
+    public init(
+        directoryURL: URL,
+        completedItems: [DiskUsageItem],
+        pendingDirectories: [PendingDirectory],
+        accumulatedBytes: Int64,
+        discoveredDirectoryCount: Int,
+        discoveredFileCount: Int,
+        isDirectoryEnumerationFinished: Bool,
+        sequence: UInt64 = 0,
+        addedPendingDirectories: [PendingDirectory] = [],
+        finishedDirectoryPaths: [String] = [],
+        usesIncrementalPending: Bool = false
+    ) {
+        self.directoryURL = directoryURL
+        self.completedItems = completedItems
+        self.pendingDirectories = pendingDirectories
+        self.accumulatedBytes = accumulatedBytes
+        self.discoveredDirectoryCount = discoveredDirectoryCount
+        self.discoveredFileCount = discoveredFileCount
+        self.isDirectoryEnumerationFinished = isDirectoryEnumerationFinished
+        self.sequence = sequence
+        self.addedPendingDirectories = addedPendingDirectories
+        self.finishedDirectoryPaths = finishedDirectoryPaths
+        self.usesIncrementalPending = usesIncrementalPending
     }
 }
 

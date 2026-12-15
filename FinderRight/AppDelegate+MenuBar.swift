@@ -68,6 +68,16 @@ extension AppDelegate {
             menu.addItem(screenshot)
             addedToolItem = true
         }
+        if TransferBatchManager.shared.hasAnyTasks {
+            let activeCount = TransferBatchManager.shared.activeTaskCount
+            let title = activeCount > 0
+                ? String(format: L("批量传输中（%d）…"), activeCount)
+                : L("批量传输详情…")
+            let transferItem = NSMenuItem(title: title, action: #selector(openTransferProgress), keyEquivalent: "")
+            transferItem.target = self
+            menu.addItem(transferItem)
+            addedToolItem = true
+        }
         if addedToolItem {
             menu.addItem(.separator())
         }
@@ -189,8 +199,28 @@ extension AppDelegate {
 
     @objc func operationDidFinish(_ notification: Notification) {
         guard let record = notification.object as? OperationRecord else { return }
+        if TransferBatchManager.shared.shouldSuppressToast(for: record) {
+            return
+        }
         if let message = OperationHistoryPresentation.transferSuccessMessage(record) {
             ClipboardToast.show(message: message, style: .success)
+            return
+        }
+        if let skippedMessage = OperationHistoryPresentation.transferSkippedMessage(record) {
+            ClipboardToast.showCopied(message: skippedMessage, isWarning: true)
+            return
+        }
+        if let cancelledMessage = OperationHistoryPresentation.transferCancelledMessage(record) {
+            let batchId = TransferBatchManager.shared.batchId(for: record.id)
+            let style: ClipboardToast.Style = (record.failure != nil && record.results.isEmpty) ? .failure : .partial
+            ClipboardToast.show(
+                message: cancelledMessage,
+                style: style,
+                actionTitle: batchId != nil ? L("查看详情") : nil,
+                action: batchId.map { id in
+                    { TransferProgressController.shared.show(selecting: id, focusPanel: true) }
+                }
+            )
             return
         }
         guard !record.succeeded, !record.cancelled,
@@ -200,11 +230,25 @@ extension AppDelegate {
                              OperationHistoryPresentation.actionTitle(record.kind),
                              OperationRecord.truncatedSubject(record.subject),
                              OperationHistoryPresentation.failureSummary(record))
-        ClipboardToast.show(message: message, style: record.results.isEmpty ? .failure : .partial)
+        let batchId = (record.kind == .move || record.kind == .copy)
+            ? TransferBatchManager.shared.batchId(for: record.id)
+            : nil
+        ClipboardToast.show(
+            message: message,
+            style: record.results.isEmpty ? .failure : .partial,
+            actionTitle: batchId != nil ? L("查看详情") : nil,
+            action: batchId.map { id in
+                { TransferProgressController.shared.show(selecting: id, focusPanel: true) }
+            }
+        )
+    }
+
+    @objc func openTransferProgress() {
+        TransferProgressController.shared.show(focusPanel: true)
     }
 
     @objc func openQuickSearch() {
-        openGoToDirectory()
+        quickSearchContextCoordinator.invokeFromMenuBar()
     }
 
     @objc func openClipboardHistory() {

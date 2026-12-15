@@ -83,6 +83,52 @@ public enum OperationHistoryPresentation {
         return String(format: format, record.results.count, OperationRecord.truncatedSubject(folder))
     }
 
+    /// 全部项目均被跳过（例如已在目标目录）时的轻提示文案；绝不提示成功移动或复制了文件。
+    public static func transferSkippedMessage(_ record: OperationRecord) -> String? {
+        guard record.succeeded, record.results.isEmpty,
+              record.kind == .move || record.kind == .copy,
+              let note = record.note, !note.isEmpty else { return nil }
+        return note
+    }
+
+    /// 已取消的批量移动 / 复制提示文案：供后台完成或面板隐藏时给出准确摘要，不误报为成功。
+    public static func transferCancelledMessage(_ record: OperationRecord) -> String? {
+        guard record.cancelled, record.kind == .move || record.kind == .copy else { return nil }
+        let action = actionTitle(record.kind)
+        if let note = record.note, !note.isEmpty {
+            return String(format: L("已取消%@：%@"), action, note)
+        }
+        if !record.results.isEmpty {
+            return String(format: L("已取消%@：已完成 %d 项"), action, record.results.count)
+        }
+        return String(format: L("已取消%@"), action)
+    }
+
+    /// 构造批量移动 / 复制记录的简洁摘要说明（仅用于操作历史与取消提示，不包含原始敏感路径）。
+    public static func transferBatchNote(
+        mode: FileTransferCheck.Mode,
+        result: FileTransferBatchResult,
+        localize: (String) -> String = { NSLocalizedString($0, comment: "operation history") }
+    ) -> String? {
+        guard result.cancelled || result.alreadyInDestination > 0 else { return nil }
+        var parts: [String] = []
+        if !result.done.isEmpty {
+            let doneFmt = mode == .move ? localize("已移动 %d 项") : localize("已复制 %d 项")
+            parts.append(String(format: doneFmt, result.done.count))
+        }
+        if result.failed > 0 {
+            parts.append(String(format: localize("失败 %d 项"), result.failed))
+        }
+        if result.alreadyInDestination > 0 {
+            parts.append(String(format: localize("已跳过 %d 项"), result.alreadyInDestination))
+        }
+        if result.notStarted > 0 {
+            parts.append(String(format: localize("未开始 %d 项"), result.notStarted))
+        }
+        guard !parts.isEmpty else { return nil }
+        return parts.joined(separator: " · ")
+    }
+
     public static func dayTitle(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
         if calendar.isDate(date, inSameDayAs: now) { return L("今天") }
         if let yesterday = calendar.date(byAdding: .day, value: -1, to: now),
@@ -224,7 +270,7 @@ public struct OperationHistoryFilter {
             guard !terms.isEmpty else { return true }
             var fields = [record.subject, OperationHistoryPresentation.actionTitle(record.kind),
                           record.kind.rawValue, OperationHistoryPresentation.status(record), record.failure ?? "", record.note ?? ""]
-            if OperationHistoryPresentation.Outcome(record).needsAttention {
+            if OperationHistoryPresentation.Outcome(record).needsAttention || (record.cancelled && record.failure != nil) {
                 fields.append(OperationHistoryPresentation.failureSummary(record))
             }
             for url in record.results + (record.location.map { [$0] } ?? []) {
