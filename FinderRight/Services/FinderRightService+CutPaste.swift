@@ -32,10 +32,9 @@ extension FinderRightService {
             let before = queue
 
             // 合并并去重
-            for p in validPaths {
-                if !queue.contains(p) {
-                    queue.append(p)
-                }
+            var existing = Set(queue)
+            for p in validPaths where existing.insert(p).inserted {
+                queue.append(p)
             }
 
             do {

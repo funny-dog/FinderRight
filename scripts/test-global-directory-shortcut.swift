@@ -228,7 +228,88 @@ struct GlobalDirectoryShortcutTests {
         restarted.prepareForTermination()
         precondition(!FileManager.default.fileExists(atPath: clipboardDir.path),
                      "清空历史并同步写盘后应删除磁盘目录")
-        print("✓ 剪贴板文件拖入：写入剪贴板、重启持久化恢复与清空删除检查通过")
+
+        // 回归 1：持久化竞态（记录旧内容 -> clear -> 记录新内容 -> 等待写盘），磁盘必须保留新内容而非被清空覆盖
+        let raceService = ClipboardHistoryService(config: clipboardConfig, persistence: persistence)
+        for round in 0..<8 {
+            raceService.recordKindForTesting(.text("old-item-\(round)"))
+            raceService.clear()
+            raceService.recordKindForTesting(.text("new-item-\(round)"))
+            raceService.flushPendingWorkForTesting()
+            let onDisk = persistence.load(limit: 5)
+            precondition(raceService.items.map(\.kind) == [.text("new-item-\(round)")],
+                         "内存应仅保留新内容：\(raceService.items.map(\.kind))")
+            precondition(onDisk.map(\.kind) == [.text("new-item-\(round)")],
+                         "第 \(round) 轮 old->clear->new 后磁盘历史不得为空或错乱：\(onDisk.map(\.kind))")
+        }
+        // 关闭 -> 重新启用 -> 记录新内容 -> 退出，磁盘应保留新内容
+        raceService.setEnabled(false)
+        raceService.setEnabled(true)
+        raceService.recordKindForTesting(.text("after-reenable"))
+        raceService.prepareForTermination()
+        precondition(persistence.load(limit: 5).map(\.kind) == [.text("after-reenable")],
+                     "关闭再重新启用后记录的新内容应正确落盘")
+
+        // 回归 2：敏感菜单栏进程退出不得提前清空 1.5s 保护窗口
+        let sensitiveService = ClipboardHistoryService(config: clipboardConfig, persistence: persistence)
+        sensitiveService.armSensitiveMenuBarForTesting(
+            pid: 99999,
+            bundleId: "com.apple.Passwords.MenuBarExtra",
+            changeCount: 100
+        )
+        sensitiveService.handleSensitiveProcessTerminated(pid: 99999)
+        precondition(sensitiveService.consumeSensitiveGraceForTesting(newChangeCount: 101),
+                     "敏感菜单栏进程退出后仍应保留 1.5 秒保护窗口")
+        sensitiveService.prepareForTermination()
+
+        // 回归 3：异步 TIFF 编码按实际捕获顺序落位、不淘汰更新记录，且 clear() 立即作废在途编码
+        let tiffImage = NSImage(size: NSSize(width: 4, height: 4))
+        tiffImage.lockFocus()
+        NSColor.systemBlue.setFill()
+        NSRect(x: 0, y: 0, width: 4, height: 4).fill()
+        tiffImage.unlockFocus()
+        guard let sampleTIFF = tiffImage.tiffRepresentation else {
+            preconditionFailure("无法生成测试 TIFF 数据")
+        }
+
+        clipboardConfig.clipboardHistoryLimit = 5
+        let tiffService = ClipboardHistoryService(config: clipboardConfig, persistence: persistence)
+        tiffService.clear()
+        tiffService.flushPendingWorkForTesting()
+
+        tiffService.enqueueTIFFForTesting(sampleTIFF)
+        tiffService.recordKindForTesting(.text("newer-1"))
+        tiffService.recordKindForTesting(.text("newer-2"))
+        tiffService.flushPendingWorkForTesting()
+        precondition(tiffService.items.count == 3, "应包含 2 条新文本与 1 条较早图片：\(tiffService.items.count)")
+        precondition(tiffService.items[0].kind == .text("newer-2") && tiffService.items[1].kind == .text("newer-1"),
+                     "较早捕获的 TIFF 后台编码完成后不得置顶覆盖更新文本")
+        if case .image = tiffService.items[2].kind {
+            // 符合预期：按捕获顺序排在较新文本之后
+        } else {
+            preconditionFailure("较早捕获的 TIFF 应排在较新文本之后")
+        }
+
+        // 满容量后旧 TIFF 不得淘汰更新的 5 条记录
+        tiffService.clear()
+        tiffService.flushPendingWorkForTesting()
+        tiffService.enqueueTIFFForTesting(sampleTIFF)
+        for i in 1...5 {
+            tiffService.recordKindForTesting(.text("fresh-\(i)"))
+        }
+        tiffService.flushPendingWorkForTesting()
+        precondition(tiffService.items.map(\.kind) == [
+            .text("fresh-5"), .text("fresh-4"), .text("fresh-3"), .text("fresh-2"), .text("fresh-1")
+        ], "较早 TIFF 完成编码后不得淘汰更新的 5 条记录")
+
+        // clear() 应作废在途 TIFF 编码
+        tiffService.enqueueTIFFForTesting(sampleTIFF)
+        tiffService.clear()
+        tiffService.flushPendingWorkForTesting()
+        precondition(tiffService.items.isEmpty && !FileManager.default.fileExists(atPath: clipboardDir.path),
+                     "clear() 后在途 TIFF 不得回填到内存或磁盘")
+        tiffService.prepareForTermination()
+        print("✓ 剪贴板文件拖入、持久化竞态、敏感保护窗口与异步 TIFF 顺序检查通过")
 
         let bareFunctionKeys = ["\u{F70B}", "\u{F70C}", "\u{F70D}", "\u{F70A}", "\u{F709}"] // F8–F10, F7, F6
         guard let freeKey = bareFunctionKeys.first(where: { canRegister(ActionShortcut(key: $0, modifiers: 0), carbonModifiers: 0) }) else {

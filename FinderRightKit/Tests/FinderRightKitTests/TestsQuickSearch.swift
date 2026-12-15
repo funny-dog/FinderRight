@@ -497,5 +497,69 @@ enum QuickSearchTests {
             try assertTrue(reset.fileSearchIndexEnabled)
             try assertTrue(reset.fileSearchIncludeHiddenDirs)
         }
+
+        runTest("快速搜索：PathMatcher 预规范化过滤、compact 原地压缩与预解析高亮区间一致性") {
+            let roots = ["/Users/tester/", "/Applications"]
+            let home = "/Users/tester/"
+            let visibleMatcher = FileSearchIndexPolicy.PathMatcher(roots: roots, home: home, includeHiddenDirectories: false)
+            let hiddenMatcher = FileSearchIndexPolicy.PathMatcher(roots: roots, home: home, includeHiddenDirectories: true)
+
+            let samples = [
+                "/Users/tester",
+                "/Users/tester/Documents/Project",
+                "/Users/tester/Library/Caches/com.apple",
+                "/Users/tester/Library/Mobile Documents/iCloud",
+                "/Users/tester/go/pkg/mod",
+                "/Users/tester/go/src/app",
+                "/Users/tester/.hidden/tool",
+                "/Users/tester/repo/.git/objects",
+                "/Applications/Safari.app/Contents",
+                "/tmp/outside",
+            ]
+            for path in samples {
+                try assertEqual(
+                    visibleMatcher.shouldProcessEventPath(path),
+                    FileSearchIndexPolicy.shouldProcessEventPath(path, roots: roots, home: home, includeHiddenDirectories: false),
+                    "visible PathMatcher 与静态规则不一致：\(path)"
+                )
+                try assertEqual(
+                    hiddenMatcher.shouldProcessEventPath(path),
+                    FileSearchIndexPolicy.shouldProcessEventPath(path, roots: roots, home: home, includeHiddenDirectories: true),
+                    "hidden PathMatcher 与静态规则不一致：\(path)"
+                )
+            }
+
+            let sample = "FinderRightReport.swift"
+            let terms = QuickSearchEngine.highlightTerms(forQuery: "finder right ext:swift")
+            try assertEqual(
+                QuickSearchEngine.highlightRanges(in: sample, terms: terms),
+                QuickSearchEngine.highlightRanges(in: sample, forQuery: "finder right ext:swift")
+            )
+
+            // Unicode NFC/NFD 等价根路径匹配与相对路径截取：绝不将 mynode_modules 误截断为 node_modules 或越界
+            let nfcRoot = "/Users/caf\u{00E9}\u{00E9}"           // 两个 NFC é（UTF-8 比 NFD 少 2 字节）
+            let nfdRoot = "/Users/cafe\u{0301}e\u{0301}"        // 两个 NFD e+组合重音（UTF-8 多 2 字节）
+            let nfdMatcher = FileSearchIndexPolicy.PathMatcher(roots: [nfdRoot], home: nfdRoot, includeHiddenDirectories: false)
+            let nfcMatcher = FileSearchIndexPolicy.PathMatcher(roots: [nfcRoot], home: nfcRoot, includeHiddenDirectories: false)
+
+            try assertTrue(nfdMatcher.shouldProcessEventPath("\(nfcRoot)/mynode_modules"),
+                           "NFD 根 + NFC 路径不得将 mynode_modules 误判为 node_modules")
+            try assertTrue(nfcMatcher.shouldProcessEventPath("\(nfdRoot)/mynode_modules"),
+                           "NFC 根 + NFD 路径不得误过滤 mynode_modules")
+            try assertTrue(!nfdMatcher.shouldProcessEventPath("\(nfcRoot)/node_modules"),
+                           "NFD 根 + NFC 路径下的真实 node_modules 仍应过滤")
+            try assertTrue(!nfcMatcher.shouldProcessEventPath("\(nfdRoot)/node_modules"),
+                           "NFC 根 + NFD 路径下的真实 node_modules 仍应过滤")
+            try assertTrue(nfdMatcher.shouldProcessEventPath("\(nfcRoot)/a"),
+                           "NFC 短子路径（UTF-8 字节数小于 NFD 前缀）不得越界且应正常匹配")
+            try assertEqual(
+                FileSearchIndexPolicy.relativeSubstring(of: "\(nfcRoot)/mynode_modules", underPrefix: "\(nfdRoot)/").map(String.init),
+                "mynode_modules"
+            )
+            try assertEqual(
+                FileSearchIndexPolicy.relativeSubstring(of: "\(nfdRoot)/mynode_modules", underPrefix: "\(nfcRoot)/").map(String.init),
+                "mynode_modules"
+            )
+        }
     }
 }

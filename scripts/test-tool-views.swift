@@ -269,6 +269,45 @@ struct ToolViewChecks {
         service.applyBatchRename(model.entries) { exitResult = $0 }
         precondition(exitResult == nil, "退出拦截时应回调 nil 以免误关重命名窗口")
         FinderRightService.simulatedExit = false
+
+        // 日期规则生成预览后，外部修改文件修改时间：点击执行必须刷新预览并停止本次执行，再次点击才放行
+        let oldDate = Date(timeIntervalSince1970: 1_700_000_000) // 2023-11-14
+        let newDate = Date(timeIntervalSince1970: 1_735_689_600) // 2025-01-01
+        try FileManager.default.setAttributes([.modificationDate: oldDate], ofItemAtPath: alpha.path)
+        try FileManager.default.setAttributes([.modificationDate: oldDate], ofItemAtPath: beta.path)
+        let dateModel = BatchRenameModel()
+        dateModel.items = [alpha, beta]
+        dateModel.mode = .date
+        dateModel.dateFormat = "yyyy-MM-dd"
+        dateModel.dateAtStart = true
+        let previewBeforeChange = dateModel.entries.map(\.newName)
+        precondition(previewBeforeChange[0].hasPrefix("2023-11-"), "初始预览应使用旧修改日期：\(previewBeforeChange)")
+
+        // 外部修改文件时间
+        try FileManager.default.setAttributes([.modificationDate: newDate], ofItemAtPath: alpha.path)
+        var firstDecision: BatchRenameModel.RealtimeApplyDecision?
+        dateModel.buildRealtimePlanForApply { firstDecision = $0 }
+        let deadline1 = Date(timeIntervalSinceNow: 5)
+        while firstDecision == nil && Date() < deadline1 {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+        }
+        guard case .previewChangedOrBlocked(let refreshed) = firstDecision else {
+            preconditionFailure("外部修改文件时间导致计划变化时应刷新预览并停止本次执行，实际：\(String(describing: firstDecision))")
+        }
+        precondition(refreshed[0].newName != previewBeforeChange[0] && dateModel.entries == refreshed,
+                     "预览应已更新为最新日期名称：\(refreshed.map(\.newName))")
+
+        // 用户看到新预览后再次点击执行（磁盘未再变更）：应直接放行 .apply
+        var secondDecision: BatchRenameModel.RealtimeApplyDecision?
+        dateModel.buildRealtimePlanForApply { secondDecision = $0 }
+        let deadline2 = Date(timeIntervalSinceNow: 5)
+        while secondDecision == nil && Date() < deadline2 {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+        }
+        guard case .apply(let confirmedEntries) = secondDecision else {
+            preconditionFailure("用户确认刷新后的预览后再次执行应返回 .apply，实际：\(String(describing: secondDecision))")
+        }
+        precondition(confirmedEntries == refreshed)
     }
 
     private static func testCommandExecution(root: URL) throws {

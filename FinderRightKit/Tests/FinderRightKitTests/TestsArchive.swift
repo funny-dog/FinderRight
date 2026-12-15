@@ -685,10 +685,10 @@ enum ArchiveTests {
             // 关闭调用绝不能阻塞在队列上——旧实现在这里 queue.sync 会死锁
             gate.close(notifyDrained: { drained.signal() })
             try assertTrue(!gate.accept { }, "关闭后应拒绝新请求")
-            // 服务「主线程」，让请求完成收尾
+            // 等待请求在目标队列上完成收尾并触发排空回调（先等排空再读 completed，避免 mainLike.sync 抢先执行导致的调度竞态）
+            try assertTrue(drained.wait(timeout: .now() + 5) == .success, "请求完成后排空回调应到达")
             mainLike.sync {}
             try assertTrue(completed, "请求应能在发起关闭的队列上完成收尾")
-            try assertTrue(drained.wait(timeout: .now() + 5) == .success, "请求完成后排空回调应到达")
         }
 
         // 32b. 更新退出：IPC 排空须无限等待，不被 30 秒超时放行

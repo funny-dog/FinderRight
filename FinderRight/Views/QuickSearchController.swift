@@ -107,7 +107,8 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
     private let indexService: FileSearchIndexService
     private let config: SharedConfig
     private let homePath: String
-    private let searchQueue = DispatchQueue.global(qos: .userInteractive)
+    private let searchQueue = DispatchQueue(label: "com.finderright.app.quickSearch.query", qos: .userInteractive)
+    private var cachedFavorites: [String] = []
 
     private enum PendingSubmitAction {
         case reveal
@@ -161,6 +162,7 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
         }
 
         configurePanel()
+        refreshFavoritesCache()
         bindIndexUpdates()
         runSearch(for: initialPath, immediate: true)
     }
@@ -271,14 +273,17 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] state in
                 guard let self else { return }
+                let oldShowsHint = self.viewModel.showsHiddenDirsHint
                 self.viewModel.indexState = state
-                self.updatePanelHeight(anchorTop: true)
+                if oldShowsHint != self.viewModel.showsHiddenDirsHint {
+                    self.updatePanelHeight(anchorTop: true)
+                }
             }
             .store(in: &cancellables)
 
         indexService.$indexRevision
             .dropFirst()
-            .receive(on: DispatchQueue.main)
+            .debounce(for: .milliseconds(250), scheduler: DispatchQueue.main)
             .sink { [weak self] _ in
                 guard let self, self.viewModel.mode == .files else { return }
                 self.runSearch(for: self.viewModel.query, immediate: true)
@@ -308,6 +313,7 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
 
     func show() {
         indexService.refreshPermissionStatus()
+        refreshFavoritesCache()
         positionCenteredUpperHalf()
         updatePanelHeight(anchorTop: true)
         panel.makeKeyAndOrderFront(nil)
@@ -315,6 +321,7 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
     }
 
     func bringToFront(initialPath: String? = nil, failure: String? = nil) {
+        refreshFavoritesCache()
         if let initialPath, !initialPath.isEmpty {
             viewModel.query = initialPath
             runSearch(for: initialPath, immediate: true)
@@ -326,6 +333,11 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
         viewModel.focusToken += 1
         panel.makeKeyAndOrderFront(nil)
         scheduleFocusRetry()
+    }
+
+    private func refreshFavoritesCache() {
+        config.reload()
+        cachedFavorites = config.orderedFavoriteDirectories
     }
 
     private func positionCenteredUpperHalf() {
@@ -531,8 +543,7 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
         pendingSearchWork = nil
         generationLock.unlock()
 
-        config.reload()
-        let favorites = config.orderedFavoriteDirectories
+        let favorites = cachedFavorites
         let home = homePath
         let service = indexService
         let mode = QuickSearchEngine.mode(for: rawQuery)
@@ -545,7 +556,6 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
             }
             self.generationLock.unlock()
             guard !self.isQueryCancelled(gen) else { return }
-            let hasConfigured = QuickSearchEngine.hasExistingFavoriteDirectories(favorites)
             let result = QuickSearchEngine.search(
                 query: rawQuery,
                 home: home,
@@ -557,9 +567,15 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
                 },
                 limit: 60
             )
+            guard !self.isQueryCancelled(gen) else { return }
+            let hasConfigured = result.mode == .favorites
+                ? QuickSearchEngine.hasExistingFavoriteDirectories(favorites)
+                : nil
             DispatchQueue.main.async { [weak self] in
                 guard let self, !self.isClosing, !self.isQueryCancelled(gen) else { return }
-                self.viewModel.hasConfiguredFavorites = hasConfigured
+                if let hasConfigured, self.viewModel.hasConfiguredFavorites != hasConfigured {
+                    self.viewModel.hasConfiguredFavorites = hasConfigured
+                }
                 self.viewModel.mode = result.mode
                 self.viewModel.items = result.items
                 if let currentSelected = self.viewModel.selectedId,
@@ -590,7 +606,7 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
             generationLock.lock()
             pendingSearchWork = work
             generationLock.unlock()
-            searchQueue.asyncAfter(deadline: .now() + 0.015, execute: work)
+            searchQueue.asyncAfter(deadline: .now() + 0.045, execute: work)
         }
         return gen
     }

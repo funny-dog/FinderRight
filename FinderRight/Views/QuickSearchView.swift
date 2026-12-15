@@ -281,7 +281,9 @@ struct QuickSearchView: View {
     // MARK: - 卡片式结果区（对齐 FRCard + CutQueueView）
 
     private var resultsCard: some View {
-        FRCard {
+        let activeSelectedId = viewModel.selectedItem?.id
+        let highlightTerms = viewModel.mode == .files ? QuickSearchEngine.highlightTerms(forQuery: viewModel.query) : []
+        return FRCard {
             if !viewModel.items.isEmpty {
                 ScrollViewReader { proxy in
                     ScrollView {
@@ -289,8 +291,8 @@ struct QuickSearchView: View {
                             ForEach(Array(viewModel.items.enumerated()), id: \.element.id) { idx, item in
                                 QuickSearchResultRow(
                                     item: item,
-                                    query: viewModel.mode == .files ? viewModel.query : "",
-                                    isSelected: viewModel.selectedItem?.id == item.id
+                                    highlightTerms: highlightTerms,
+                                    isSelected: activeSelectedId == item.id
                                 ) {
                                     handleRowClick(item)
                                 }
@@ -456,7 +458,7 @@ struct QuickSearchView: View {
 
 private struct QuickSearchResultRow: View {
     let item: QuickSearchResultItem
-    let query: String
+    let highlightTerms: [String]
     let isSelected: Bool
     let onTap: () -> Void
 
@@ -511,7 +513,7 @@ private struct QuickSearchResultRow: View {
     private var highlightedName: AttributedString {
         var attr = AttributedString(item.name)
         attr.foregroundColor = FRTheme.text
-        let ranges = QuickSearchEngine.highlightRanges(in: item.name, forQuery: query)
+        let ranges = QuickSearchEngine.highlightRanges(in: item.name, terms: highlightTerms)
         for range in ranges {
             if let lower = AttributedString.Index(range.lowerBound, within: attr),
                let upper = AttributedString.Index(range.upperBound, within: attr) {

@@ -126,11 +126,12 @@ struct ClipboardDetailPane: View {
 
     var body: some View {
         if let item {
+            let detail = ClipboardPreviewLoader.imageDetail(for: item)
             VStack(spacing: 0) {
-                previewArea(for: item)
+                previewArea(for: item, imageDetail: detail)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                informationSection(for: item)
+                informationSection(for: item, imageDetail: detail)
             }
         } else {
             Text("未选择条目")
@@ -141,8 +142,8 @@ struct ClipboardDetailPane: View {
     }
 
     @ViewBuilder
-    private func previewArea(for item: ClipboardItem) -> some View {
-        if let detail = ClipboardPreviewLoader.imageDetail(for: item) {
+    private func previewArea(for item: ClipboardItem, imageDetail: ClipboardImageDetail?) -> some View {
+        if let detail = imageDetail {
             ZStack {
                 Image(nsImage: detail.image)
                     .resizable()
@@ -212,8 +213,8 @@ struct ClipboardDetailPane: View {
         }
     }
 
-    private func informationSection(for item: ClipboardItem) -> some View {
-        let allRows = metadataRows(for: item)
+    private func informationSection(for item: ClipboardItem, imageDetail: ClipboardImageDetail?) -> some View {
+        let allRows = metadataRows(for: item, imageDetail: imageDetail)
         let pathRow = allRows.first { $0.labelKey == "路径" }
         let compactRows = allRows.filter { $0.labelKey != "路径" }
         let pairedRows = stride(from: 0, to: compactRows.count, by: 2).map { index in
@@ -265,10 +266,10 @@ struct ClipboardDetailPane: View {
         )
     }
 
-    private func metadataRows(for item: ClipboardItem) -> [MetadataRow] {
+    private func metadataRows(for item: ClipboardItem, imageDetail: ClipboardImageDetail?) -> [MetadataRow] {
         var rows: [MetadataRow] = []
 
-        if let detail = ClipboardPreviewLoader.imageDetail(for: item) {
+        if let detail = imageDetail {
             rows.append(MetadataRow(labelKey: "类型", value: NSLocalizedString("图片", comment: "")))
             rows.append(MetadataRow(labelKey: "尺寸", value: "\(detail.pixelWidth) × \(detail.pixelHeight)", monospaced: true))
             if detail.byteCount > 0 {

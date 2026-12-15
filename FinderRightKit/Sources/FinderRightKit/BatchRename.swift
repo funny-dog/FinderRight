@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 /// 批量重命名规则。只改主文件名，扩展名保持不变（普通文件夹整体视为主文件名，文件包保留扩展名）。
 public enum BatchRenameCase: Equatable {
@@ -80,23 +81,106 @@ public struct BatchRenameResult: Equatable {
 
 public enum BatchRename {
 
-    /// 按规则算出每一项的新名称并标出冲突。结果按名称的访达式顺序排列，序号规则据此编号
-    public static func plan(items: [URL], rule: BatchRenameRule, fileManager: FileManager = .default) -> [BatchRenameEntry] {
+    /// 不随规则变化的文件预计算信息（排序结果、基名/扩展名、父目录前缀与修改日期），供批量重命名预览复用。
+    public struct PreparedItem {
+        public let source: URL
+        public let sourceName: String
+        public let baseName: String
+        public let ext: String
+        public let parentPath: String
+        public let parentLowerPrefix: String
+        public let modificationDate: Date?
+    }
+
+    public struct PreparedContext {
+        public let items: [PreparedItem]
+        public let sourcePathKeys: Set<String>
+    }
+
+    /// 一次性完成访达式自然排序、基名/扩展名拆分与文件修改时间采集。
+    public static func prepare(items: [URL], fileManager: FileManager = .default) -> PreparedContext {
         let sorted = items.sorted {
             let cmp = $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent)
             if cmp != .orderedSame { return cmp == .orderedAscending }
             return $0.path.localizedStandardCompare($1.path) == .orderedAscending
         }
+
+        let isDefaultFM = fileManager === FileManager.default
+        var preparedItems: [PreparedItem] = []
+        preparedItems.reserveCapacity(sorted.count)
+        var sourcePathKeys: Set<String> = []
+        sourcePathKeys.reserveCapacity(sorted.count)
+
+        for url in sorted {
+            let (base, ext) = UniqueName.splitName(for: url, fileManager: fileManager)
+            let standardized = url.standardizedFileURL
+            let sourceName = url.lastPathComponent
+            let parentPath = standardized.deletingLastPathComponent().path
+            let parentLowerPrefix = PathFormatter.pathPrefix(for: parentPath.lowercased())
+            sourcePathKeys.insert(standardized.path.lowercased())
+
+            let modDate: Date?
+            if isDefaultFM {
+                var st = stat()
+                if stat(url.path, &st) == 0 {
+                    modDate = Date(timeIntervalSince1970: Double(st.st_mtimespec.tv_sec) + Double(st.st_mtimespec.tv_nsec) / 1_000_000_000.0)
+                } else {
+                    modDate = nil
+                }
+            } else {
+                modDate = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+            }
+
+            preparedItems.append(PreparedItem(
+                source: url,
+                sourceName: sourceName,
+                baseName: base,
+                ext: ext,
+                parentPath: parentPath,
+                parentLowerPrefix: parentLowerPrefix,
+                modificationDate: modDate
+            ))
+        }
+
+        return PreparedContext(items: preparedItems, sourcePathKeys: sourcePathKeys)
+    }
+
+    /// 复用已预计算的排序与文件属性生成改名计划；中途取消时返回 `nil`。
+    public static func plan(
+        prepared: PreparedContext,
+        rule: BatchRenameRule,
+        fileManager: FileManager = .default,
+        isCancelled: () -> Bool = { false }
+    ) -> [BatchRenameEntry]? {
+        guard !isCancelled() else { return nil }
+        let items = prepared.items
+        guard !items.isEmpty else { return [] }
+
         let regex: NSRegularExpression? = {
             if case .replace(let find, _, true) = rule, !find.isEmpty { return try? NSRegularExpression(pattern: find) }
             return nil
         }()
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        if case .date(let format, _) = rule { formatter.dateFormat = format }
+        let formatter: DateFormatter? = {
+            if case .date(let format, _) = rule, !format.isEmpty {
+                let f = DateFormatter()
+                f.locale = Locale(identifier: "en_US_POSIX")
+                f.dateFormat = format
+                return f
+            }
+            return nil
+        }()
 
-        let names: [String] = sorted.enumerated().map { index, url in
-            let (base, ext) = UniqueName.splitName(for: url, fileManager: fileManager)
+        var names: [String] = []
+        names.reserveCapacity(items.count)
+        var targetKeys: [String] = []
+        targetKeys.reserveCapacity(items.count)
+        var counts: [String: Int] = [:]
+        counts.reserveCapacity(items.count)
+
+        for (index, item) in items.enumerated() {
+            if (index & 255) == 0 && isCancelled() { return nil }
+            let base = item.baseName
+            let ext = item.ext
             let newBase: String
             switch rule {
             case .replace(let find, let replacement, let isRegex):
@@ -122,43 +206,57 @@ public enum BatchRename {
                 case .upper: newBase = base.uppercased()
                 case .capitalized: newBase = base.capitalized
                 }
-            case .date(let format, let atStart):
-                if !format.isEmpty,
-                   let date = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate {
+            case .date(_, let atStart):
+                if let formatter, let date = item.modificationDate {
                     let stamp = formatter.string(from: date)
                     newBase = atStart ? "\(stamp) \(base)" : "\(base) \(stamp)"
                 } else {
                     newBase = base
                 }
             }
-            return ext.isEmpty ? newBase : "\(newBase).\(ext)"
+            let name = ext.isEmpty ? newBase : "\(newBase).\(ext)"
+            names.append(name)
+            let key = item.parentLowerPrefix + name.lowercased()
+            targetKeys.append(key)
+            counts[key, default: 0] += 1
         }
 
-        // 按「父目录 + 新文件名」判重，避免不同目录下的同名文件被误判为冲突
-        let targetKeys = zip(sorted, names).map { url, name in
-            normalizedPathKey(url.deletingLastPathComponent().appendingPathComponent(name))
-        }
-        var counts: [String: Int] = [:]
-        for key in targetKeys { counts[key, default: 0] += 1 }
-        let sourcePaths = Set(sorted.map(normalizedPathKey))
+        let isDefaultFM = fileManager === FileManager.default
+        let sourcePaths = prepared.sourcePathKeys
+        var result: [BatchRenameEntry] = []
+        result.reserveCapacity(items.count)
 
-        return zip(zip(sorted, names), targetKeys).map { pair, targetKey in
-            let (url, name) = pair
+        for index in items.indices {
+            if (index & 255) == 0 && isCancelled() { return nil }
+            let item = items[index]
+            let name = names[index]
+            let targetKey = targetKeys[index]
             var problem: BatchRenameEntry.Problem?
-            if name != url.lastPathComponent {
+            if name != item.sourceName {
                 let (base, ext) = split(name: name)
-                let target = url.deletingLastPathComponent().appendingPathComponent(name)
                 if !SafeFileName.isValid(baseName: base, ext: ext) {
                     problem = .invalidName
                 } else if counts[targetKey, default: 0] > 1 {
                     problem = .duplicate
-                } else if !sourcePaths.contains(targetKey),
-                          (try? fileManager.attributesOfItem(atPath: target.path)) != nil {
-                    problem = .exists
+                } else if !sourcePaths.contains(targetKey) {
+                    let targetPath = PathFormatter.joinPath(item.parentPath, name)
+                    let exists = isDefaultFM
+                        ? UniqueName.itemExists(atPath: targetPath)
+                        : (try? fileManager.attributesOfItem(atPath: targetPath)) != nil
+                    if exists {
+                        problem = .exists
+                    }
                 }
             }
-            return BatchRenameEntry(source: url, newName: name, problem: problem)
+            result.append(BatchRenameEntry(source: item.source, newName: name, problem: problem))
         }
+        return result
+    }
+
+    /// 按规则算出每一项的新名称并标出冲突。结果按名称的访达式顺序排列，序号规则据此编号
+    public static func plan(items: [URL], rule: BatchRenameRule, fileManager: FileManager = .default) -> [BatchRenameEntry] {
+        let prepared = prepare(items: items, fileManager: fileManager)
+        return plan(prepared: prepared, rule: rule, fileManager: fileManager) ?? []
     }
 
     private enum PendingFailure {
@@ -201,7 +299,7 @@ public enum BatchRename {
             var staged: [(entry: BatchRenameEntry, temp: URL, isDirectory: Bool)] = []
             for entry in group.entries {
                 do {
-                    let isDir = isRealDirectory(entry.source, fileManager: fileManager)
+                    let isDir = UniqueName.isRealDirectory(entry.source, fileManager: fileManager)
                     let temp = try ExclusiveRename.stage(entry.source, prefix: "finderright-rename", fileManager: fileManager)
                     staged.append((entry, temp, isDir))
                 } catch {
@@ -312,11 +410,6 @@ public enum BatchRename {
         return result
     }
 
-    private static func isRealDirectory(_ url: URL, fileManager: FileManager) -> Bool {
-        let attrs = try? fileManager.attributesOfItem(atPath: url.path)
-        return (attrs?[.type] as? FileAttributeType) == .typeDirectory
-    }
-
     private static func formattedSequenceNumber(start: Int, index: Int, digits: Int) -> String {
         let clampedDigits = max(0, min(digits, 300))
         if start >= 0 {
@@ -330,10 +423,6 @@ public enum BatchRename {
         }
         let raw = String(value)
         return String(repeating: "0", count: max(0, clampedDigits - raw.count)) + raw
-    }
-
-    private static func normalizedPathKey(_ url: URL) -> String {
-        url.standardizedFileURL.path.lowercased()
     }
 
     private static func split(name: String) -> (base: String, ext: String) {

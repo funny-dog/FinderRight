@@ -44,7 +44,8 @@ final class GlobalDirectoryShortcut: ObservableObject {
     }
 
     func refresh() {
-        isEnabled = config.globalOpenPathShortcut
+        let nextEnabled = config.globalOpenPathShortcut
+        if isEnabled != nextEnabled { isEnabled = nextEnabled }
         guard isEnabled else { unregister(); return }
         guard let shortcut = config.shortcut(forActionId: FinderKeyTakeover.goToDirectoryActionId) else {
             fail(NSLocalizedString("请先设置快速搜索的快捷键", comment: ""))
@@ -103,7 +104,7 @@ final class GlobalDirectoryShortcut: ObservableObject {
                                         GetApplicationEventTarget(), OptionBits(kEventHotKeyExclusive), &hotKey)
         guard status == noErr else { registrationFailed(status); return }
         registeredChord = chord
-        errorMessage = nil
+        if errorMessage != nil { errorMessage = nil }
     }
 
     private func unregister() {

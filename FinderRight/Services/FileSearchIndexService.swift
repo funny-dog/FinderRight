@@ -83,6 +83,8 @@ final class FileSearchIndexService: ObservableObject {
     private let snapshotURL: URL
     private let homePath: String
     private let roots: [String]
+    private let visiblePathMatcher: FileSearchIndexPolicy.PathMatcher
+    private let hiddenPathMatcher: FileSearchIndexPolicy.PathMatcher
     private let eventDebounceInterval: TimeInterval
     private let fullRebuildDebounceInterval: TimeInterval
     private let eventStreamStarter: ((_ since: UInt64) -> Bool)?
@@ -106,7 +108,8 @@ final class FileSearchIndexService: ObservableObject {
     private var streamGeneration: UInt64 = 0
     private var pendingEventPaths: [String: Bool] = [:]
     private var pendingMaxEventId: UInt64 = 0
-    private var pendingDrainScheduled = false
+    private var pendingDrainWork: DispatchWorkItem?
+    private var pendingDrainIsIdleOnly = false
     private var pendingFullRebuildWork: DispatchWorkItem?
 
     init(
@@ -123,6 +126,16 @@ final class FileSearchIndexService: ObservableObject {
         let home = homePath ?? IPCBridge.realUserHomeDirectory.path
         self.homePath = FileSearchIndexPolicy.normalizePath(home)
         self.roots = (roots ?? FileSearchIndexPolicy.defaultRoots(home: self.homePath)).map(FileSearchIndexPolicy.normalizePath)
+        self.visiblePathMatcher = FileSearchIndexPolicy.PathMatcher(
+            roots: self.roots,
+            home: self.homePath,
+            includeHiddenDirectories: false
+        )
+        self.hiddenPathMatcher = FileSearchIndexPolicy.PathMatcher(
+            roots: self.roots,
+            home: self.homePath,
+            includeHiddenDirectories: true
+        )
         self.eventDebounceInterval = max(0, eventDebounceInterval)
         self.fullRebuildDebounceInterval = max(0, fullRebuildDebounceInterval)
         self.eventStreamStarter = eventStreamStarter
@@ -300,7 +313,7 @@ final class FileSearchIndexService: ObservableObject {
             self.state = .loadingCache
         }
 
-        if let data = try? Data(contentsOf: snapshotURL),
+        if let data = try? Data(contentsOf: snapshotURL, options: .mappedIfSafe),
            let restored = FileSearchIndex.deserialize(
                data: data,
                expectedRoots: roots,
@@ -437,6 +450,14 @@ final class FileSearchIndexService: ObservableObject {
         }
     }
 
+    private func clearPendingEventsOnQueue() {
+        pendingDrainWork?.cancel()
+        pendingDrainWork = nil
+        pendingDrainIsIdleOnly = false
+        pendingEventPaths.removeAll()
+        pendingMaxEventId = 0
+    }
+
     private func teardownEventStreamOnQueue() {
         if let stream = eventStream {
             FSEventStreamStop(stream)
@@ -444,9 +465,7 @@ final class FileSearchIndexService: ObservableObject {
             FSEventStreamRelease(stream)
             eventStream = nil
         }
-        pendingEventPaths.removeAll()
-        pendingMaxEventId = 0
-        pendingDrainScheduled = false
+        clearPendingEventsOnQueue()
     }
 
     private func installEventStreamOnQueue(since eventId: UInt64, generation: UInt64) -> Bool {
@@ -509,7 +528,7 @@ final class FileSearchIndexService: ObservableObject {
 
     private func handleFSEvents(paths: [String], flags: [FSEventStreamEventFlags], ids: [FSEventStreamEventId]) {
         guard currentEnabled(), currentGeneration() == streamGeneration else { return }
-        let includeHidden = currentIncludeHidden()
+        let pathMatcher = currentIncludeHidden() ? hiddenPathMatcher : visiblePathMatcher
 
         let rebuildFlags = FSEventStreamEventFlags(
             kFSEventStreamEventFlagUserDropped
@@ -535,12 +554,7 @@ final class FileSearchIndexService: ObservableObject {
                 needsFullRebuild = true
                 continue
             }
-            if FileSearchIndexPolicy.shouldProcessEventPath(
-                path,
-                roots: roots,
-                home: homePath,
-                includeHiddenDirectories: includeHidden
-            ) {
+            if pathMatcher.shouldProcessEventPath(path) {
                 let normalized = FileSearchIndexPolicy.normalizePath(path)
                 let recursive = (flag & mustScanSubDirsFlag) != 0
                 pendingEventPaths[normalized] = (pendingEventPaths[normalized] ?? false) || recursive
@@ -551,18 +565,14 @@ final class FileSearchIndexService: ObservableObject {
         // 避免快照落盘时的 lastEventId 超前于内存索引状态导致重启漏事件。
         if needsFullRebuild {
             markFullRebuildRequired()
-            pendingEventPaths.removeAll()
-            pendingMaxEventId = 0
-            pendingDrainScheduled = false
+            clearPendingEventsOnQueue()
             scheduleDebouncedFullRebuild(generation: streamGeneration)
             return
         }
 
         // 等待全量重建期间不再接收增量事件，也不允许后续正常事件推进 lastEventId 或覆盖快照
         if isFullRebuildRequired() {
-            pendingEventPaths.removeAll()
-            pendingMaxEventId = 0
-            pendingDrainScheduled = false
+            clearPendingEventsOnQueue()
             return
         }
 
@@ -570,23 +580,46 @@ final class FileSearchIndexService: ObservableObject {
             pendingMaxEventId = maxEventId
         }
 
-        guard (!pendingEventPaths.isEmpty || pendingMaxEventId > 0), !pendingDrainScheduled else { return }
-        pendingDrainScheduled = true
+        let hasPaths = !pendingEventPaths.isEmpty
+        guard hasPaths || pendingMaxEventId > 0 else { return }
+
+        // 已有同级或更快的刷新计划时直接复用；若此前仅安排了忽略路径的慢速 eventId 推进，
+        // 收到有效目录事件后立即切换为常规防抖窗口。
+        if pendingDrainWork != nil {
+            if !hasPaths || !pendingDrainIsIdleOnly {
+                return
+            }
+            pendingDrainWork?.cancel()
+            pendingDrainWork = nil
+        }
+
         let expectedGeneration = streamGeneration
-        let delay = eventDebounceInterval
-        if delay <= 0 {
-            fsEventQueue.async { [weak self] in
-                self?.flushPendingEvents(expectedGeneration: expectedGeneration)
-            }
+        let isIdleOnly = !hasPaths
+        pendingDrainIsIdleOnly = isIdleOnly
+        let delay: TimeInterval
+        if eventDebounceInterval <= 0 {
+            delay = 0
+        } else if isIdleOnly {
+            // 仅被剪枝目录（如 Caches/.git）触发的事件不涉及磁盘扫描，放宽合并窗口以降低后台唤醒频次
+            delay = max(eventDebounceInterval, 2.0)
         } else {
-            fsEventQueue.asyncAfter(deadline: .now() + delay) { [weak self] in
-                self?.flushPendingEvents(expectedGeneration: expectedGeneration)
-            }
+            delay = eventDebounceInterval
+        }
+
+        let work = DispatchWorkItem { [weak self] in
+            self?.flushPendingEvents(expectedGeneration: expectedGeneration)
+        }
+        pendingDrainWork = work
+        if delay <= 0 {
+            fsEventQueue.async(execute: work)
+        } else {
+            fsEventQueue.asyncAfter(deadline: .now() + delay, execute: work)
         }
     }
 
     private func flushPendingEvents(expectedGeneration: UInt64) {
-        pendingDrainScheduled = false
+        pendingDrainWork = nil
+        pendingDrainIsIdleOnly = false
         let batch = pendingEventPaths
         let batchMaxEventId = pendingMaxEventId
         pendingEventPaths.removeAll()
@@ -601,6 +634,18 @@ final class FileSearchIndexService: ObservableObject {
 
     private func applyDirectoryUpdates(paths: [String: Bool], maxEventId: UInt64, generation: UInt64) {
         guard currentEnabled(), currentGeneration() == generation, !isFullRebuildRequired() else { return }
+        if paths.isEmpty {
+            if maxEventId > 0 {
+                rwLock.write {
+                    guard self.currentGeneration() == generation, !self.needsFullRebuildPending else { return }
+                    if maxEventId > self.lastEventId || self.lastEventId == UInt64(kFSEventStreamEventIdSinceNow) {
+                        self.lastEventId = maxEventId
+                    }
+                }
+            }
+            return
+        }
+
         let includeHidden = currentIncludeHidden()
         let sorted = paths.sorted { lhs, rhs in
             if lhs.key.count != rhs.key.count { return lhs.key.count < rhs.key.count }
@@ -615,28 +660,47 @@ final class FileSearchIndexService: ObservableObject {
                 continue
             }
 
-            let (targetPath, recursive, existingChildren, rootDevs): (String, Bool, Set<String>, [dev_t]) = rwLock.read {
-                guard let current = index else { return (rawPath, rawRecursive, [], []) }
-                if current.nodeIndex(forPath: rawPath) != nil {
-                    return (
-                        rawPath,
-                        rawRecursive,
-                        current.existingChildDirectoryNames(atPath: rawPath),
-                        current.rootDevices
-                    )
+            let initialLookup: (indexed: Bool, existingChildren: Set<String>, rootDevs: [dev_t]) = rwLock.read {
+                guard let current = index else { return (false, [], []) }
+                if let nodeIdx = current.nodeIndex(forPath: rawPath) {
+                    return (true, current.existingChildDirectoryNames(atNodeIndex: nodeIdx), current.rootDevices)
                 }
-                // 若磁盘上该目录已存在但索引里尚缺其节点（例如中间父目录漏事件），向上回溯到最近已索引祖先做递归补扫
+                return (false, [], current.rootDevices)
+            }
+
+            let targetPath: String
+            let recursive: Bool
+            let existingChildren: Set<String>
+            let rootDevs: [dev_t]
+
+            if initialLookup.indexed {
+                targetPath = rawPath
+                recursive = rawRecursive
+                existingChildren = initialLookup.existingChildren
+                rootDevs = initialLookup.rootDevs
+            } else {
+                // 在读写锁外做 lstat，避免持锁期间阻塞并发写/检索
                 var st = stat()
-                if lstat(rawPath, &st) == 0, (st.st_mode & S_IFMT) == S_IFDIR,
-                   let ancestor = current.nearestIndexedPath(forPath: rawPath) {
-                    return (
-                        ancestor,
-                        true,
-                        current.existingChildDirectoryNames(atPath: ancestor),
-                        current.rootDevices
-                    )
+                if lstat(rawPath, &st) == 0, (st.st_mode & S_IFMT) == S_IFDIR {
+                    let ancestorLookup: (String, Bool, Set<String>, [dev_t]) = rwLock.read {
+                        guard let current = index else { return (rawPath, rawRecursive, [], []) }
+                        if let ancestor = current.nearestIndexedNode(forPath: rawPath) {
+                            return (
+                                ancestor.path,
+                                true,
+                                current.existingChildDirectoryNames(atNodeIndex: ancestor.index),
+                                current.rootDevices
+                            )
+                        }
+                        return (rawPath, rawRecursive, [], current.rootDevices)
+                    }
+                    (targetPath, recursive, existingChildren, rootDevs) = ancestorLookup
+                } else {
+                    targetPath = rawPath
+                    recursive = rawRecursive
+                    existingChildren = []
+                    rootDevs = initialLookup.rootDevs
                 }
-                return (rawPath, rawRecursive, [], current.rootDevices)
             }
 
             if coveredRecursivePrefixes.contains(where: { targetPath.hasPrefix($0) }) {
@@ -764,7 +828,7 @@ final class FileSearchIndexService: ObservableObject {
                 self.isDirty = false
                 self.lastSnapshotSaveDate = Date()
             }
-            let diskBytes = Self.diskSnapshotSize(at: snapshotURL)
+            let diskBytes = Int64(data.count)
             DispatchQueue.main.async {
                 self.snapshotByteCount = diskBytes
             }

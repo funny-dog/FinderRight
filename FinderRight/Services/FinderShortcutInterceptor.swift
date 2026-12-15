@@ -57,12 +57,13 @@ final class FinderShortcutInterceptor {
         self.showDirectoryPrompt = showDirectoryPrompt
         let center = NSWorkspace.shared.notificationCenter
         center.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.refresh()
+            self?.refreshFrontmostApplication()
         }
         // 切换输入法 / 键盘布局后，同一字符可能落在别的键上，要重新换算键码
         DistributedNotificationCenter.default().addObserver(
             forName: NSNotification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String),
             object: nil, queue: .main) { [weak self] _ in
+            Self.invalidateKeyCodeCache()
             self?.refresh()
         }
         // 从系统设置授权后切回本 App
@@ -154,6 +155,28 @@ final class FinderShortcutInterceptor {
         if let tap {
             CGEvent.tapEnable(tap: tap, enable: want)
             ServicesProvider.trace("takeover: refresh want=\(want) front=\(front?.bundleIdentifier ?? "nil")")
+        }
+    }
+
+    /// 仅在前台应用切换时更新访达前台状态与事件拦截开关，避免重复做全局热键校验与键盘布局换算。
+    private func refreshFrontmostApplication() {
+        let front = NSWorkspace.shared.frontmostApplication
+        let finderFront = front?.bundleIdentifier == Self.finderBundleId
+        let hasChords = locked { !chords.isEmpty }
+        let want = finderFront && hasChords && AXIsProcessTrusted()
+        if want, let front {
+            updateFinder(pid: front.processIdentifier)
+            if tap == nil { createTap() }
+        }
+        let prevEnabled = locked { () -> Bool in
+            let previous = tapShouldBeEnabled
+            finderIsFrontmost = finderFront
+            tapShouldBeEnabled = want && tap != nil
+            return previous
+        }
+        if let tap, prevEnabled != want {
+            CGEvent.tapEnable(tap: tap, enable: want)
+            ServicesProvider.trace("takeover: frontmost want=\(want) front=\(front?.bundleIdentifier ?? "nil")")
         }
     }
 
@@ -428,15 +451,38 @@ final class FinderShortcutInterceptor {
         return FinderKeyTakeover.KeyChord(keyCode: keyCode, modifiers: shortcut.modifiers)
     }
 
+    /// 当前键盘布局下的字符 → 键码缓存（仅在主线程访问，键盘布局切换时失效重建）。
+    private static var cachedLayoutSourceId: String?
+    private static var cachedKeyCodeMap: [String: Int] = [:]
+
+    static func invalidateKeyCodeCache() {
+        cachedLayoutSourceId = nil
+        cachedKeyCodeMap.removeAll()
+    }
+
     /// 逐个键码翻译，找出产生该字符的键。与录制时 charactersIgnoringModifiers 的结果对应：
     /// 它保留 ⇧ 的效果，⇧⌘. 录到的是「>」，所以先按不带修饰键翻译，找不到再按带 ⇧ 翻译。
     /// 用键盘布局而不是当前输入法：中文输入法下取到的是其底层的 ABC 等布局。
     private static func keyCode(for character: String) -> Int? {
-        guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
-              let raw = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return nil }
+        guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue() else { return nil }
+        let sourceId: String?
+        if let rawId = TISGetInputSourceProperty(source, kTISPropertyInputSourceID) {
+            sourceId = Unmanaged<CFString>.fromOpaque(rawId).takeUnretainedValue() as String
+        } else {
+            sourceId = nil
+        }
+
+        if let sourceId, sourceId == cachedLayoutSourceId, !cachedKeyCodeMap.isEmpty {
+            return cachedKeyCodeMap[character]
+        }
+
+        guard let raw = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return nil }
         let layoutData = Unmanaged<CFData>.fromOpaque(raw).takeUnretainedValue() as Data
-        return layoutData.withUnsafeBytes { buffer -> Int? in
-            guard let layout = buffer.bindMemory(to: UCKeyboardLayout.self).baseAddress else { return nil }
+        var map: [String: Int] = [:]
+        map.reserveCapacity(128)
+        let kbdType = UInt32(LMGetKbdType())
+        layoutData.withUnsafeBytes { buffer in
+            guard let layout = buffer.bindMemory(to: UCKeyboardLayout.self).baseAddress else { return }
             let shiftState = UInt32((shiftKey >> 8) & 0xFF)
             for modifierState in [0, shiftState] {
                 for code in 0..<128 {
@@ -444,16 +490,20 @@ final class FinderShortcutInterceptor {
                     var chars = [UniChar](repeating: 0, count: 4)
                     var length = 0
                     let status = UCKeyTranslate(layout, UInt16(code), UInt16(kUCKeyActionDisplay), modifierState,
-                                                UInt32(LMGetKbdType()), OptionBits(kUCKeyTranslateNoDeadKeysBit),
+                                                kbdType, OptionBits(kUCKeyTranslateNoDeadKeysBit),
                                                 &deadKeyState, chars.count, &length, &chars)
-                    if status == noErr, length > 0,
-                       String(utf16CodeUnits: chars, count: length).lowercased() == character {
-                        return code
+                    if status == noErr, length > 0 {
+                        let translated = String(utf16CodeUnits: chars, count: length).lowercased()
+                        if map[translated] == nil {
+                            map[translated] = code
+                        }
                     }
                 }
             }
-            return nil
         }
+        cachedLayoutSourceId = sourceId
+        cachedKeyCodeMap = map
+        return map[character]
     }
 
     // MARK: - 访达菜单

@@ -79,7 +79,9 @@ public enum UndoExecutor {
     private struct MoveCandidate {
         let displayName: String
         var current: URL
+        var currentPath: String
         let original: URL
+        let originalPath: String
         let fingerprint: FileFingerprint
     }
 
@@ -153,7 +155,9 @@ public enum UndoExecutor {
             candidates.append(MoveCandidate(
                 displayName: name,
                 current: item.current,
+                currentPath: item.current.standardizedFileURL.path,
                 original: original,
+                originalPath: original.standardizedFileURL.path,
                 fingerprint: item.fingerprint
             ))
         }
@@ -165,12 +169,10 @@ public enum UndoExecutor {
             var kept: [MoveCandidate] = []
             kept.reserveCapacity(candidates.count)
             for candidate in candidates {
-                let originalPath = candidate.original.standardizedFileURL.path
-                if hasAncestor(in: failedOriginalDirs, forPath: originalPath) {
+                if hasAncestor(in: failedOriginalDirs, forPath: candidate.originalPath) {
                     outcome.skipped.append(.init(name: candidate.displayName, reason: .originalFolderMissing))
-                    if candidate.fingerprint.isDirectory,
-                       candidate.current.standardizedFileURL.path != originalPath {
-                        failedOriginalDirs.insert(originalPath)
+                    if candidate.fingerprint.isDirectory, candidate.currentPath != candidate.originalPath {
+                        failedOriginalDirs.insert(candidate.originalPath)
                     }
                     continue
                 }
@@ -187,8 +189,8 @@ public enum UndoExecutor {
         var currentDirIndex: [String: Int] = [:]
         var originalDirIndex: [String: Int] = [:]
         for (idx, candidate) in candidates.enumerated() where candidate.fingerprint.isDirectory {
-            currentDirIndex[candidate.current.standardizedFileURL.path] = idx
-            originalDirIndex[candidate.original.standardizedFileURL.path] = idx
+            currentDirIndex[candidate.currentPath] = idx
+            originalDirIndex[candidate.originalPath] = idx
         }
 
         let layers: [[MoveCandidate]]
@@ -201,15 +203,13 @@ public enum UndoExecutor {
                 if memoDepth[index] >= 0 { return memoDepth[index] }
                 guard visiting.insert(index).inserted else { return 0 }
                 var best = 0
-                let currentPath = candidates[index].current.standardizedFileURL.path
-                PathFormatter.enumerateStrictAncestors(of: currentPath) { ancestor in
+                PathFormatter.enumerateStrictAncestors(of: candidates[index].currentPath) { ancestor in
                     if let parentIdx = currentDirIndex[ancestor], parentIdx != index {
                         best = max(best, depth(of: parentIdx) + 1)
                     }
                     return false
                 }
-                let originalPath = candidates[index].original.standardizedFileURL.path
-                PathFormatter.enumerateStrictAncestors(of: originalPath) { ancestor in
+                PathFormatter.enumerateStrictAncestors(of: candidates[index].originalPath) { ancestor in
                     if let parentIdx = originalDirIndex[ancestor], parentIdx != index {
                         best = max(best, depth(of: parentIdx) + 1)
                     }
@@ -239,21 +239,22 @@ public enum UndoExecutor {
             var prepared: [MoveCandidate] = []
             prepared.reserveCapacity(layer.count)
             for var candidate in layer {
-                let originalPath = candidate.original.standardizedFileURL.path
-                if !failedOriginalDirs.isEmpty && hasAncestor(in: failedOriginalDirs, forPath: originalPath) {
+                if !failedOriginalDirs.isEmpty && hasAncestor(in: failedOriginalDirs, forPath: candidate.originalPath) {
                     outcome.skipped.append(.init(name: candidate.displayName, reason: .originalFolderMissing))
-                    if candidate.fingerprint.isDirectory,
-                       candidate.current.standardizedFileURL.path != originalPath {
-                        failedOriginalDirs.insert(originalPath)
+                    if candidate.fingerprint.isDirectory, candidate.currentPath != candidate.originalPath {
+                        failedOriginalDirs.insert(candidate.originalPath)
                     }
                     continue
                 }
                 if !renamedLayers.isEmpty {
-                    var currentPath = candidate.current.standardizedFileURL.path
+                    var rewrittenPath = candidate.currentPath
                     for layerMap in renamedLayers {
-                        currentPath = PathFormatter.rewriteAncestorPrefix(of: currentPath, using: layerMap)
+                        rewrittenPath = PathFormatter.rewriteAncestorPrefix(of: rewrittenPath, using: layerMap)
                     }
-                    candidate.current = URL(fileURLWithPath: currentPath)
+                    if rewrittenPath != candidate.currentPath {
+                        candidate.currentPath = rewrittenPath
+                        candidate.current = URL(fileURLWithPath: rewrittenPath)
+                    }
                 }
                 prepared.append(candidate)
             }
@@ -282,9 +283,20 @@ public enum UndoExecutor {
         var active: [MoveCandidate] = []
         active.reserveCapacity(layer.count)
 
-        // 1. 过滤原父目录缺失的项
+        // 1. 过滤原父目录缺失的项（同层内缓存父目录存在性，避免同目录千项重复 stat）
+        var parentExistsCache: [String: Bool] = [:]
         for candidate in layer {
-            guard directoryExists(candidate.original.deletingLastPathComponent(), fileManager: fileManager) else {
+            let parentDir = candidate.original.deletingLastPathComponent()
+            let parentPath = parentDir.path
+            let exists: Bool
+            if let cached = parentExistsCache[parentPath] {
+                exists = cached
+            } else {
+                let checked = directoryExists(parentDir, fileManager: fileManager)
+                parentExistsCache[parentPath] = checked
+                exists = checked
+            }
+            guard exists else {
                 outcome.skipped.append(.init(name: candidate.displayName, reason: .originalFolderMissing))
                 recordFailedDirectoryIfNeeded(candidate, into: &result)
                 continue
@@ -301,10 +313,11 @@ public enum UndoExecutor {
         let originalIdentities: [FileIdentity?] = active.map {
             FileFingerprint.captureIdentity($0.original).map(FileIdentity.init)
         }
+        let targetKeys: [String] = active.map { $0.originalPath.lowercased() }
         var targetCounts: [String: Int] = [:]
         targetCounts.reserveCapacity(active.count)
-        for candidate in active {
-            targetCounts[candidate.original.standardizedFileURL.path.lowercased(), default: 0] += 1
+        for key in targetKeys {
+            targetCounts[key, default: 0] += 1
         }
 
         var removed = Array(repeating: false, count: active.count)
@@ -312,8 +325,7 @@ public enum UndoExecutor {
         var waitersByIdentity: [FileIdentity: [Int]] = [:]
 
         for i in active.indices {
-            let targetKey = active[i].original.standardizedFileURL.path.lowercased()
-            if targetCounts[targetKey, default: 0] > 1 {
+            if targetCounts[targetKeys[i], default: 0] > 1 {
                 removed[i] = true
             } else {
                 let selfId = FileIdentity(active[i].fingerprint)
@@ -400,10 +412,8 @@ public enum UndoExecutor {
             do {
                 try ExclusiveRename.moveWithoutOverwriting(sourceURL, to: candidate.original, fileManager: fileManager)
                 outcome.undone.append(candidate.original)
-                let oldPath = candidate.current.standardizedFileURL.path
-                let newPath = candidate.original.standardizedFileURL.path
-                if candidate.fingerprint.isDirectory && oldPath != newPath {
-                    result.renamedDirectories[oldPath] = newPath
+                if candidate.fingerprint.isDirectory && candidate.currentPath != candidate.originalPath {
+                    result.renamedDirectories[candidate.currentPath] = candidate.originalPath
                 }
             } catch {
                 let isExists = (error as? ExclusiveRename.Failure)?.isDestinationExists ?? false
@@ -439,10 +449,8 @@ public enum UndoExecutor {
 
     private static func recordFailedDirectoryIfNeeded(_ candidate: MoveCandidate, into result: inout LayerResult) {
         guard candidate.fingerprint.isDirectory else { return }
-        let currentPath = candidate.current.standardizedFileURL.path
-        let originalPath = candidate.original.standardizedFileURL.path
-        if currentPath != originalPath {
-            result.failedOriginalDirs.insert(originalPath)
+        if candidate.currentPath != candidate.originalPath {
+            result.failedOriginalDirs.insert(candidate.originalPath)
         }
     }
 
@@ -459,13 +467,14 @@ public enum UndoExecutor {
     }
 
     private static func validateFingerprint(of item: UndoRecord.Item) -> UndoOutcome.SkipReason? {
-        guard FileFingerprint.captureIdentity(item.current) != nil else {
+        switch item.fingerprint.validateOnDisk(at: item.current) {
+        case .matched:
+            return nil
+        case .missing:
             return .missing
-        }
-        guard let now = FileFingerprint.capture(item.current), now.matches(item.fingerprint) else {
+        case .modified:
             return .modified
         }
-        return nil
     }
 
     private static func directoryExists(_ url: URL, fileManager: FileManager) -> Bool {

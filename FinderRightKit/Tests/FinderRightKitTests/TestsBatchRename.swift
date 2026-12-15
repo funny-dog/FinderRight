@@ -871,5 +871,129 @@ enum BatchRenameTests {
             try assertEqual(linkRes.failed, 0)
             try assertTrue(UniqueName.itemExists(atPath: dstDir.appendingPathComponent("dangling").path))
         }
+
+        runTest("批量重命名：预计算上下文复用、取消中断与实时磁盘冲突检查一致") {
+            let dir = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let f1 = dir.appendingPathComponent("a2.txt")
+            let f2 = dir.appendingPathComponent("a10.txt")
+            let folder = dir.appendingPathComponent("v1.0", isDirectory: true)
+            try Data("1".utf8).write(to: f1)
+            try Data("2".utf8).write(to: f2)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+
+            let items = [f2, folder, f1]
+            let prepared = BatchRename.prepare(items: items)
+            let rules: [BatchRenameRule] = [
+                .replace(find: "a", with: "b", regex: false),
+                .affix(prefix: "pre-", suffix: "-suf"),
+                .sequence(text: "item-", start: 1, digits: 3),
+                .date(format: "yyyy-MM-dd", atStart: true),
+                .letterCase(.upper),
+            ]
+            for rule in rules {
+                let fromPrepared = BatchRename.plan(prepared: prepared, rule: rule)
+                let direct = BatchRename.plan(items: items, rule: rule)
+                try assertEqual(fromPrepared, direct, "预计算上下文结果应与直接 plan 完全一致")
+            }
+
+            try assertNil(BatchRename.plan(prepared: prepared, rule: .affix(prefix: "x-", suffix: ""), isCancelled: { true }))
+
+            // prepare 之后磁盘新增同名文件：复用 prepared 仍应实时检测到 .exists 冲突
+            try Data("external".utf8).write(to: dir.appendingPathComponent("b2.txt"))
+            let withConflict = BatchRename.plan(prepared: prepared, rule: .replace(find: "a", with: "b", regex: false))
+            let b2Entry = withConflict?.first(where: { $0.source == f1 })
+            try assertEqual(b2Entry?.problem, .exists, "prepare 后新增的外部同名文件应实时检出 .exists 冲突")
+        }
+
+        runTest("撤销指纹：大目录批量采集与流式早退校验覆盖符号链接、增删改及浅指纹拒绝") {
+            let root = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let fm = FileManager.default
+
+            let tree = root.appendingPathComponent("tree", isDirectory: true)
+            let sub = tree.appendingPathComponent("sub", isDirectory: true)
+            try fm.createDirectory(at: sub, withIntermediateDirectories: true)
+            let f1 = tree.appendingPathComponent("one.txt")
+            let f2 = sub.appendingPathComponent("two.txt")
+            let link = tree.appendingPathComponent("link-one")
+            let dangling = tree.appendingPathComponent("dangling-link")
+            try Data("hello".utf8).write(to: f1)
+            try Data("world".utf8).write(to: f2)
+            try fm.createSymbolicLink(at: link, withDestinationURL: f1)
+            try fm.createSymbolicLink(atPath: dangling.path, withDestinationPath: "/nonexistent-fr-target")
+
+            guard let fp = FileFingerprint.capture(tree) else {
+                throw TestFailure(message: "目录树指纹采集失败")
+            }
+            try assertEqual(fp.validateOnDisk(at: tree), .matched, "未变更目录树应流式校验通过")
+
+            // 浅指纹（目录 descendants 为 nil）不得误判为匹配
+            guard let shallow = FileFingerprint.captureIdentity(tree) else {
+                throw TestFailure(message: "浅指纹采集失败")
+            }
+            try assertEqual(shallow.validateOnDisk(at: tree), .modified, "浅目录指纹应被拒绝")
+
+            // 修改深层文件内容 -> .modified
+            try Data("world-edited".utf8).write(to: f2)
+            try assertEqual(fp.validateOnDisk(at: tree), .modified, "深层文件修改应检出 .modified")
+
+            // 重新采样后新增子文件 -> .modified
+            guard let fp2 = FileFingerprint.capture(tree) else { throw TestFailure(message: "重采失败") }
+            try assertEqual(fp2.validateOnDisk(at: tree), .matched)
+            let extra = sub.appendingPathComponent("extra.txt")
+            try Data("x".utf8).write(to: extra)
+            try assertEqual(fp2.validateOnDisk(at: tree), .modified, "新增子文件应检出 .modified")
+
+            // 删除新增文件恢复原状后删掉原文件 -> .modified
+            try fm.removeItem(at: extra)
+            try fm.removeItem(at: f1)
+            try assertEqual(fp2.validateOnDisk(at: tree), .modified, "缺失子文件应检出 .modified")
+
+            // 整个目录移除 -> .missing
+            try fm.removeItem(at: tree)
+            try assertEqual(fp2.validateOnDisk(at: tree), .missing, "已删目录应返回 .missing")
+        }
+
+        runTest("撤销指纹：不支持 getattrlistbulk 时的兼容回退路径与无权限目录安全拒绝") {
+            let root = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let fm = FileManager.default
+
+            let tree = root.appendingPathComponent("compat-tree", isDirectory: true)
+            let sub = tree.appendingPathComponent("nested", isDirectory: true)
+            try fm.createDirectory(at: sub, withIntermediateDirectories: true)
+            let f1 = tree.appendingPathComponent("alpha.txt")
+            let f2 = sub.appendingPathComponent("beta.txt")
+            let link = tree.appendingPathComponent("sym")
+            let dangling = tree.appendingPathComponent("dangling")
+            try Data("hello".utf8).write(to: f1)
+            try Data("world".utf8).write(to: f2)
+            try fm.createSymbolicLink(at: link, withDestinationURL: f1)
+            try fm.createSymbolicLink(atPath: dangling.path, withDestinationPath: "/nonexistent-compat-target")
+
+            guard let bulkFP = FileFingerprint.capture(tree),
+                  let compatFP = FileFingerprint.captureUsingCompatibleFallback(tree) else {
+                throw TestFailure(message: "快路径与兼容回退路径均应成功采集")
+            }
+            try assertEqual(compatFP, bulkFP, "兼容回退路径采集结果必须与 getattrlistbulk 快路径完全一致")
+            try assertEqual(compatFP.validateOnDiskUsingCompatibleFallback(at: tree), .matched)
+            try assertEqual(bulkFP.validateOnDiskUsingCompatibleFallback(at: tree), .matched)
+
+            // 兼容路径下修改深层文件应立即检出 .modified
+            try Data("changed".utf8).write(to: f2)
+            try assertEqual(compatFP.validateOnDiskUsingCompatibleFallback(at: tree), .modified)
+
+            // 不可读子目录（无权限）：采集必须返回 nil，流式校验必须拒绝（.modified）
+            guard let refreshed = FileFingerprint.captureUsingCompatibleFallback(tree) else {
+                throw TestFailure(message: "重采失败")
+            }
+            try fm.setAttributes([.posixPermissions: 0o000], ofItemAtPath: sub.path)
+            defer { try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: sub.path) }
+            try assertNil(FileFingerprint.capture(tree), "无权限子目录快路径必须拒绝采集")
+            try assertNil(FileFingerprint.captureUsingCompatibleFallback(tree), "无权限子目录兼容回退必须拒绝采集")
+            try assertEqual(refreshed.validateOnDisk(at: tree), .modified, "无权限子目录快路径校验必须拒绝撤销")
+            try assertEqual(refreshed.validateOnDiskUsingCompatibleFallback(at: tree), .modified, "无权限子目录兼容回退校验必须拒绝撤销")
+        }
     }
 }

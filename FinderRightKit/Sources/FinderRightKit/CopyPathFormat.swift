@@ -37,6 +37,18 @@ public enum PathFormatter {
         return items.joined(separator: format == .shellEscaped ? " " : "\n")
     }
 
+    /// 拼接父目录路径与子项名，正确处理根目录 `"/"`。
+    @inline(__always)
+    public static func joinPath(_ parent: String, _ name: String) -> String {
+        parent == "/" ? "/\(name)" : "\(parent)/\(name)"
+    }
+
+    /// 返回用于子路径前缀匹配的目录前缀（根目录保持 `"/"`，其余追加 `"/"`）。
+    @inline(__always)
+    public static func pathPrefix(for directory: String) -> String {
+        directory == "/" ? "/" : directory + "/"
+    }
+
     /// 剥离路径末尾多余的 `/`，保留根路径 `"/"` 与空串。
     public static func trimmingTrailingSlashes(_ path: String) -> String {
         guard path.count > 1 else { return path }

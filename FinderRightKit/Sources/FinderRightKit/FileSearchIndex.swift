@@ -13,12 +13,33 @@ public enum FileSearchIndexPolicy {
 
     @inline(__always)
     public static func joinPath(_ parent: String, _ name: String) -> String {
-        parent == "/" ? "/\(name)" : "\(parent)/\(name)"
+        PathFormatter.joinPath(parent, name)
     }
 
     @inline(__always)
     public static func pathPrefix(for root: String) -> String {
-        root == "/" ? "/" : root + "/"
+        PathFormatter.pathPrefix(for: root)
+    }
+
+    /// 统一路径前缀匹配与相对路径截取语义：
+    /// 字节一致时走 UTF-8 快路径；遇 NFC/NFD 等价等 Unicode 规范等价路径时按 Character 精确定位，
+    /// 避免字节长度差导致错误截断、误过滤或索引越界。
+    @inline(__always)
+    public static func relativeSubstring(of path: String, underPrefix prefix: String) -> Substring? {
+        let pathUTF8 = path.utf8
+        let prefixUTF8 = prefix.utf8
+        if pathUTF8.count >= prefixUTF8.count, pathUTF8.starts(with: prefixUTF8) {
+            let idx = pathUTF8.index(pathUTF8.startIndex, offsetBy: prefixUTF8.count)
+            return path[idx...]
+        }
+        var pIdx = path.startIndex
+        var preIdx = prefix.startIndex
+        while preIdx < prefix.endIndex {
+            guard pIdx < path.endIndex, path[pIdx] == prefix[preIdx] else { return nil }
+            pIdx = path.index(after: pIdx)
+            preIdx = prefix.index(after: preIdx)
+        }
+        return path[pIdx...]
     }
 
     static func resolveExistingRootDirectories(_ candidates: [String]) -> [(path: String, device: dev_t)] {
@@ -71,6 +92,100 @@ public enum FileSearchIndexPolicy {
         return packageExtensions.contains(name[extStart...].lowercased())
     }
 
+    /// 预规范化的目录剪枝与 FSEvents 路径过滤器，避免在高频回调或冷扫描循环中重复规范化与拼接字符串。
+    public struct PathMatcher {
+        public let roots: [String]
+        let rootPrefixes: [String]
+        public let home: String
+        let goPath: String
+        let libraryPath: String
+        public let includeHiddenDirectories: Bool
+
+        public init(roots: [String], home: String, includeHiddenDirectories: Bool = false) {
+            let normalizedRoots = roots.map(FileSearchIndexPolicy.normalizePath)
+            let normalizedHome = FileSearchIndexPolicy.normalizePath(home)
+            self.roots = normalizedRoots
+            self.rootPrefixes = normalizedRoots.map(FileSearchIndexPolicy.pathPrefix(for:))
+            self.home = normalizedHome
+            self.goPath = "\(normalizedHome)/go"
+            self.libraryPath = "\(normalizedHome)/Library"
+            self.includeHiddenDirectories = includeHiddenDirectories
+        }
+
+        @inline(__always)
+        public func shouldDescend(intoDirectoryNamed name: String, parentPath: String, depth: Int) -> Bool {
+            FileSearchIndexPolicy.shouldDescend(
+                intoDirectoryNamed: name,
+                parentPath: parentPath,
+                depth: depth,
+                goPath: goPath,
+                libraryPath: libraryPath,
+                includeHiddenDirectories: includeHiddenDirectories
+            )
+        }
+
+        /// 匹配规范化路径所属的根目录与相对子路径（等于根目录本身时 `relative` 为空串）。
+        func matchRoot(forNormalizedPath normalized: String) -> (index: Int, root: String, relative: Substring)? {
+            for idx in roots.indices {
+                let root = roots[idx]
+                if normalized == root {
+                    return (idx, root, normalized[normalized.endIndex...])
+                }
+                if let rel = FileSearchIndexPolicy.relativeSubstring(of: normalized, underPrefix: rootPrefixes[idx]) {
+                    return (idx, root, rel)
+                }
+            }
+            return nil
+        }
+
+        public func shouldProcessEventPath(_ path: String) -> Bool {
+            shouldProcessNormalizedEventPath(FileSearchIndexPolicy.normalizePath(path)) != nil
+        }
+
+        /// 校验规范化路径是否在允许索引的范围内，并返回匹配到的根与相对路径，供调用方复用结果避免重复匹配。
+        func shouldProcessNormalizedEventPath(_ normalized: String) -> (index: Int, root: String, relative: Substring)? {
+            guard let matched = matchRoot(forNormalizedPath: normalized) else { return nil }
+            if matched.relative.isEmpty { return matched }
+
+            var currentParent = matched.root
+            var componentCount = 0
+            for sub in matched.relative.split(separator: "/") {
+                componentCount += 1
+                guard componentCount <= FileSearchIndexPolicy.maxDepth else { return nil }
+                let component = String(sub)
+                if !shouldDescend(intoDirectoryNamed: component, parentPath: currentParent, depth: 0) {
+                    return nil
+                }
+                currentParent = FileSearchIndexPolicy.joinPath(currentParent, component)
+            }
+            return matched
+        }
+    }
+
+    @inline(__always)
+    private static func shouldDescend(
+        intoDirectoryNamed name: String,
+        parentPath: String,
+        depth: Int,
+        goPath: String,
+        libraryPath: String,
+        includeHiddenDirectories: Bool
+    ) -> Bool {
+        guard depth < maxDepth else { return false }
+        if excludedDirectoryNames.contains(name) { return false }
+        if isPackageName(name) { return false }
+        if parentPath == goPath && name == "pkg" {
+            return false
+        }
+        if parentPath == libraryPath && !libraryAllowedChildren.contains(name) {
+            return false
+        }
+        if !includeHiddenDirectories && name.hasPrefix(".") {
+            return false
+        }
+        return true
+    }
+
     /// 给定目录路径和当前深度，判断是否允许进入扫描其直接子项
     public static func shouldDescend(
         intoDirectoryNamed name: String,
@@ -79,20 +194,15 @@ public enum FileSearchIndexPolicy {
         home: String,
         includeHiddenDirectories: Bool = false
     ) -> Bool {
-        guard depth < maxDepth else { return false }
-        if excludedDirectoryNames.contains(name) { return false }
-        if isPackageName(name) { return false }
         let normalizedHome = normalizePath(home)
-        if parentPath == "\(normalizedHome)/go" && name == "pkg" {
-            return false
-        }
-        if parentPath == "\(normalizedHome)/Library" && !libraryAllowedChildren.contains(name) {
-            return false
-        }
-        if !includeHiddenDirectories && name.hasPrefix(".") {
-            return false
-        }
-        return true
+        return shouldDescend(
+            intoDirectoryNamed: name,
+            parentPath: parentPath,
+            depth: depth,
+            goPath: "\(normalizedHome)/go",
+            libraryPath: "\(normalizedHome)/Library",
+            includeHiddenDirectories: includeHiddenDirectories
+        )
     }
 
     /// 判断 FSEvents 报出的目录路径是否应被索引覆盖（排除剪枝目录及 `~/Library` 非白名单路径）
@@ -102,35 +212,8 @@ public enum FileSearchIndexPolicy {
         home: String,
         includeHiddenDirectories: Bool = false
     ) -> Bool {
-        let normalized = normalizePath(path)
-        let normalizedHome = normalizePath(home)
-        let normalizedRoots = roots.map(normalizePath)
-        guard let matchedRoot = normalizedRoots.first(where: {
-            normalized == $0 || normalized.hasPrefix(pathPrefix(for: $0))
-        }) else {
-            return false
-        }
-        if normalized == matchedRoot { return true }
-
-        let prefixLen = pathPrefix(for: matchedRoot).count
-        let relative = String(normalized.dropFirst(prefixLen))
-        let components = relative.split(separator: "/").map(String.init)
-        guard components.count <= maxDepth else { return false }
-
-        var currentParent = matchedRoot
-        for component in components {
-            if !shouldDescend(
-                intoDirectoryNamed: component,
-                parentPath: currentParent,
-                depth: 0,
-                home: normalizedHome,
-                includeHiddenDirectories: includeHiddenDirectories
-            ) {
-                return false
-            }
-            currentParent = joinPath(currentParent, component)
-        }
-        return true
+        PathMatcher(roots: roots, home: home, includeHiddenDirectories: includeHiddenDirectories)
+            .shouldProcessEventPath(path)
     }
 
     public static func normalizePath(_ path: String) -> String {
@@ -153,7 +236,19 @@ public enum BulkDirectoryScanner {
         public let modTime: UInt32
     }
 
+    public static let defaultBufferSize = 256 * 1024
+
     public static func entries(atPath path: String) -> [Entry]? {
+        let buffer = UnsafeMutableRawPointer.allocate(byteCount: defaultBufferSize, alignment: 8)
+        defer { buffer.deallocate() }
+        return entries(atPath: path, buffer: buffer, bufferSize: defaultBufferSize)
+    }
+
+    public static func entries(
+        atPath path: String,
+        buffer: UnsafeMutableRawPointer,
+        bufferSize: Int
+    ) -> [Entry]? {
         let fd = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
@@ -168,10 +263,6 @@ public enum BulkDirectoryScanner {
             | attrgroup_t(ATTR_CMN_OBJTYPE)
             | attrgroup_t(ATTR_CMN_MODTIME)
             | attrgroup_t(ATTR_CMN_FLAGS)
-
-        let bufferSize = 256 * 1024
-        let buffer = UnsafeMutableRawPointer.allocate(byteCount: bufferSize, alignment: 8)
-        defer { buffer.deallocate() }
 
         var result: [Entry] = []
         while true {
@@ -398,19 +489,73 @@ public final class FileSearchIndex {
         let idx = Int32(nodes.count)
         let nameOffset = UInt32(nameBytes.count)
 
-        let rawUTF8 = Array(name.utf8)
-        let clampedNameLen = min(rawUTF8.count, Int(UInt16.max))
-        let slice = rawUTF8.prefix(clampedNameLen)
-        nameBytes.append(contentsOf: slice)
-
+        let utf8 = name.utf8
+        let clampedNameLen = min(utf8.count, Int(UInt16.max))
         var pureASCII = true
-        for b in slice where b >= 0x80 {
-            pureASCII = false
-            break
+        if clampedNameLen == utf8.count {
+            nameBytes.append(contentsOf: utf8)
+            for b in utf8 where b >= 0x80 {
+                pureASCII = false
+                break
+            }
+        } else {
+            let slice = utf8.prefix(clampedNameLen)
+            nameBytes.append(contentsOf: slice)
+            for b in slice where b >= 0x80 {
+                pureASCII = false
+                break
+            }
         }
         let asciiFlags: UInt8 = pureASCII ? ASCIIFlag.pureASCII : 0
 
-        let firstChild: Int32 = -1
+        return appendNodeHeader(
+            idx: idx,
+            parent: parent,
+            nameOffset: nameOffset,
+            nameLength: UInt16(clampedNameLen),
+            flags: flags,
+            asciiFlags: asciiFlags,
+            mtime: mtime
+        )
+    }
+
+    @discardableResult
+    private func appendNodeRaw(
+        parent: Int32,
+        sourceBytes: UnsafeBufferPointer<UInt8>,
+        start: Int,
+        length: Int,
+        flags: UInt8,
+        asciiFlags: UInt8,
+        mtime: UInt32
+    ) -> Int32 {
+        let idx = Int32(nodes.count)
+        let nameOffset = UInt32(nameBytes.count)
+        let clampedLen = min(length, Int(UInt16.max))
+        if clampedLen > 0, let base = sourceBytes.baseAddress, start >= 0, start + clampedLen <= sourceBytes.count {
+            nameBytes.append(contentsOf: UnsafeBufferPointer(start: base.advanced(by: start), count: clampedLen))
+        }
+        return appendNodeHeader(
+            idx: idx,
+            parent: parent,
+            nameOffset: nameOffset,
+            nameLength: UInt16(clampedLen),
+            flags: flags,
+            asciiFlags: asciiFlags,
+            mtime: mtime
+        )
+    }
+
+    @inline(__always)
+    private func appendNodeHeader(
+        idx: Int32,
+        parent: Int32,
+        nameOffset: UInt32,
+        nameLength: UInt16,
+        flags: UInt8,
+        asciiFlags: UInt8,
+        mtime: UInt32
+    ) -> Int32 {
         var nextSibling: Int32 = -1
         if parent >= 0 {
             let p = Int(parent)
@@ -420,11 +565,11 @@ public final class FileSearchIndex {
 
         nodes.append(Node(
             parent: parent,
-            firstChild: firstChild,
+            firstChild: -1,
             nextSibling: nextSibling,
             nameOffset: nameOffset,
             mtime: mtime,
-            nameLength: UInt16(clampedNameLen),
+            nameLength: nameLength,
             flags: flags,
             asciiFlags: asciiFlags
         ))
@@ -438,15 +583,19 @@ public final class FileSearchIndex {
     }
 
     private func shrinkToFit() {
-        var exactNodes: [Node] = []
-        exactNodes.reserveCapacity(nodes.count)
-        exactNodes.append(contentsOf: nodes)
-        nodes = exactNodes
+        if nodes.capacity > nodes.count + 4096 {
+            var exactNodes: [Node] = []
+            exactNodes.reserveCapacity(nodes.count)
+            exactNodes.append(contentsOf: nodes)
+            nodes = exactNodes
+        }
 
-        var exactBytes: [UInt8] = []
-        exactBytes.reserveCapacity(nameBytes.count)
-        exactBytes.append(contentsOf: nameBytes)
-        nameBytes = exactBytes
+        if nameBytes.capacity > nameBytes.count + 65_536 {
+            var exactBytes: [UInt8] = []
+            exactBytes.reserveCapacity(nameBytes.count)
+            exactBytes.append(contentsOf: nameBytes)
+            nameBytes = exactBytes
+        }
     }
 
     public func nodeName(at index: Int) -> String {
@@ -537,6 +686,11 @@ public final class FileSearchIndex {
         var totalEstimated = 0
         var lastReported = 0
         var batchesByRoot: [[ScannedBatch]] = Array(repeating: [], count: uniqueRoots.count)
+        let matcher = FileSearchIndexPolicy.PathMatcher(
+            roots: uniqueRoots,
+            home: normalizedHome,
+            includeHiddenDirectories: includeHiddenDirectories
+        )
         let workerSemaphore = DispatchSemaphore(value: 0)
         let workerCount = max(1, min(concurrency, 8))
         let group = DispatchGroup()
@@ -545,6 +699,8 @@ public final class FileSearchIndex {
             group.enter()
             DispatchQueue.global(qos: .utility).async {
                 defer { group.leave() }
+                let scanBuffer = UnsafeMutableRawPointer.allocate(byteCount: BulkDirectoryScanner.defaultBufferSize, alignment: 8)
+                defer { scanBuffer.deallocate() }
                 var localBatches: [[ScannedBatch]] = Array(repeating: [], count: uniqueRoots.count)
                 while true {
                     if isCancelled() { break }
@@ -592,7 +748,11 @@ public final class FileSearchIndex {
                         continue
                     }
 
-                    if let entries = BulkDirectoryScanner.entries(atPath: task.path) {
+                    if let entries = BulkDirectoryScanner.entries(
+                        atPath: task.path,
+                        buffer: scanBuffer,
+                        bufferSize: BulkDirectoryScanner.defaultBufferSize
+                    ) {
                         localBatches[task.rootIdx].append(
                             ScannedBatch(dirPath: task.path, isHiddenBranch: task.isHiddenBranch, entries: entries)
                         )
@@ -603,12 +763,10 @@ public final class FileSearchIndex {
                         for entry in entries where entry.isDirectory && !entry.isSymlink {
                             // 同挂载点保护：避免跨进 OrbStack/FUSE/外置卷等独立文件系统
                             guard entry.device == 0 || entry.device == rootDev else { continue }
-                            if FileSearchIndexPolicy.shouldDescend(
+                            if matcher.shouldDescend(
                                 intoDirectoryNamed: entry.name,
                                 parentPath: task.path,
-                                depth: nextDepth,
-                                home: normalizedHome,
-                                includeHiddenDirectories: includeHiddenDirectories
+                                depth: nextDepth
                             ) {
                                 let childPath = FileSearchIndexPolicy.joinPath(task.path, entry.name)
                                 let childHidden = task.isHiddenBranch || entry.name.hasPrefix(".")
@@ -662,6 +820,25 @@ public final class FileSearchIndex {
         group.wait()
         if isCancelled() { return nil }
 
+        // 预先估算节点与名称字节容量，避免装配过程中多次指数扩容与末尾整块拷贝
+        var estimatedNodes = uniqueRoots.count
+        var estimatedNameBytes = uniqueRoots.reduce(0) { $0 + $1.utf8.count }
+        for rootBatches in batchesByRoot {
+            for batch in rootBatches {
+                estimatedNodes += batch.entries.count
+                for entry in batch.entries {
+                    estimatedNameBytes += min(entry.name.utf8.count, Int(UInt16.max))
+                }
+            }
+        }
+        let targetNodeCap = min(estimatedNodes, clampedMaxNodes)
+        index.nodes.reserveCapacity(targetNodeCap)
+        if estimatedNodes <= clampedMaxNodes {
+            index.nameBytes.reserveCapacity(estimatedNameBytes)
+        } else {
+            index.nameBytes.reserveCapacity(min(estimatedNameBytes, targetNodeCap * 28))
+        }
+
         // 按树装配并在每棵树完成后立即释放临时批数组；优先装入可见目录，确保撞上限时只截断隐藏分支
         for (rootIdx, rootPath) in uniqueRoots.enumerated() {
             if isCancelled() { return nil }
@@ -675,14 +852,13 @@ public final class FileSearchIndex {
             var dirNodeMap: [String: Int32] = [rootPath: rootNodeIdx]
             dirNodeMap.reserveCapacity(batchesByRoot[rootIdx].count + 1)
 
-            let sortedBatches = batchesByRoot[rootIdx].sorted { a, b in
+            batchesByRoot[rootIdx].sort { a, b in
                 if a.isHiddenBranch != b.isHiddenBranch { return !a.isHiddenBranch }
                 return a.dirPath.count < b.dirPath.count
             }
-            batchesByRoot[rootIdx].removeAll(keepingCapacity: false)
 
             let rootDev = uniqueDevices[rootIdx]
-            for batch in sortedBatches {
+            for batch in batchesByRoot[rootIdx] {
                 if index.nodes.count >= clampedMaxNodes { break }
                 if isCancelled() { return nil }
                 guard let parentIdx = dirNodeMap[batch.dirPath] else { continue }
@@ -700,6 +876,7 @@ public final class FileSearchIndex {
                     }
                 }
             }
+            batchesByRoot[rootIdx].removeAll(keepingCapacity: false)
         }
 
         index.shrinkToFit()
@@ -718,8 +895,7 @@ public final class FileSearchIndex {
             let rootPath = nodeName(at: r)
             if normalized == rootPath { return rootIdx }
             let prefix = FileSearchIndexPolicy.pathPrefix(for: rootPath)
-            guard normalized.hasPrefix(prefix) else { continue }
-            let rel = normalized.dropFirst(prefix.count)
+            guard let rel = FileSearchIndexPolicy.relativeSubstring(of: normalized, underPrefix: prefix) else { continue }
             let parts = rel.split(separator: "/").map(String.init)
             var current = rootIdx
             var matched = true
@@ -748,6 +924,11 @@ public final class FileSearchIndex {
     /// 返回某目录路径当前已索引的非包直接子目录名集合
     public func existingChildDirectoryNames(atPath path: String) -> Set<String> {
         guard let dirIdx = nodeIndex(forPath: path) else { return [] }
+        return existingChildDirectoryNames(atNodeIndex: dirIdx)
+    }
+
+    /// 已知目录节点下标时直接收集非包直接子目录名，避免重复沿树查找。
+    public func existingChildDirectoryNames(atNodeIndex dirIdx: Int32) -> Set<String> {
         var result = Set<String>()
         var child = nodes[Int(dirIdx)].firstChild
         while child >= 0 {
@@ -763,18 +944,23 @@ public final class FileSearchIndex {
         return result
     }
 
-    /// 查找指定路径或其最近已索引的祖先目录路径（用于中间目录漏事件时向上补扫）。
-    public func nearestIndexedPath(forPath path: String) -> String? {
+    /// 查找指定路径或其最近已索引的祖先目录路径及节点下标（避免调用方二次沿树查找）。
+    public func nearestIndexedNode(forPath path: String) -> (path: String, index: Int32)? {
         var cursor = FileSearchIndexPolicy.normalizePath(path)
         while !cursor.isEmpty {
-            if nodeIndex(forPath: cursor) != nil {
-                return cursor
+            if let idx = nodeIndex(forPath: cursor) {
+                return (cursor, idx)
             }
             let parent = (cursor as NSString).deletingLastPathComponent
             if parent == cursor { break }
             cursor = FileSearchIndexPolicy.normalizePath(parent)
         }
         return nil
+    }
+
+    /// 查找指定路径或其最近已索引的祖先目录路径（用于中间目录漏事件时向上补扫）。
+    public func nearestIndexedPath(forPath path: String) -> String? {
+        nearestIndexedNode(forPath: path)?.path
     }
 
     /// 在锁外执行单目录与子树的磁盘读取，生成待应用快照。
@@ -790,12 +976,12 @@ public final class FileSearchIndex {
         maxVisitedDirs: Int = 20_000
     ) -> DirectoryUpdateSnapshot? {
         let normalized = FileSearchIndexPolicy.normalizePath(path)
-        guard FileSearchIndexPolicy.shouldProcessEventPath(
-            normalized,
+        let matcher = FileSearchIndexPolicy.PathMatcher(
             roots: roots,
             home: home,
             includeHiddenDirectories: includeHiddenDirectories
-        ) else {
+        )
+        guard let matched = matcher.shouldProcessNormalizedEventPath(normalized) else {
             return nil
         }
 
@@ -804,17 +990,19 @@ public final class FileSearchIndex {
             return .removed(path: normalized)
         }
 
-        let matchedRootIdx = roots.map(FileSearchIndexPolicy.normalizePath).firstIndex {
-            normalized == $0 || normalized.hasPrefix(FileSearchIndexPolicy.pathPrefix(for: $0))
-        }
-        let expectedDevice: dev_t? = matchedRootIdx.flatMap { idx in
-            idx < rootDevices.count ? rootDevices[idx] : nil
-        }
+        let expectedDevice: dev_t? = matched.index < rootDevices.count ? rootDevices[matched.index] : nil
         if let expectedDevice, expectedDevice != 0, st.st_dev != expectedDevice {
             return nil
         }
 
-        guard let entries = BulkDirectoryScanner.entries(atPath: normalized) else {
+        let scanBuffer = UnsafeMutableRawPointer.allocate(byteCount: BulkDirectoryScanner.defaultBufferSize, alignment: 8)
+        defer { scanBuffer.deallocate() }
+
+        guard let entries = BulkDirectoryScanner.entries(
+            atPath: normalized,
+            buffer: scanBuffer,
+            bufferSize: BulkDirectoryScanner.defaultBufferSize
+        ) else {
             return nil
         }
 
@@ -832,12 +1020,10 @@ public final class FileSearchIndex {
                 if skipExisting && existingChildDirNames.contains(entry.name) {
                     continue
                 }
-                if FileSearchIndexPolicy.shouldDescend(
+                if matcher.shouldDescend(
                     intoDirectoryNamed: entry.name,
                     parentPath: parentPath,
-                    depth: childDepth,
-                    home: home,
-                    includeHiddenDirectories: includeHiddenDirectories
+                    depth: childDepth
                 ) {
                     stack.append((FileSearchIndexPolicy.joinPath(parentPath, entry.name), childDepth))
                 }
@@ -846,7 +1032,7 @@ public final class FileSearchIndex {
 
         var newSubtrees: [String: [BulkDirectoryScanner.Entry]] = [:]
         var stack: [(String, Int)] = []
-        let baseDepth = depthOf(normalized, roots: roots)
+        let baseDepth = matched.relative.isEmpty ? 0 : matched.relative.split(separator: "/").count
         appendChildDirectories(
             from: entries,
             parentPath: normalized,
@@ -864,23 +1050,16 @@ public final class FileSearchIndex {
                 break
             }
             visitedDirs += 1
-            guard let subEntries = BulkDirectoryScanner.entries(atPath: subPath) else { continue }
+            guard let subEntries = BulkDirectoryScanner.entries(
+                atPath: subPath,
+                buffer: scanBuffer,
+                bufferSize: BulkDirectoryScanner.defaultBufferSize
+            ) else { continue }
             newSubtrees[subPath] = subEntries
             appendChildDirectories(from: subEntries, parentPath: subPath, childDepth: depth + 1, skipExisting: false, to: &stack)
         }
 
         return .present(path: normalized, entries: entries, newSubtrees: newSubtrees, recursive: recursive)
-    }
-
-    private static func depthOf(_ path: String, roots: [String]) -> Int {
-        for root in roots.map(FileSearchIndexPolicy.normalizePath) {
-            if path == root { return 0 }
-            let prefix = FileSearchIndexPolicy.pathPrefix(for: root)
-            if path.hasPrefix(prefix) {
-                return path.dropFirst(prefix.count).split(separator: "/").count
-            }
-        }
-        return 0
     }
 
     /// 便捷同步单目录更新（主要供单测调用）。
@@ -1145,51 +1324,57 @@ public final class FileSearchIndex {
         compact()
     }
 
-    /// 原地清除已删除墓碑节点与孤立字节，并收缩数组至精确容量。
+    /// 原地清除已删除墓碑节点与孤立字节，并按精确容量重建数组。
     public func compact() {
         let oldNodes = nodes
         let oldBytes = nameBytes
         let oldRoots = rootNodeIndices
 
+        var survivingNodeCount = 0
+        var survivingByteCount = 0
+        for node in oldNodes where (node.flags & NodeFlag.isDeleted) == 0 {
+            survivingNodeCount += 1
+            survivingByteCount += Int(node.nameLength)
+        }
+
         nodes = []
-        nodes.reserveCapacity(max(0, oldNodes.count - deletedCount))
+        nodes.reserveCapacity(survivingNodeCount)
         rootNodeIndices = []
+        rootNodeIndices.reserveCapacity(oldRoots.count)
         nameBytes = []
-        nameBytes.reserveCapacity(oldBytes.count)
+        nameBytes.reserveCapacity(survivingByteCount)
         activeCount = 0
         deletedCount = 0
 
         var stack: [(oldIdx: Int32, newParent: Int32)] = []
+        stack.reserveCapacity(min(survivingNodeCount, 1024))
         for rootIdx in oldRoots.reversed() {
             let r = Int(rootIdx)
             guard (oldNodes[r].flags & NodeFlag.isDeleted) == 0 else { continue }
             stack.append((rootIdx, -1))
         }
 
-        while let item = stack.popLast() {
-            let old = Int(item.oldIdx)
-            let oldNode = oldNodes[old]
-            guard (oldNode.flags & NodeFlag.isDeleted) == 0 else { continue }
-            let start = Int(oldNode.nameOffset)
-            let end = start + Int(oldNode.nameLength)
-            let name: String
-            if start >= 0 && end <= oldBytes.count {
-                name = String(decoding: oldBytes[start..<end], as: UTF8.self)
-            } else {
-                name = ""
-            }
-            let newIdx = appendNode(
-                parent: item.newParent,
-                name: name,
-                flags: oldNode.flags,
-                mtime: oldNode.mtime
-            )
-            var c = oldNode.firstChild
-            while c >= 0 {
-                if (oldNodes[Int(c)].flags & NodeFlag.isDeleted) == 0 {
-                    stack.append((c, newIdx))
+        oldBytes.withUnsafeBufferPointer { oldBytesBuf in
+            while let item = stack.popLast() {
+                let old = Int(item.oldIdx)
+                let oldNode = oldNodes[old]
+                guard (oldNode.flags & NodeFlag.isDeleted) == 0 else { continue }
+                let newIdx = appendNodeRaw(
+                    parent: item.newParent,
+                    sourceBytes: oldBytesBuf,
+                    start: Int(oldNode.nameOffset),
+                    length: Int(oldNode.nameLength),
+                    flags: oldNode.flags,
+                    asciiFlags: oldNode.asciiFlags,
+                    mtime: oldNode.mtime
+                )
+                var c = oldNode.firstChild
+                while c >= 0 {
+                    if (oldNodes[Int(c)].flags & NodeFlag.isDeleted) == 0 {
+                        stack.append((c, newIdx))
+                    }
+                    c = oldNodes[Int(c)].nextSibling
                 }
-                c = oldNodes[Int(c)].nextSibling
             }
         }
         shrinkToFit()
@@ -1606,43 +1791,63 @@ public final class FileSearchIndex {
         return hash
     }
 
-    /// 序列化当前索引与最近 `lastEventId` 为紧凑二进制快照。
+    /// 序列化当前索引与最近 `lastEventId` 为紧凑二进制快照（单次分配 `Data` 直接写入，消除中间数组二次拷贝）。
     public func serialize(lastEventId: UInt64) -> Data {
         let totalSize = Self.headerSize
             + rootNodeIndices.count * 4
             + nodes.count * Self.serializedNodeSize
             + nameBytes.count
 
-        var bytes: [UInt8] = []
-        bytes.reserveCapacity(totalSize)
+        var data = Data(count: totalSize)
+        let configHash = Self.stableConfigHash(roots: roots, includeHiddenDirectories: includeHiddenDirectories)
+        data.withUnsafeMutableBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            var offset = 0
 
-        // Header (40 bytes)
-        bytes.append(contentsOf: Self.snapshotMagic)
-        appendUInt64LE(lastEventId, to: &bytes)
-        appendUInt64LE(Self.stableConfigHash(roots: roots, includeHiddenDirectories: includeHiddenDirectories), to: &bytes)
-        appendUInt32LE(UInt32(nodes.count), to: &bytes)
-        appendUInt32LE(UInt32(rootNodeIndices.count), to: &bytes)
-        appendUInt32LE(UInt32(nameBytes.count), to: &bytes)
-        appendUInt32LE(0, to: &bytes) // reserved
+            // Header (40 bytes)
+            Self.snapshotMagic.withUnsafeBytes { magicBuf in
+                if let src = magicBuf.baseAddress {
+                    memcpy(base, src, 8)
+                }
+            }
+            offset = 8
+            base.storeBytes(of: lastEventId.littleEndian, toByteOffset: offset, as: UInt64.self); offset += 8
+            base.storeBytes(of: configHash.littleEndian, toByteOffset: offset, as: UInt64.self); offset += 8
+            base.storeBytes(of: UInt32(nodes.count).littleEndian, toByteOffset: offset, as: UInt32.self); offset += 4
+            base.storeBytes(of: UInt32(rootNodeIndices.count).littleEndian, toByteOffset: offset, as: UInt32.self); offset += 4
+            base.storeBytes(of: UInt32(nameBytes.count).littleEndian, toByteOffset: offset, as: UInt32.self); offset += 4
+            base.storeBytes(of: UInt32(0).littleEndian, toByteOffset: offset, as: UInt32.self); offset += 4
 
-        for r in rootNodeIndices {
-            appendUInt32LE(UInt32(bitPattern: r), to: &bytes)
+            for r in rootNodeIndices {
+                base.storeBytes(of: UInt32(bitPattern: r).littleEndian, toByteOffset: offset, as: UInt32.self)
+                offset += 4
+            }
+
+            // Nodes (24 bytes each)
+            nodes.withUnsafeBufferPointer { nodesBuf in
+                for i in 0..<nodesBuf.count {
+                    let node = nodesBuf[i]
+                    base.storeBytes(of: UInt32(bitPattern: node.parent).littleEndian, toByteOffset: offset, as: UInt32.self)
+                    base.storeBytes(of: UInt32(bitPattern: node.firstChild).littleEndian, toByteOffset: offset + 4, as: UInt32.self)
+                    base.storeBytes(of: UInt32(bitPattern: node.nextSibling).littleEndian, toByteOffset: offset + 8, as: UInt32.self)
+                    base.storeBytes(of: node.nameOffset.littleEndian, toByteOffset: offset + 12, as: UInt32.self)
+                    base.storeBytes(of: node.mtime.littleEndian, toByteOffset: offset + 16, as: UInt32.self)
+                    base.storeBytes(of: node.nameLength.littleEndian, toByteOffset: offset + 20, as: UInt16.self)
+                    base.storeBytes(of: node.flags, toByteOffset: offset + 22, as: UInt8.self)
+                    base.storeBytes(of: node.asciiFlags, toByteOffset: offset + 23, as: UInt8.self)
+                    offset += Self.serializedNodeSize
+                }
+            }
+
+            if !nameBytes.isEmpty {
+                nameBytes.withUnsafeBytes { nameBuf in
+                    if let src = nameBuf.baseAddress {
+                        memcpy(base.advanced(by: offset), src, nameBytes.count)
+                    }
+                }
+            }
         }
-
-        // Nodes (24 bytes each)
-        for node in nodes {
-            appendUInt32LE(UInt32(bitPattern: node.parent), to: &bytes)
-            appendUInt32LE(UInt32(bitPattern: node.firstChild), to: &bytes)
-            appendUInt32LE(UInt32(bitPattern: node.nextSibling), to: &bytes)
-            appendUInt32LE(node.nameOffset, to: &bytes)
-            appendUInt32LE(node.mtime, to: &bytes)
-            appendUInt16LE(node.nameLength, to: &bytes)
-            bytes.append(node.flags)
-            bytes.append(node.asciiFlags)
-        }
-
-        bytes.append(contentsOf: nameBytes)
-        return Data(bytes)
+        return data
     }
 
     /// 从快照数据恢复索引；若格式、校验、根目录集合或配置不匹配返回 `nil`。
@@ -1751,27 +1956,6 @@ public final class FileSearchIndex {
             index.activeCount = active
             index.deletedCount = deleted
             return (index, lastEventId)
-        }
-    }
-
-    private func appendUInt16LE(_ v: UInt16, to bytes: inout [UInt8]) {
-        let le = v.littleEndian
-        bytes.append(UInt8(le & 0xFF))
-        bytes.append(UInt8((le >> 8) & 0xFF))
-    }
-
-    private func appendUInt32LE(_ v: UInt32, to bytes: inout [UInt8]) {
-        let le = v.littleEndian
-        bytes.append(UInt8(le & 0xFF))
-        bytes.append(UInt8((le >> 8) & 0xFF))
-        bytes.append(UInt8((le >> 16) & 0xFF))
-        bytes.append(UInt8((le >> 24) & 0xFF))
-    }
-
-    private func appendUInt64LE(_ v: UInt64, to bytes: inout [UInt8]) {
-        let le = v.littleEndian
-        for shift in stride(from: 0, to: 64, by: 8) {
-            bytes.append(UInt8((le >> shift) & 0xFF))
         }
     }
 

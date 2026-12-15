@@ -2158,5 +2158,48 @@ enum MiscTests {
             try assertNil(center.current)
             try assertNil(UndoMenuState.read(from: dir))
         }
+
+        runTest("剪贴板历史：按捕获序号回填不置顶、不淘汰更新记录并正确去重") {
+            var store = ClipboardHistoryStore(limit: 5)
+            var seqById: [UUID: UInt64] = [:]
+
+            func record(_ kind: ClipboardItem.Kind, seq: UInt64, id: UUID = UUID()) -> Bool {
+                let changed = store.recordOrdered(kind, id: id, sequence: seq, sequenceOf: { seqById[$0.id] ?? 0 })
+                if changed { seqById[id] = seq }
+                return changed
+            }
+
+            // 模拟：seq=1 的 TIFF 较慢，seq=2、seq=3 的文本先落盘，随后 seq=1 完成回填
+            let pngA = Data([0x89, 0x50, 0x4E, 0x47, 0x01])
+            try assertTrue(record(.text("second"), seq: 2))
+            try assertTrue(record(.text("third"), seq: 3))
+            try assertTrue(record(.image(pngA, pixelWidth: 10, pixelHeight: 10), seq: 1))
+            try assertEqual(store.items.map(\.kind), [
+                .text("third"),
+                .text("second"),
+                .image(pngA, pixelWidth: 10, pixelHeight: 10),
+            ], "较早捕获的图片完成后不得置顶覆盖更新的文本")
+
+            // 较旧的重复内容回填不得覆盖已存在的较新记录
+            try assertTrue(!record(.text("third"), seq: 1), "序号更旧的重复内容应被忽略")
+            try assertEqual(store.items.first?.kind, .text("third"))
+
+            // 满容量（5 条）后，落后的旧异步项不得淘汰更新的 5 条记录
+            try assertTrue(record(.text("four"), seq: 4))
+            try assertTrue(record(.text("five"), seq: 5))
+            try assertTrue(record(.text("six"), seq: 6))
+            try assertTrue(record(.text("seven"), seq: 7))
+            // 当前顶部 5 条为 seq 7, 6, 5, 4, 3
+            let pngOld = Data([0x89, 0x50, 0x4E, 0x47, 0x02])
+            try assertTrue(!record(.image(pngOld, pixelWidth: 10, pixelHeight: 10), seq: 2),
+                           "已落后于当前满容量窗口的旧图片应直接丢弃，不得淘汰更新记录")
+            try assertEqual(store.items.map(\.kind), [
+                .text("seven"), .text("six"), .text("five"), .text("four"), .text("third")
+            ])
+
+            // 处于窗口中间的重复项应按捕获序号正确归位
+            try assertTrue(record(.text("third"), seq: 5 + 1), "同内容且更高序号应覆盖旧位")
+            try assertEqual(store.items.filter { $0.kind == .text("third") }.count, 1)
+        }
     }
 }
