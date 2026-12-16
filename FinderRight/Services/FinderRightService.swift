@@ -191,6 +191,8 @@ final class FinderRightService {
             return transferItems(req)
         case "copyFileContent":
             return copyFileContent(req)
+        case "copyAdaptiveLink":
+            return copyAdaptiveLink(req)
         case "copyProjectRelativePath", "copyDirectoryTree":
             return copyDeveloperText(req)
         case "runCustomCommand":

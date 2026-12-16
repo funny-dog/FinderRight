@@ -17,7 +17,8 @@ extension AppDelegate {
 
     @objc func handleGetURLEvent(_ event: NSAppleEventDescriptor, withReply reply: NSAppleEventDescriptor) {
         guard let text = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue,
-              let url = URL(string: text), url.scheme == IPCBridge.urlScheme else { return }
+              let url = URL(string: text),
+              url.scheme?.lowercased() == IPCBridge.urlScheme.lowercased() else { return }
         receivedLaunchURL = true
 
         // 打开设置窗口无副作用，任何来源都可以。
@@ -52,6 +53,18 @@ extension AppDelegate {
 
         if url.host == "line-count" {
             DispatchQueue.main.async { LineCountController.shared.show() }
+            return
+        }
+
+        // 适应性链接只携带不透明 ID，仅从主 App 私有存储中查表解析，不接收外部路径。
+        if let linkId = AdaptiveLinkURL.linkId(from: url) {
+            DispatchQueue.main.async { [weak self] in
+                FinderRightService.openAdaptiveLink(id: linkId) {
+                    SettingsNavigation.shared.selectedTab = .features
+                    SettingsPresentation.shared.showFullSettings()
+                    self?.openSettings()
+                }
+            }
             return
         }
 

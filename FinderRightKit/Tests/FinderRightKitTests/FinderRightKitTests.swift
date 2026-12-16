@@ -23,6 +23,7 @@ struct FinderRightKitTestsRunner {
         QuickSearchActionTests.run()
         PermissionGuideTests.run()
         TransferTests.run()
+        AdaptiveLinkTests.run()
         RegressionTests.run()
 
         print("\n-----------------------------------------")

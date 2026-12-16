@@ -126,7 +126,8 @@ final class FinderShortcutInterceptor {
         var newChords: [String: FinderKeyTakeover.KeyChord] = [:]
         for (actionId, shortcut) in SharedConfig.shared.shortcuts where Self.canHandle(actionId) {
             let featureId = actionId.replacingOccurrences(of: "shortcut.", with: "feature.")
-            if MenuFeatureCatalog.developerFeatureIds.contains(featureId),
+            if (MenuFeatureCatalog.developerFeatureIds.contains(featureId)
+                || featureId == MenuFeatureCatalog.copyAdaptiveLink),
                !SharedConfig.shared.isActionEnabled(featureId) { continue }
             if actionId == FinderKeyTakeover.goToDirectoryActionId,
                GlobalDirectoryShortcut.shared.isEnabled { continue }
@@ -297,11 +298,17 @@ final class FinderShortcutInterceptor {
             if let titles = Self.serviceTitles[actionId] {
                 // 服务行：访达只在有选中项时列出 FinderRight 的服务。不可用就把按键交还访达，
                 // 默认组合（如 ⌥⌘C）这时由访达原生功能响应；查找有超时上限（见 updateFinder）
-                guard let item = findFinderServiceItem(titles: titles) else {
+                if let item = findFinderServiceItem(titles: titles) {
+                    if !isRepeat { workQueue.async { self.pressServiceItem(item, actionId: actionId) } }
+                } else if actionId == FinderKeyTakeover.copyAdaptiveLinkActionId,
+                          isFinderEditItemEnabled(Self.copyItem) {
+                    // 默认不在「服务」菜单显示 FinderRight 时，通过访达「编辑 → 拷贝」读取当前选中项，
+                    // 让开启「复制适应性链接」后的 ⌃H 无需开启服务菜单也能直接生效。
+                    if !isRepeat { workQueue.async { self.performCopyAdaptiveLink() } }
+                } else {
                     ServicesProvider.trace("takeover action: \(actionId) 服务不可用，交还访达")
                     return Unmanaged.passUnretained(event)
                 }
-                if !isRepeat { workQueue.async { self.pressServiceItem(item, actionId: actionId) } }
             } else if !isRepeat {
                 workQueue.async { self.performAction(actionId) }
             }
@@ -347,6 +354,47 @@ final class FinderShortcutInterceptor {
             action: "cutFiles",
             payload: ["paths": .stringArray(urls.map(\.path))]))
         ServicesProvider.trace("takeover cut: items=\(urls.count) success=\(response.success)")
+    }
+
+    private func performCopyAdaptiveLink() {
+        guard locked({ finderIsFrontmost }) else { return }
+        SharedConfig.shared.reload()
+        guard SharedConfig.shared.isActionEnabled(MenuFeatureCatalog.copyAdaptiveLink) else { return }
+
+        // 抑制剪贴板历史轮询，防止「编辑 → 拷贝」中转产生的文件对象被误录进历史。
+        ClipboardHistoryService.shared.beginInternalPasteboardSuppression()
+        var shouldSyncOnEnd = true
+        defer {
+            ClipboardHistoryService.shared.endInternalPasteboardSuppression(syncChangeCount: shouldSyncOnEnd)
+        }
+
+        let pasteboard = NSPasteboard.general
+        let before = pasteboard.changeCount
+        guard pressFinderEditItem(Self.copyItem) else {
+            ServicesProvider.trace("takeover adaptiveLink: 拷贝不可用")
+            return
+        }
+        guard waitForPasteboardChange(from: before) else {
+            ServicesProvider.trace("takeover adaptiveLink: 剪贴板未变化")
+            return
+        }
+        let urls = (pasteboard.readObjects(forClasses: [NSURL.self],
+                                           options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
+        guard !urls.isEmpty else { return }
+        let response = service.handle(IPCRequest(
+            id: UUID().uuidString,
+            action: "copyAdaptiveLink",
+            payload: ["items": .stringArray(urls.map(\.path))]))
+        ServicesProvider.trace("takeover adaptiveLink: items=\(urls.count) success=\(response.success)")
+        if response.success {
+            // 最终适应性链接已写入剪贴板，放开同步以便剪贴板历史仅记录最终链接而非中间文件。
+            shouldSyncOnEnd = false
+        } else {
+            let message = response.message ?? NSLocalizedString("创建适应性链接失败", comment: "adaptive link")
+            DispatchQueue.main.async {
+                ClipboardToast.show(message: message, style: .failure)
+            }
+        }
     }
 
     private func performPaste() {
@@ -612,18 +660,27 @@ final class FinderShortcutInterceptor {
         return nil
     }
 
-    /// 点击访达「编辑」菜单里指定快捷键的项。不可用时返回 false（点不可用的项 AXPress 也报成功，但不生效）。
-    private func pressFinderEditItem(_ item: (char: String, modifiers: Int)) -> Bool {
+    private func findFinderEditItem(_ item: (char: String, modifiers: Int)) -> AXUIElement? {
         guard let app = locked({ finderApp }),
-              let bar = AXUIElement.from(app.copyAttribute(kAXMenuBarAttribute)) else { return false }
+              let bar = AXUIElement.from(app.copyAttribute(kAXMenuBarAttribute)) else { return nil }
         // 菜单栏顺序固定：苹果、访达、文件、编辑。标题本地化，不能按名字找
         let tops = bar.children
-        guard tops.count > 3, let menu = tops[3].children.first else { return false }
+        guard tops.count > 3, let menu = tops[3].children.first else { return nil }
         let target = menu.children.first {
             $0.copyAttribute(kAXMenuItemCmdCharAttribute) as? String == item.char
                 && ($0.copyAttribute(kAXMenuItemCmdModifiersAttribute) as? Int) == item.modifiers
         }
-        guard let target, target.copyAttribute(kAXEnabledAttribute) as? Bool == true else { return false }
+        guard let target, target.copyAttribute(kAXEnabledAttribute) as? Bool == true else { return nil }
+        return target
+    }
+
+    private func isFinderEditItemEnabled(_ item: (char: String, modifiers: Int)) -> Bool {
+        findFinderEditItem(item) != nil
+    }
+
+    /// 点击访达「编辑」菜单里指定快捷键的项。不可用时返回 false（点不可用的项 AXPress 也报成功，但不生效）。
+    private func pressFinderEditItem(_ item: (char: String, modifiers: Int)) -> Bool {
+        guard let target = findFinderEditItem(item) else { return false }
         return AXUIElementPerformAction(target, kAXPressAction as CFString) == .success
     }
 }

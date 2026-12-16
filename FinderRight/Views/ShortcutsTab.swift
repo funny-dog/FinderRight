@@ -13,6 +13,7 @@ struct ShortcutsTab: View {
             ("shortcut.copyPath",     "复制路径",       "link"),
             ("shortcut.copyFileName", "复制文件名",     "character.cursor.ibeam"),
             ("shortcut.copyFileContent", "复制文件内容", "doc.plaintext"),
+            ("shortcut.copyAdaptiveLink", "复制适应性链接", "link.circle"),
             ("shortcut.goToDirectory", "快速搜索…",     "magnifyingglass"),
             ("shortcut.openTerminal", "打开终端",       "terminal"),
             ("shortcut.openEditor",   "打开编辑器",     "curlybraces"),
@@ -40,6 +41,7 @@ struct ShortcutsTab: View {
     @FRState private var needsFinderRestart = ServiceShortcutSync.finderNeedsRelaunch
     /// 授权后所有快捷键由按键拦截处理；未授权时剪切 / 粘贴不可用，其他行退回服务快捷键
     @FRState private var hasAccessibility = AccessibilityChecker.check()
+    @FRState private var adaptiveLinkEnabled = SharedConfig.shared.isActionEnabled(MenuFeatureCatalog.copyAdaptiveLink)
     @FRState private var shortcuts: [String: ActionShortcut] = SharedConfig.shared.shortcuts
     /// 全局仅允许同时录制一行快捷键，避免多行同时处于录制态
     @FRState private var recordingActionId: String?
@@ -148,6 +150,7 @@ struct ShortcutsTab: View {
                                      shortcut: shortcuts[action.id],
                                      isRecording: recordingActionId == action.id,
                                      interceptorAvailable: interceptorAvailable(for: action.id),
+                                     subtitleOverride: subtitleOverride(for: action.id),
                                      onToggleRecording: { toggleRecording(for: action.id) },
                                      onClear: { clearShortcut(for: action.id) })
                     }
@@ -191,6 +194,7 @@ struct ShortcutsTab: View {
         .onAppear {
             SharedConfig.shared.reload()
             shortcuts = SharedConfig.shared.shortcuts
+            adaptiveLinkEnabled = SharedConfig.shared.isActionEnabled(MenuFeatureCatalog.copyAdaptiveLink)
             needsFinderRestart = ServiceShortcutSync.finderNeedsRelaunch
             hasAccessibility = AccessibilityChecker.check()
             screenshotService.refreshPermission()
@@ -209,6 +213,13 @@ struct ShortcutsTab: View {
                      symbol: "exclamationmark.triangle", tone: .warning,
                      buttons: [NSLocalizedString("好", comment: "")]).present { _ in conflictMessage = nil }
         }
+    }
+
+    private func subtitleOverride(for actionId: String) -> String? {
+        if actionId == FinderKeyTakeover.copyAdaptiveLinkActionId && !adaptiveLinkEnabled {
+            return NSLocalizedString("需先在「功能 → 右键菜单功能」中开启", comment: "")
+        }
+        return nil
     }
 
     private func interceptorAvailable(for actionId: String) -> Bool {
@@ -373,7 +384,11 @@ struct ShortcutCell: View {
                 Text(LocalizedStringKey(actionName))
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(FRTheme.text)
-                if let reserved = shortcut.flatMap({
+                if actionId == FinderKeyTakeover.copyAdaptiveLinkActionId, let subtitleOverride {
+                    Text(verbatim: subtitleOverride)
+                        .font(.system(size: 12))
+                        .foregroundColor(subtitleIsWarning ? FRTheme.warnText : FRTheme.mute)
+                } else if let reserved = shortcut.flatMap({
                     FinderKeyTakeover.recordingConflict(for: $0, actionId: actionId, interceptorAvailable: interceptorAvailable)
                 }) {
                     // 系统全局快捷键永远轮不到；访达 / 文本编辑组合在未授权（退回服务快捷键）时由访达或系统响应
@@ -483,12 +498,12 @@ enum ServiceShortcutSync {
             shortcuts.removeValue(forKey: FinderKeyTakeover.goToDirectoryActionId)
         }
         let showsMenu = (UserDefaults.standard.object(forKey: showsServicesMenuKey) as? Bool) ?? defaultShowsServicesMenu
-        var developerVisibility: [String: Bool] = [:]
-        for id in MenuFeatureCatalog.developerFeatureIds {
+        var gatedVisibility: [String: Bool] = [:]
+        for id in MenuFeatureCatalog.developerFeatureIds + [MenuFeatureCatalog.copyAdaptiveLink] {
             let enabled = SharedConfig.shared.isActionEnabled(id)
             if !enabled { shortcuts.removeValue(forKey: id.replacingOccurrences(of: "feature.", with: "shortcut.")) }
             for service in MenuFeatureCatalog.feature(forId: id)?.serviceDeclarations ?? [] {
-                developerVisibility[service.message] = enabled && showsMenu
+                gatedVisibility[service.message] = enabled && showsMenu
             }
         }
         guard let bundleId = Bundle.main.bundleIdentifier,
@@ -496,7 +511,7 @@ enum ServiceShortcutSync {
                 shortcuts: shortcuts, bundleId: bundleId,
                 services: Bundle.main.object(forInfoDictionaryKey: "NSServices") as? [[String: Any]] ?? [],
                 showsInServicesMenu: showsMenu,
-                serviceVisibility: developerVisibility
+                serviceVisibility: gatedVisibility
               ) else { return false }
         UserDefaults.standard.set(Date(), forKey: syncedAtKey)
         return true

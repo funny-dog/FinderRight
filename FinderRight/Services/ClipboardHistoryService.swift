@@ -57,6 +57,8 @@ final class ClipboardHistoryService: ObservableObject {
     private var lastSensitiveAppRefresh: TimeInterval = 0
     private var sensitiveMenuBarTracker = ClipboardHistoryStore.SensitiveMenuBarTracker()
     private var lastChangeCount: Int
+    private let suppressionLock = NSLock()
+    private var internalSuppressionCount: Int = 0
     private let tempDragDirectory: URL
 
     init(config: SharedConfig = .shared,
@@ -428,8 +430,36 @@ final class ClipboardHistoryService: ObservableObject {
         return NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
     }
 
+    /// 内部中转借用系统剪贴板（如访达「编辑 → 拷贝」读取选中项）期间暂停轮询，避免把中间对象误录进历史。
+    func beginInternalPasteboardSuppression() {
+        suppressionLock.lock()
+        internalSuppressionCount += 1
+        suppressionLock.unlock()
+    }
+
+    /// 结束内部中转抑制；若中转未产出需记录的新内容（如失败或空选区），传入 `syncChangeCount: true` 跳过中转变化。
+    func endInternalPasteboardSuppression(syncChangeCount: Bool) {
+        let finalize = {
+            if syncChangeCount {
+                self.lastChangeCount = NSPasteboard.general.changeCount
+            }
+            self.suppressionLock.lock()
+            self.internalSuppressionCount = max(0, self.internalSuppressionCount - 1)
+            self.suppressionLock.unlock()
+        }
+        if Thread.isMainThread {
+            finalize()
+        } else {
+            DispatchQueue.main.sync(execute: finalize)
+        }
+    }
+
     private func pollPasteboard() {
         guard isEnabled else { return }
+        suppressionLock.lock()
+        let suppressed = internalSuppressionCount > 0
+        suppressionLock.unlock()
+        guard !suppressed else { return }
         let pasteboard = NSPasteboard.general
         let currentCount = pasteboard.changeCount
         let changed = currentCount != lastChangeCount

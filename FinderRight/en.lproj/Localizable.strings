@@ -1683,3 +1683,21 @@
 "快速查看（空格）" = "Quick Look (Space)";
 "空格预览 · 可拖出" = "Space preview · Drag";
 "「%@」不存在或无法预览" = "\"%@\" does not exist or cannot be previewed";
+
+/* Adaptive Link */
+"复制适应性链接" = "Copy Adaptive Link";
+"复制追踪移动与改名的文件链接" = "Copy file links that stay valid after moving or renaming";
+"需先在「功能 → 右键菜单功能」中开启" = "Enable in Features → Context Menu first";
+"适应性链接功能已关闭，请在设置中启用" = "Adaptive Link is disabled; please enable it in Settings";
+"打开设置" = "Open Settings";
+"适应性链接数据损坏，无法保存" = "Adaptive link data is corrupted and could not be saved";
+"创建适应性链接失败" = "Failed to create adaptive link";
+"已复制适应性链接" = "Adaptive link copied";
+"已复制 %d 条适应性链接" = "Copied %d adaptive links";
+"安全策略拒绝打开此位置" = "Security policy refused to open this location";
+"无法打开目标文件" = "Unable to open target file";
+"已在访达中显示" = "Revealed in Finder";
+"目标文件已移入废纸篓" = "Target file is in the Trash";
+"找不到目标文件，可能已被删除或所在磁盘未挂载" = "Target file not found; it may have been deleted or on an unmounted volume";
+"未找到对应的适应性链接记录" = "No matching adaptive link record found";
+"适应性链接数据损坏，无法解析" = "Adaptive link data is corrupted and could not be resolved";

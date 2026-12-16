@@ -193,6 +193,20 @@ final class ServicesProvider: NSObject {
         }
     }
 
+    @objc func copyAdaptiveLink(_ pboard: NSPasteboard,
+                                userData: String?,
+                                error: AutoreleasingUnsafeMutablePointer<NSString?>?) {
+        guard ensureFeatureEnabled(MenuFeatureCatalog.copyAdaptiveLink, alert: "适应性链接功能已关闭，请在设置中启用") else { return }
+        let items = fileURLs(from: pboard)
+        guard !items.isEmpty else { return }
+        DispatchQueue.main.async { [self] in
+            performFileAction(IPCRequest(id: UUID().uuidString, action: "copyAdaptiveLink", payload: [
+                "items": .stringArray(items.map(\.path))
+            ]), feature: MenuFeatureCatalog.copyAdaptiveLink)
+            returnFocusToFinderIfNeeded()
+        }
+    }
+
     /// 服务菜单不支持子菜单，保留最常用的 SHA-256；其余算法仍从 FinderSync 菜单选择。
     @objc func copyFileHash(_ pboard: NSPasteboard,
                             userData: String?,

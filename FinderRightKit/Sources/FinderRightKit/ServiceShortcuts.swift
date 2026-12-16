@@ -36,6 +36,7 @@ public enum ServiceShortcuts {
         Binding(actionId: "shortcut.copyPath",        menuTitle: "FinderRight: Copy Path",                message: "copyPath"),
         Binding(actionId: "shortcut.copyFileName",    menuTitle: "FinderRight: Copy File Name",           message: "copyFileName"),
         Binding(actionId: "shortcut.copyFileContent", menuTitle: "FinderRight: Copy File Content",        message: "copyFileContent"),
+        Binding(actionId: "shortcut.copyAdaptiveLink", menuTitle: "FinderRight: Copy Adaptive Link",      message: "copyAdaptiveLink"),
         Binding(actionId: "shortcut.goToDirectory",   menuTitle: "FinderRight: Go to Folder…",            message: "goToDirectory"),
         Binding(actionId: "shortcut.openTerminal",    menuTitle: "FinderRight: Open in Terminal",         message: "openTerminal"),
         Binding(actionId: "shortcut.openEditor",      menuTitle: "FinderRight: Open in Editor",           message: "openEditor"),

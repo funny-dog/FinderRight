@@ -155,6 +155,7 @@ public enum MenuFeatureCatalog {
     public static let copyPath     = "feature.copyPath"
     public static let copyFileName = "feature.copyFileName"
     public static let copyFileContent = "feature.copyFileContent"
+    public static let copyAdaptiveLink = "feature.copyAdaptiveLink"
     public static let copyFileHash = "feature.copyFileHash"
     public static let goToDirectory = "feature.goToDirectory"
     public static let openTerminal = "feature.openTerminal"
@@ -198,6 +199,8 @@ public enum MenuFeatureCatalog {
                     serviceDeclaration: ServiceMenuDeclaration(message: "copyFileName", menuItemTitle: "FinderRight: Copy File Name")),
         MenuFeature(id: copyFileContent, nameKey: "复制文件内容", descriptionKey: "复制单选文本文件内容", systemImage: "doc.plaintext", tint: .teal,
                     serviceDeclaration: ServiceMenuDeclaration(message: "copyFileContent", menuItemTitle: "FinderRight: Copy File Content")),
+        MenuFeature(id: copyAdaptiveLink, nameKey: "复制适应性链接", descriptionKey: "复制追踪移动与改名的文件链接", systemImage: "link.circle", tint: .indigo,
+                    serviceDeclaration: ServiceMenuDeclaration(message: "copyAdaptiveLink", menuItemTitle: "FinderRight: Copy Adaptive Link")),
         MenuFeature(id: goToDirectory, nameKey: "快速搜索…",     descriptionKey: "按文件名极速搜索或输入路径直达", systemImage: "magnifyingglass", tint: .cyan,
                     serviceDeclaration: ServiceMenuDeclaration(message: "goToDirectory", menuItemTitle: "FinderRight: Go to Folder…")),
         MenuFeature(id: openTerminal, nameKey: "打开终端",       descriptionKey: "使用默认终端打开当前目录",   systemImage: "terminal", tint: .graphite,
@@ -247,7 +250,7 @@ public enum MenuFeatureCatalog {
     /// 默认关闭的功能：用户从未设置过开关时视为关闭，显式开启后照常显示。
     /// - 压缩 / 解压与系统能力重叠，默认不占菜单位置；批量重命名使用频率低，按需开启。
     /// - 开发者工具各项功能默认亦关闭：开启开发者工具总开关后，各项功能仍需按需手动启用。
-    public static let disabledByDefault: Set<String> = Set([compress, decompress, batchRename] + developerFeatureIds)
+    public static let disabledByDefault: Set<String> = Set([copyAdaptiveLink, compress, decompress, batchRename] + developerFeatureIds)
 
     public static func feature(forId id: String) -> MenuFeature? {
         all.first { $0.id == id }

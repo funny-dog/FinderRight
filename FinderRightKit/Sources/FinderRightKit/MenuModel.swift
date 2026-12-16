@@ -233,6 +233,17 @@ public enum MenuTreeBuilder {
                         shortcutId: "shortcut.copyFileContent"
                     ))
                 }
+            case MenuFeatureCatalog.copyAdaptiveLink:
+                if hasSelection || input.location == .sidebar {
+                    items.append(.action(
+                        id: MenuFeatureCatalog.copyAdaptiveLink,
+                        titleKey: "复制适应性链接",
+                        systemImage: "link.circle",
+                        tint: .indigo,
+                        actionId: "copyAdaptiveLink",
+                        shortcutId: "shortcut.copyAdaptiveLink"
+                    ))
+                }
             case MenuFeatureCatalog.copyFileHash:
                 if hasSelection && hasRegularFiles {
                     let children = input.hashAlgorithms.enumerated().map { index, title in

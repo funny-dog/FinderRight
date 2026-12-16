@@ -15,7 +15,7 @@ class FinderSync: FIFinderSync {
 
     private static func preloadSymbols() {
         let symbols = [
-            "doc.badge.plus", "link", "character.cursor.ibeam", "arrow.right.circle",
+            "doc.badge.plus", "link", "link.circle", "character.cursor.ibeam", "arrow.right.circle",
             "terminal", "curlybraces", "scissors", "doc.on.clipboard", "xmark.circle",
             "arrowshape.turn.up.right", "plus.square.on.square", "doc.zipper",
             "shippingbox.and.arrow.backward", "eye", "number", "link.badge.plus"
@@ -636,6 +636,7 @@ class FinderSync: FIFinderSync {
         case "gitStatus": return #selector(self.gitStatus(_:))
         case "copyFileName": return #selector(self.copyFileName(_:))
         case "copyFileContent": return #selector(self.copyFileContent(_:))
+        case "copyAdaptiveLink": return #selector(self.copyAdaptiveLink(_:))
         case "copyFileHash": return #selector(self.copyFileHash(_:))
         case "goToDirectory": return #selector(self.goToDirectory(_:))
         case "openTerminal": return #selector(self.openTerminal(_:))

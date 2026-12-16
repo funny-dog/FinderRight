@@ -171,6 +171,23 @@ extension FinderSync {
         }
     }
 
+    @objc func copyAdaptiveLink(_ sender: NSMenuItem) {
+        let urls = resolveMenuTargetURLs()
+        guard !urls.isEmpty else {
+            logToFile("copyAdaptiveLink: no items")
+            return
+        }
+        logToFile("copyAdaptiveLink ipc (async) → count=\(urls.count)")
+        IPCClient.shared.callAsync(action: "copyAdaptiveLink", payload: [
+            "items": .stringArray(urls.map(\.path))
+        ]) { r in
+            logToFile("copyAdaptiveLink ipc result: success=\(r.success) msg=\(r.message ?? "")")
+            if !r.success {
+                ClipboardToast.show(message: r.message ?? NSLocalizedString("复制适应性链接失败", comment: ""), style: .failure)
+            }
+        }
+    }
+
     @objc func copyFileHash(_ sender: NSMenuItem) {
         let urls = currentContext().selectedItems
         let algorithms = FileHasher.Algorithm.allCases

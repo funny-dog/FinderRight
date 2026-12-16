@@ -168,6 +168,7 @@ public enum QuickSearchActionID {
     public static let moveTo = "moveTo"
     public static let copyTo = "copyTo"
     public static let copyFileContent = "copyFileContent"
+    public static let copyAdaptiveLink = "copyAdaptiveLink"
     public static let copyFileHash = "copyFileHash"
     public static let convertImage = "convertImage"
     public static let scaleImage = "scaleImage"
@@ -333,6 +334,8 @@ public enum QuickSearchActionCatalog {
             MenuFeatureCatalog.copyTo, prompt: "选择目标目录"),
         def(QuickSearchActionID.copyFileContent, "复制文件内容", "Copy File Content", ["content", "内容", "文本", "text"], "doc.plaintext",
             MenuFeatureCatalog.copyFileContent, completion: .done),
+        def(QuickSearchActionID.copyAdaptiveLink, "复制适应性链接", "Copy Adaptive Link", ["link", "adaptive", "hook", "hookmark", "链接", "适应性链接", "书签"], "link.circle",
+            MenuFeatureCatalog.copyAdaptiveLink, completion: .done),
         def(QuickSearchActionID.copyFileHash, "复制哈希", "Copy Hash", ["hash", "sha", "md5", "checksum", "校验", "哈希"], "number",
             MenuFeatureCatalog.copyFileHash, prompt: "选择算法"),
         def(QuickSearchActionID.convertImage, "转换图片", "Convert Image", ["convert", "转换", "格式", "png", "jpeg", "jpg", "heic", "image", "图片"], "photo.on.rectangle.angled",
@@ -422,6 +425,9 @@ public enum QuickSearchActionCatalog {
         case QuickSearchActionID.copyFileContent:
             guard enabled, items.count == 1, let only = items.first, only.kind == .file, only.isTextEligible else { return nil }
             return make()
+        case QuickSearchActionID.copyAdaptiveLink:
+            guard enabled, context.allPresent else { return nil }
+            return make(items.count > 1 ? .itemCount(items.count) : nil)
         case QuickSearchActionID.copyFileHash:
             guard enabled, context.allPresent, items.prefix(50).contains(where: \.isRegularFile) else { return nil }
             return make(.itemCount(items.count), options: snapshot.hashAlgorithms.map {
@@ -562,6 +568,7 @@ public extension QuickSearchActionCatalog {
         case QuickSearchActionID.decompress:
             requests = paths.map { P(action: "decompress", payload: ["archive": .string($0)]) }
         case QuickSearchActionID.copyFileContent: requests = [P(action: "copyFileContent", payload: ["path": .string(paths[0])])]
+        case QuickSearchActionID.copyAdaptiveLink: requests = [P(action: "copyAdaptiveLink", payload: ["items": .stringArray(paths)])]
         case QuickSearchActionID.newFile:
             var payload: [String: AnyJSONValue] = ["directory": .string(directory), "baseName": .string("untitled")]
             switch option?.value {

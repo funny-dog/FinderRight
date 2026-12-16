@@ -31,6 +31,7 @@
 - ✂️ **剪切 / 粘贴** —— 补齐 Finder 缺失的 ⌘X / ⌘V 剪切功能，粘贴时才移动文件，并支持查看和移除待剪切项。
 - 💻 **打开终端 / 编辑器** —— 在当前目录快速打开自定义终端或代码编辑器。
 - 📋 **复制路径 / 文件名 / 文件内容** —— 支持多种路径格式与可选扩展名，也能直接复制文件内容。
+- 🔗 **复制适应性链接**（默认关闭）—— 为选中的本地文件或文件夹创建适应性链接（默认快捷键 ⌃H），粘贴到 Obsidian、Apple 备忘录等笔记应用即可点击打开，文件移动或重命名后仍保持有效。
 - 💾 **查看磁盘占用** —— 在右键菜单顶部实时显示文件或文件夹大小，点击可查看子项占用排行，大目录扫描时逐批即时展示已统计项与扫描中目录，并支持逐级进入子目录查看。
 - 🔍 **快速搜索** —— 默认按 ⇧⌘G 替代系统「前往文件夹」，支持本机文件名实时搜索、路径直达与 Tab 补全、固定窗口与全局唤起；可在设置中自定义索引目录（含工作区与外置磁盘，断开后保留配置并在重连时自动恢复）及按路径或目录名排除无需索引的文件夹；通过方向键或鼠标选中结果后按空格即可调用系统 Quick Look 预览（按 Esc 或空格关闭预览并保留查询），并可直接将搜索结果拖入访达、浏览器或编辑器；在浮窗开头输入 `>` 可对当前访达目标执行动作，对搜索结果按 ⌘K 或右键「更多动作…」也可进入动作列表，按 Esc 或空输入按 ⌫ 逐级返回（无辅助功能或未获访达目标时仍可使用全局动作，云盘选区视系统服务提供而定）。
 - 📁 **移动到 / 复制到** —— 一键将选中项送到常用目录，支持按最近使用排序；耗时批量传输自动展示按项目数更新的轻量进度面板，支持排队取消、在当前项完成后安全停止后续项目，并查看各项目结果与撤销本批已完成项。
@@ -162,7 +163,7 @@ killall Finder
 
 iCloud Drive、Google Drive、OneDrive、Dropbox 等云盘是 macOS 的 File Provider 域，目录归云盘自己的扩展管理，第三方 Finder 扩展的右键菜单不会出现，完全磁盘访问也改变不了（见 [Keka #1327 中转述的 Apple DTS 答复](https://github.com/aonez/Keka/issues/1327)）。`/Applications`、`/Users/Shared` 等未注册目录同理。
 
-在这些位置，FinderRight 的操作改由 **右键 → 服务** 提供：复制路径 / 复制文件名 / 复制文件内容 / 复制 SHA-256 / 复制项目相对路径 / 复制目录树 / 创建符号链接 / 转换为 PNG / 转换为 JPEG / 转换为 HEIC / 快速搜索 / 新建文件 / 移动到 / 复制到 / 打开终端 / 打开编辑器 / 剪切 / 粘贴到此文件夹 / 压缩 / 解压。
+在这些位置，FinderRight 的操作改由 **右键 → 服务** 提供：复制路径 / 复制文件名 / 复制文件内容 / 复制适应性链接 / 复制 SHA-256 / 复制项目相对路径 / 复制目录树 / 创建符号链接 / 转换为 PNG / 转换为 JPEG / 转换为 HEIC / 快速搜索 / 新建文件 / 移动到 / 复制到 / 打开终端 / 打开编辑器 / 剪切 / 粘贴到此文件夹 / 压缩 / 解压。
 
 - 粘贴：剪切后在目标目录空白处选「服务 → FinderRight：粘贴到此文件夹」；若空白处没有「服务」，可回到上一级右键目标文件夹。它移动的是 FinderRight 的剪切队列，而不是系统剪贴板。
 - 新建文件、移动到 / 复制到会先弹确认框；取消不会操作文件。
@@ -249,6 +250,7 @@ bash scripts/build.sh          # 产出 .app 与 DMG / ZIP
 - ✂️ **Cut / Paste** — Bring ⌘X / ⌘V cut-and-paste to Finder, moving files only on paste with a queue viewer to inspect or remove items.
 - 💻 **Open in Terminal / Editor** — Open the current location directly in your preferred terminal or code editor.
 - 📋 **Copy Path / File Name / File Content** — Copy paths in multiple formats, file names with or without extensions, or file contents directly.
+- 🔗 **Copy Adaptive Link** (off by default) — Create resilient local file or folder links (default shortcut ⌃H) for Obsidian, Apple Notes, and other note apps that stay valid even after moving or renaming.
 - 💾 **Disk Usage** — View file or folder sizes right at the top of Finder’s right-click menu, with a drill-down breakdown that streams scanned items incrementally for large folders while showing pending subfolders.
 - 🔍 **Quick Search** — Replace Go to Folder (⇧⌘G by default) to search local files by name, jump to paths with Tab completion, pin the window, or invoke it globally. Customize indexed folders (including workspaces and external drives, keeping config across disconnects) and add custom path or folder-name exclusions in Settings. Select a result with arrow keys or the mouse and press Space for native Quick Look (press Space or Esc to close while keeping your query), or drag results directly into Finder, browsers, or editors. Type `>` at the start to run actions on the current Finder target, or press ⌘K / right-click "More Actions…" on any result; press Esc or Backspace on empty input to step back (global actions remain usable without Accessibility or a Finder target; cloud selection depends on macOS Services).
 - 📁 **Move To / Copy To** — Send selected items to favorite folders in one click with optional recent-first sorting. Longer batches open a lightweight item-count progress panel where you can cancel queued or remaining items cleanly, inspect per-item outcomes, and undo the completed items of that batch.
@@ -382,7 +384,7 @@ killall Finder
 
 iCloud Drive, Google Drive, OneDrive, Dropbox and similar services are File Provider domains on macOS, owned by the provider's own extension, so third-party Finder extension menus don't appear there, and Full Disk Access doesn't change that (see [the Apple DTS reply quoted in Keka #1327](https://github.com/aonez/Keka/issues/1327)). Unregistered folders such as `/Applications` and `/Users/Shared` behave the same way.
 
-In these places FinderRight's actions are available under **right-click → Services**: Copy Path / Copy File Name / Copy File Content / Copy SHA-256 / Create Symbolic Link / Convert to PNG / Convert to JPEG / Convert to HEIC / Go to Folder / New File / Move To / Copy To / Open in Terminal / Open in Editor / Cut / Paste into This Folder / Compress / Extract.
+In these places FinderRight's actions are available under **right-click → Services**: Copy Path / Copy File Name / Copy File Content / Copy Adaptive Link / Copy SHA-256 / Create Symbolic Link / Convert to PNG / Convert to JPEG / Convert to HEIC / Go to Folder / New File / Move To / Copy To / Open in Terminal / Open in Editor / Cut / Paste into This Folder / Compress / Extract.
 
 - Paste: after cutting, right-click empty space in the destination and choose "Services → FinderRight: Paste into This Folder"; if Services is missing there, right-click the destination folder from its parent. It moves FinderRight's cut queue, not the system clipboard.
 - New File and Move To / Copy To show a confirmation dialog first; cancelling does nothing.

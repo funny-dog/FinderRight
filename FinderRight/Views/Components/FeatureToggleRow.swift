@@ -37,7 +37,8 @@ struct FeatureToggleRow<Trailing: View>: View {
                 set: { newValue in
                     isEnabled = newValue
                     SharedConfig.shared.setActionEnabled(feature.id, enabled: newValue)
-                    if MenuFeatureCatalog.developerFeatureIds.contains(feature.id) {
+                    if MenuFeatureCatalog.developerFeatureIds.contains(feature.id)
+                        || feature.id == MenuFeatureCatalog.copyAdaptiveLink {
                         if ServiceShortcutSync.run() { NSUpdateDynamicServices() }
                         FinderShortcutInterceptor.shared.refresh()
                     }

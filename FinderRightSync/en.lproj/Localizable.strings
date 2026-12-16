@@ -120,3 +120,5 @@
 "压缩失败" = "Compression failed";
 "图片处理失败" = "Image processing failed";
 "无法打开代码行数统计" = "Unable to open Count Lines of Code";
+"复制适应性链接" = "Copy Adaptive Link";
+"复制适应性链接失败" = "Failed to copy adaptive link";

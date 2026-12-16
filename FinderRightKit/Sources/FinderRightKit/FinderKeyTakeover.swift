@@ -15,6 +15,7 @@ public enum FinderKeyTakeover {
     public static let pasteActionId = "shortcut.paste"
     public static let toggleHiddenActionId = "shortcut.toggleHidden"
     public static let copyPathActionId = "shortcut.copyPath"
+    public static let copyAdaptiveLinkActionId = "shortcut.copyAdaptiveLink"
     public static let goToDirectoryActionId = "shortcut.goToDirectory"
     public static let undoActionId = "shortcut.undo"
     public static let clipboardActionId = "shortcut.clipboard"
@@ -54,12 +55,18 @@ public enum FinderKeyTakeover {
         modifiers: ModifierBits.commandBit | ModifierBits.shiftBit
     )
 
+    public static let defaultAdaptiveLinkShortcut = ActionShortcut(
+        key: "h",
+        modifiers: ModifierBits.controlBit
+    )
+
     public static let defaultShortcuts: [String: ActionShortcut] = {
         let cmd = ModifierBits.commandBit, opt = ModifierBits.optionBit, sft = ModifierBits.shiftBit
         return [
             cutActionId: ActionShortcut(key: "x", modifiers: cmd),
             pasteActionId: ActionShortcut(key: "v", modifiers: cmd),
             copyPathActionId: ActionShortcut(key: "c", modifiers: cmd | opt),        // 访达「拷贝路径名」
+            copyAdaptiveLinkActionId: defaultAdaptiveLinkShortcut,                   // 默认 ⌃H（功能开启后生效）
             toggleHiddenActionId: ActionShortcut(key: ".", modifiers: cmd | sft),    // 访达「显示隐藏文件」
             goToDirectoryActionId: ActionShortcut(key: "g", modifiers: cmd | sft),  // 访达「前往文件夹」
             undoActionId: ActionShortcut(key: "z", modifiers: cmd),                  // 与访达撤销共存，见 UndoCenter
