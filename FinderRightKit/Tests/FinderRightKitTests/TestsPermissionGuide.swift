@@ -45,6 +45,12 @@ enum PermissionGuideTests {
                 .ignored,
                 "重复回调不得二次跳步"
             )
+            // 已授权后若权限在系统设置被撤销，应清空活动会话以免残留绿色已授权条
+            try assertEqual(
+                sm.receiveCheckResult(sessionId: started.session.id, granted: false, currentOnboardingStep: 2),
+                .ignored
+            )
+            try assertNil(sm.activeSession, "授权撤销后应清除已授权会话反馈")
         }
 
         runTest("权限引导：手动跳步、回看上一步或关闭后，迟到的检测回调不会推进步骤") {

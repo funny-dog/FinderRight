@@ -59,9 +59,12 @@ struct TransferBatchTask: Identifiable, Equatable {
     var finishedAt: Date?
 
     var isLastItemRunning: Bool {
-        guard phase == .running || phase == .cancelling, totalCount > 0 else { return false }
-        let activeIndex = currentIndex ?? processedCount
-        return activeIndex + 1 >= totalCount
+        guard phase == .running || phase == .cancelling,
+              totalCount > 0,
+              let currentIndex else {
+            return false
+        }
+        return currentIndex + 1 >= totalCount
     }
 
     var canRequestCancel: Bool {
@@ -390,8 +393,8 @@ final class TransferBatchManager: ObservableObject {
                     return .ignore
                 }
                 entry.cancelRequested = true
-                let activeIndex = entry.currentIndex ?? entry.processedCount
-                let isLastItem = entry.totalCount > 0 && (activeIndex + 1 >= entry.totalCount)
+                let isLastItem = entry.totalCount > 0
+                    && entry.currentIndex.map { $0 + 1 >= entry.totalCount } == true
                 entries[batchId] = entry
                 return .markCancelling(isLastItem: isLastItem)
             }
@@ -536,8 +539,8 @@ final class TransferBatchManager: ObservableObject {
     func clearFinishedTasks() {
         dispatchToMain { [weak self] in
             guard let self else { return }
-            let removedIds = Set(self.tasks.filter { !$0.phase.isActive }.map(\.id))
-            self.tasks.removeAll { !$0.phase.isActive }
+            let removedIds = Set(self.tasks.filter { !$0.phase.isActive && $0.undoState != .undoing }.map(\.id))
+            self.tasks.removeAll { removedIds.contains($0.id) }
             // 当前查看的批次被清理后直接清空选择，绝不悄悄把选择和 Esc 转移到另一个活动任务上
             if let selected = self.selectedTaskId, !self.tasks.contains(where: { $0.id == selected }) {
                 self.selectedTaskId = nil
@@ -914,7 +917,7 @@ final class TransferBatchManager: ObservableObject {
     }
 
     private func trimFinishedTasksIfNeeded() {
-        let finishedIndices = tasks.indices.filter { !tasks[$0].phase.isActive }
+        let finishedIndices = tasks.indices.filter { !tasks[$0].phase.isActive && tasks[$0].undoState != .undoing }
         guard finishedIndices.count > maxRetainedFinishedTasks else { return }
         let overflowCount = finishedIndices.count - maxRetainedFinishedTasks
         let indicesToRemove = finishedIndices.suffix(overflowCount)

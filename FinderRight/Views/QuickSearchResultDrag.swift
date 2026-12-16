@@ -136,45 +136,46 @@ final class QuickSearchResultDragNSView: NSView, NSDraggingSource {
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
-        guard item != nil else { return nil }
+        guard let currentItem = item else { return nil }
         let menu = NSMenu()
-        addMenuItem(to: menu, titleKey: "快速查看（空格）", action: #selector(handleContextQuickLook))
-        addMenuItem(to: menu, titleKey: "更多动作…", action: #selector(handleContextActions))
+        addMenuItem(to: menu, titleKey: "快速查看（空格）", action: #selector(handleContextQuickLook(_:)), item: currentItem)
+        addMenuItem(to: menu, titleKey: "更多动作…", action: #selector(handleContextActions(_:)), item: currentItem)
         menu.addItem(.separator())
-        addMenuItem(to: menu, titleKey: "在访达中显示", action: #selector(handleContextReveal))
-        addMenuItem(to: menu, titleKey: "打开", action: #selector(handleContextOpen))
-        addMenuItem(to: menu, titleKey: "复制路径", action: #selector(handleContextCopyPath))
+        addMenuItem(to: menu, titleKey: "在访达中显示", action: #selector(handleContextReveal(_:)), item: currentItem)
+        addMenuItem(to: menu, titleKey: "打开", action: #selector(handleContextOpen(_:)), item: currentItem)
+        addMenuItem(to: menu, titleKey: "复制路径", action: #selector(handleContextCopyPath(_:)), item: currentItem)
         return menu
     }
 
-    private func addMenuItem(to menu: NSMenu, titleKey: String, action: Selector) {
+    private func addMenuItem(to menu: NSMenu, titleKey: String, action: Selector, item: QuickSearchResultItem) {
         let entry = NSMenuItem(
             title: NSLocalizedString(titleKey, comment: ""),
             action: action,
             keyEquivalent: ""
         )
         entry.target = self
+        entry.representedObject = item
         menu.addItem(entry)
     }
 
-    @objc private func handleContextQuickLook() {
-        if let item { onQuickLook?(item) }
+    @objc private func handleContextQuickLook(_ sender: NSMenuItem) {
+        if let targetItem = sender.representedObject as? QuickSearchResultItem { onQuickLook?(targetItem) }
     }
 
-    @objc private func handleContextActions() {
-        if let item { onOpenActions?(item) }
+    @objc private func handleContextActions(_ sender: NSMenuItem) {
+        if let targetItem = sender.representedObject as? QuickSearchResultItem { onOpenActions?(targetItem) }
     }
 
-    @objc private func handleContextReveal() {
-        if let item { onRevealInFinder?(item) }
+    @objc private func handleContextReveal(_ sender: NSMenuItem) {
+        if let targetItem = sender.representedObject as? QuickSearchResultItem { onRevealInFinder?(targetItem) }
     }
 
-    @objc private func handleContextOpen() {
-        if let item { onOpen?(item) }
+    @objc private func handleContextOpen(_ sender: NSMenuItem) {
+        if let targetItem = sender.representedObject as? QuickSearchResultItem { onOpen?(targetItem) }
     }
 
-    @objc private func handleContextCopyPath() {
-        if let item { onCopyPath?(item) }
+    @objc private func handleContextCopyPath(_ sender: NSMenuItem) {
+        if let targetItem = sender.representedObject as? QuickSearchResultItem { onCopyPath?(targetItem) }
     }
 
     // MARK: - NSDraggingSource

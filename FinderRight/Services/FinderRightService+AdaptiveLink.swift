@@ -80,12 +80,7 @@ extension FinderRightService {
             DispatchQueue.main.async {
                 switch resolution {
                 case .resolved(let targetURL, _):
-                    var pathsToValidate = [targetURL.path]
-                    if let values = try? targetURL.resourceValues(forKeys: [.isAliasFileKey, .isSymbolicLinkKey]),
-                       values.isAliasFile == true && values.isSymbolicLink != true,
-                       let aliasTarget = try? URL(resolvingAliasFileAt: targetURL, options: [.withoutUI, .withoutMounting]) {
-                        pathsToValidate.append(aliasTarget.path)
-                    }
+                    let pathsToValidate = Self.aliasAndSymlinkHopPaths(from: targetURL)
                     guard pathsToValidate.allSatisfy({ Self.isPathAllowed($0, role: .source) }) else {
                         NSLog("[FinderRightService] 适应性链接目标路径被安全策略拒绝: %@", LogRedaction.redactPaths(targetURL.path))
                         ClipboardToast.show(message: L("安全策略拒绝打开此位置"), style: .failure)
@@ -111,5 +106,38 @@ extension FinderRightService {
                 }
             }
         }
+    }
+
+    /// 收集打开目标沿 Symlink / Finder Alias 逐跳解析的路径（最多 4 层，与 `AdaptiveLinkOpenPolicy` 对齐）。
+    private static func aliasAndSymlinkHopPaths(from url: URL) -> [String] {
+        var collected: [String] = []
+        var visited: Set<String> = []
+        var current = url.standardizedFileURL
+
+        for _ in 0...4 {
+            let path = current.path
+            guard visited.insert(path).inserted else { break }
+            collected.append(path)
+
+            guard let values = try? current.resourceValues(forKeys: [.isSymbolicLinkKey, .isAliasFileKey]) else {
+                break
+            }
+            if values.isSymbolicLink == true {
+                let resolved = current.resolvingSymlinksInPath().standardizedFileURL
+                if resolved.path == path { break }
+                current = resolved
+            } else if values.isAliasFile == true {
+                guard let resolved = try? URL(
+                    resolvingAliasFileAt: current,
+                    options: [.withoutUI, .withoutMounting]
+                ).standardizedFileURL, resolved.path != path else {
+                    break
+                }
+                current = resolved
+            } else {
+                break
+            }
+        }
+        return collected
     }
 }

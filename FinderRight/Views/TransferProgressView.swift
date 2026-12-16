@@ -837,6 +837,10 @@ final class TransferProgressController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        if let closing = notification.object as? NSWindow, !closing.frameAutosaveName.isEmpty {
+            closing.saveFrame(usingName: closing.frameAutosaveName)
+            closing.setFrameAutosaveName("")
+        }
         TransferBatchManager.shared.setPanelVisible(false)
         panel = nil
     }

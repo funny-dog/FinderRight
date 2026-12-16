@@ -1792,3 +1792,5 @@
 "文件夹空白处" = "Empty Space in Folder";
 "此场景没有可用的菜单项" = "No menu items apply to this selection";
 "仅预览常规菜单，使用示例模板、终端、编辑器和常用目录。无待粘贴或可撤销的操作。" = "Regular items only, with sample templates, terminal, editor and favorite folder. Nothing to paste or undo.";
+"打印命令响应超时" = "Print command timed out";
+"默认应用响应超时" = "Default app timed out";

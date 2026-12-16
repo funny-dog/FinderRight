@@ -1,4 +1,7 @@
 import Foundation
+import CoreGraphics
+import ImageIO
+import UniformTypeIdentifiers
 import FinderRightKit
 
 enum PrintTests {
@@ -95,6 +98,52 @@ enum PrintTests {
             try assertEqual(PrintSupport.deliveryRoute(for: html), .defaultApp)
             try assertTrue(PrintSupport.deliveryRoute(for: pdf).supportsCustomOptions)
             try assertTrue(!PrintSupport.deliveryRoute(for: docx).supportsCustomOptions)
+
+            // ≤10MB 二进制文件（如 .zip、.sqlite 或无扩展名二进制）不得误判为纯文本走乱码 PDF 渲染
+            let zipFile = dir.appendingPathComponent("bundle.zip")
+            let sqliteFile = dir.appendingPathComponent("data.sqlite")
+            let rawBin = dir.appendingPathComponent("blob_no_ext")
+            let utf16File = dir.appendingPathComponent("utf16.txt")
+            try Data([0x50, 0x4B, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00]).write(to: zipFile)
+            try Data("SQLite format 3\0".utf8).write(to: sqliteFile)
+            try Data([0x7F, 0x45, 0x4C, 0x46, 0x02, 0x01, 0x01, 0x00]).write(to: rawBin)
+            try Data("UTF-16 文本".data(using: .utf16)!).write(to: utf16File)
+            try assertEqual(PrintSupport.deliveryRoute(for: zipFile), .defaultApp)
+            try assertEqual(PrintSupport.deliveryRoute(for: sqliteFile), .defaultApp)
+            try assertEqual(PrintSupport.deliveryRoute(for: rawBin), .defaultApp)
+            try assertEqual(PrintSupport.deliveryRoute(for: utf16File), .renderTextToPDF)
+
+            // ProcessRunner 超时保护（SIGTERM/SIGKILL 及时返回 timedOut）
+            let timedResult = try ProcessRunner.run(
+                executableURL: URL(fileURLWithPath: "/bin/sleep"),
+                arguments: ["5"],
+                timeout: 0.2
+            )
+            try assertTrue(timedResult.timedOut, "超时子进程应被及时中止并标记 timedOut")
+            let stdoutTimeout = try ProcessRunner.runCapturingStdout(
+                executableURL: URL(fileURLWithPath: "/bin/sleep"),
+                arguments: ["5"],
+                timeout: 0.2
+            )
+            try assertTrue(stdoutTimeout.timedOut, "stdout 采集超时应及时返回 timedOut")
+
+            // 多帧图片归一化应保留 allowMultiFrame: true 时的 EXIF 方向变换
+            let rotatedTiff = dir.appendingPathComponent("rotated.tiff")
+            let ctx = CGContext(
+                data: nil, width: 20, height: 10, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )!
+            let cgImg = ctx.makeImage()!
+            let dest = CGImageDestinationCreateWithURL(rotatedTiff as CFURL, UTType.tiff.identifier as CFString, 2, nil)!
+            let exifProps: [CFString: Any] = [kCGImagePropertyOrientation: 6]
+            CGImageDestinationAddImage(dest, cgImg, exifProps as CFDictionary)
+            CGImageDestinationAddImage(dest, cgImg, exifProps as CFDictionary)
+            try assertTrue(CGImageDestinationFinalize(dest))
+            let imgSource = CGImageSourceCreateWithURL(rotatedTiff as CFURL, nil)!
+            let normalized = try ClipboardFileContent.normalizedPNG(from: imgSource, allowMultiFrame: true)
+            try assertEqual(normalized.width, 10, "EXIF orientation=6 应正确旋转宽高")
+            try assertEqual(normalized.height, 20)
         }
 
         runTest("打印菜单：仅在有可用打印机且选中可打印文件时显示") {

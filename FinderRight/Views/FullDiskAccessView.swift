@@ -7,7 +7,7 @@ struct FullDiskAccessView: View {
 
     var source: PermissionGuideSource = .settings
     @ObservedObject private var guide = PermissionGuideController.shared
-    @FRState private var hostWindow: NSWindow?
+    @FRState private var hostWindowBox = WeakWindowBox()
 
     private var hasFDA: Bool {
         guide.grantedStates[.fullDiskAccess] ?? false
@@ -26,10 +26,10 @@ struct FullDiskAccessView: View {
             statusMessage: feedback?.message,
             statusTone: feedback?.tone ?? .neutral,
             onRevealApp: { guide.revealRunningAppInFinder() },
-            onOpen: { guide.startGuide(kind: .fullDiskAccess, source: source, hostWindow: hostWindow) },
+            onOpen: { guide.startGuide(kind: .fullDiskAccess, source: source, hostWindow: hostWindowBox.window) },
             onRecheck: { guide.refreshStatus(for: .fullDiskAccess, userInitiatedRecheck: true) }
         )
-        .background(PermissionHostWindowReader { hostWindow = $0 })
+        .background(PermissionHostWindowReader { hostWindowBox.window = $0 })
         .onAppear {
             guide.refreshStatus(for: .fullDiskAccess)
         }

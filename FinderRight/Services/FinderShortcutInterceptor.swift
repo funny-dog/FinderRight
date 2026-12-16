@@ -342,19 +342,7 @@ final class FinderShortcutInterceptor {
 
     private func performCut() {
         guard locked({ finderIsFrontmost }) else { return }
-        let pasteboard = NSPasteboard.general
-        let before = pasteboard.changeCount
-        // 没有选中项时「拷贝」不可用，剪切键就什么也不做（与访达原生 ⌘X 一致）
-        guard pressFinderEditItem(Self.copyItem) else {
-            ServicesProvider.trace("takeover cut: 拷贝不可用")
-            return
-        }
-        guard waitForPasteboardChange(from: before) else {
-            ServicesProvider.trace("takeover cut: 剪贴板未变化")
-            return
-        }
-        let urls = (pasteboard.readObjects(forClasses: [NSURL.self],
-                                           options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
+        let urls = copySelectedFileURLs(traceLabel: "cut", restorePasteboardOnComplete: false)
         guard !urls.isEmpty else { return }
         // 写入剪切队列后由 cutFiles 调回 mirrorCutQueue 把整个队列放进剪贴板，并通知扩展打角标
         let response = service.handle(IPCRequest(
@@ -369,7 +357,7 @@ final class FinderShortcutInterceptor {
         SharedConfig.shared.reload()
         guard SharedConfig.shared.isActionEnabled(MenuFeatureCatalog.copyAdaptiveLink) else { return }
 
-        // 抑制剪贴板历史轮询，防止「编辑 → 拷贝」中转产生的文件对象被误录进历史。
+        // 抑制剪贴板历史轮询，防止「编辑 → 拷贝」中转产生的文件对象被误录进历史；失败或空选区时恢复原剪贴板。
         ClipboardHistoryService.shared.beginInternalPasteboardSuppression()
         var shouldSyncOnEnd = true
         defer {
@@ -377,18 +365,16 @@ final class FinderShortcutInterceptor {
         }
 
         let pasteboard = NSPasteboard.general
-        let before = pasteboard.changeCount
-        guard pressFinderEditItem(Self.copyItem) else {
-            ServicesProvider.trace("takeover adaptiveLink: 拷贝不可用")
+        let savedItems = snapshotPasteboard(pasteboard)
+        let wasCutMirror = isPasteboardCutMirror()
+        let urls = copySelectedFileURLs(traceLabel: "adaptiveLink", restorePasteboardOnComplete: false)
+        guard !urls.isEmpty else {
+            restorePasteboard(savedItems, to: pasteboard)
+            if wasCutMirror {
+                locked { mirror.record(changeCount: pasteboard.changeCount) }
+            }
             return
         }
-        guard waitForPasteboardChange(from: before) else {
-            ServicesProvider.trace("takeover adaptiveLink: 剪贴板未变化")
-            return
-        }
-        let urls = (pasteboard.readObjects(forClasses: [NSURL.self],
-                                           options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
-        guard !urls.isEmpty else { return }
         let response = service.handle(IPCRequest(
             id: UUID().uuidString,
             action: "copyAdaptiveLink",
@@ -398,6 +384,10 @@ final class FinderShortcutInterceptor {
             // 最终适应性链接已写入剪贴板，放开同步以便剪贴板历史仅记录最终链接而非中间文件。
             shouldSyncOnEnd = false
         } else {
+            restorePasteboard(savedItems, to: pasteboard)
+            if wasCutMirror {
+                locked { mirror.record(changeCount: pasteboard.changeCount) }
+            }
             let message = response.message ?? NSLocalizedString("创建适应性链接失败", comment: "adaptive link")
             DispatchQueue.main.async {
                 ClipboardToast.show(message: message, style: .failure)
@@ -417,25 +407,7 @@ final class FinderShortcutInterceptor {
             ClipboardHistoryService.shared.endInternalPasteboardSuppression(syncChangeCount: true)
         }
 
-        let pasteboard = NSPasteboard.general
-        let savedItems = snapshotPasteboard(pasteboard)
-        let wasCutMirror = isPasteboardCutMirror()
-        let before = pasteboard.changeCount
-        guard pressFinderEditItem(Self.copyItem) else {
-            ServicesProvider.trace("takeover print: 拷贝不可用")
-            return
-        }
-        guard waitForPasteboardChange(from: before) else {
-            ServicesProvider.trace("takeover print: 剪贴板未变化")
-            return
-        }
-        let urls = (pasteboard.readObjects(forClasses: [NSURL.self],
-                                           options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
-        restorePasteboard(savedItems, to: pasteboard)
-        if wasCutMirror {
-            locked { mirror.record(changeCount: pasteboard.changeCount) }
-        }
-
+        let urls = copySelectedFileURLs(traceLabel: "print", restorePasteboardOnComplete: true)
         let printable = urls.filter { PrintSupport.isPrintableOnDisk($0) }
         guard !printable.isEmpty else {
             ServicesProvider.trace("takeover print: 选中项无可打印文件")
@@ -454,6 +426,30 @@ final class FinderShortcutInterceptor {
                 ClipboardToast.show(message: message, style: .failure)
             }
         }
+    }
+
+    private func copySelectedFileURLs(traceLabel: String, restorePasteboardOnComplete: Bool) -> [URL] {
+        let pasteboard = NSPasteboard.general
+        let savedItems = restorePasteboardOnComplete ? snapshotPasteboard(pasteboard) : nil
+        let wasCutMirror = restorePasteboardOnComplete ? isPasteboardCutMirror() : false
+        let before = pasteboard.changeCount
+
+        guard pressFinderEditItem(Self.copyItem) else {
+            ServicesProvider.trace("takeover \(traceLabel): 拷贝不可用")
+            return []
+        }
+        guard waitForPasteboardChange(from: before) else {
+            ServicesProvider.trace("takeover \(traceLabel): 剪贴板未变化")
+            return []
+        }
+        let urls = ClipboardFileContent.fileURLs(from: pasteboard)
+        if let savedItems {
+            restorePasteboard(savedItems, to: pasteboard)
+            if wasCutMirror {
+                locked { mirror.record(changeCount: pasteboard.changeCount) }
+            }
+        }
+        return urls
     }
 
     private func snapshotPasteboard(_ pasteboard: NSPasteboard) -> [[NSPasteboard.PasteboardType: Data]] {

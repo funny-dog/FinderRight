@@ -127,7 +127,7 @@ final class PermissionGuideController: NSObject, ObservableObject, NSWindowDeleg
             }
             if let sessionId, let active = self.stateMachine.activeSession, active.id == sessionId {
                 self.applyCheckResult(sessionId: sessionId, kind: kind, granted: granted)
-                if userInitiatedRecheck && !granted && (active.phase == .timedOut || active.phase == .openSettingsFailed) {
+                if userInitiatedRecheck && !granted && active.phase == .timedOut {
                     if self.stateMachine.retry(sessionId: sessionId, openSucceeded: true) {
                         self.syncPublishedSession()
                         self.scheduleNextPoll(sessionId: sessionId, kind: kind)

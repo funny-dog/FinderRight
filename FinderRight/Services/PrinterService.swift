@@ -28,6 +28,7 @@ final class PrinterService: ObservableObject {
 
     private let config: SharedConfig
     private let queue = DispatchQueue(label: "com.finderright.app.printers", qos: .utility)
+    private let watchLock = NSLock()
     private var cupsWatchSource: DispatchSourceFileSystemObject?
     private var cupsWatchFD: Int32 = -1
     private var pendingRefresh: DispatchWorkItem?
@@ -105,47 +106,31 @@ final class PrinterService: ObservableObject {
         let trimmed = printerID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !trimmed.hasPrefix("-") else { return .unknown }
 
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/lpoptions")
-        proc.arguments = ["-p", trimmed, "-l"]
         var env = ProcessInfo.processInfo.environment
         env["LC_ALL"] = "C"
-        proc.environment = env
-        proc.standardInput = FileHandle.nullDevice
-        proc.standardError = FileHandle.nullDevice
-
-        let outPipe = Pipe()
-        proc.standardOutput = outPipe
-
-        do {
-            try proc.run()
-        } catch {
+        guard let result = try? ProcessRunner.runCapturingStdout(
+            executableURL: URL(fileURLWithPath: "/usr/bin/lpoptions"),
+            arguments: ["-p", trimmed, "-l"],
+            environment: env,
+            timeout: timeout
+        ), !result.timedOut, result.status == 0 else {
             return .unknown
         }
-
-        let watchdog = DispatchWorkItem { [weak proc] in
-            guard let proc, proc.isRunning else { return }
-            proc.terminate()
-        }
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout, execute: watchdog)
-
-        let data = outPipe.fileHandleForReading.readDataToEndOfFile()
-        proc.waitUntilExit()
-        watchdog.cancel()
-
-        guard proc.terminationStatus == 0 else { return .unknown }
-        let output = String(decoding: data, as: UTF8.self)
-        return PrinterCapabilities.parse(lpoptionsOutput: output)
+        return PrinterCapabilities.parse(lpoptionsOutput: result.stdout)
     }
 
     // MARK: - 监听 /etc/cups 变化
 
     private func startWatchingCUPS() {
         queue.async { [weak self] in
-            guard let self, self.cupsWatchSource == nil else { return }
+            guard let self else { return }
+            self.watchLock.lock()
+            let alreadyWatching = self.cupsWatchSource != nil
+            self.watchLock.unlock()
+            guard !alreadyWatching else { return }
+
             let fd = open("/etc/cups", O_EVTONLY)
             guard fd >= 0 else { return }
-            self.cupsWatchFD = fd
             let source = DispatchSource.makeFileSystemObjectSource(
                 fileDescriptor: fd,
                 eventMask: [.write, .rename, .delete, .extend],
@@ -154,31 +139,38 @@ final class PrinterService: ObservableObject {
             source.setEventHandler { [weak self] in
                 self?.scheduleDebouncedRefresh()
             }
-            source.setCancelHandler { [weak self] in
-                guard let self else { return }
-                if self.cupsWatchFD >= 0 {
-                    close(self.cupsWatchFD)
-                    self.cupsWatchFD = -1
-                }
+            source.setCancelHandler {
+                close(fd)
             }
+            self.watchLock.lock()
+            self.cupsWatchFD = fd
             self.cupsWatchSource = source
+            self.watchLock.unlock()
             source.resume()
         }
     }
 
     private func stopWatchingCUPS() {
-        pendingRefresh?.cancel()
+        watchLock.lock()
+        let pending = pendingRefresh
+        let source = cupsWatchSource
         pendingRefresh = nil
-        cupsWatchSource?.cancel()
         cupsWatchSource = nil
+        cupsWatchFD = -1
+        watchLock.unlock()
+        pending?.cancel()
+        source?.cancel()
     }
 
     private func scheduleDebouncedRefresh() {
-        pendingRefresh?.cancel()
         let work = DispatchWorkItem { [weak self] in
             self?.refresh()
         }
+        watchLock.lock()
+        let old = pendingRefresh
         pendingRefresh = work
+        watchLock.unlock()
+        old?.cancel()
         queue.asyncAfter(deadline: .now() + 0.5, execute: work)
     }
 }

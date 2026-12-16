@@ -10,7 +10,7 @@ struct AccessibilityView: View {
 
     var source: PermissionGuideSource = .settings
     @ObservedObject private var guide = PermissionGuideController.shared
-    @FRState private var hostWindow: NSWindow?
+    @FRState private var hostWindowBox = WeakWindowBox()
 
     private var hasAccess: Bool {
         guide.grantedStates[.accessibility] ?? false
@@ -30,10 +30,10 @@ struct AccessibilityView: View {
             statusMessage: feedback?.message,
             statusTone: feedback?.tone ?? .neutral,
             onRevealApp: { guide.revealRunningAppInFinder() },
-            onOpen: { guide.startGuide(kind: .accessibility, source: source, hostWindow: hostWindow) },
+            onOpen: { guide.startGuide(kind: .accessibility, source: source, hostWindow: hostWindowBox.window) },
             onRecheck: { guide.refreshStatus(for: .accessibility, userInitiatedRecheck: true) }
         )
-        .background(PermissionHostWindowReader { hostWindow = $0 })
+        .background(PermissionHostWindowReader { hostWindowBox.window = $0 })
         .onAppear {
             guide.refreshStatus(for: .accessibility)
         }

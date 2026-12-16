@@ -528,5 +528,35 @@ struct TransferBatchIntegrationChecks {
         expect(OperationHistoryPresentation.transferSkippedMessage(skippedRec) == skippedRec.note,
                "全部跳过应通过专用跳过提示反馈")
         expect(undoCenter.current == priorUndo, "全部跳过不得覆盖旧撤销记录")
+
+        // 3. 验证两项间隙（currentIndex == nil）不误判为最后一项
+        var gapTask = TransferBatchTask(
+            id: UUID(),
+            mode: .copy,
+            destination: dst,
+            sourcePaths: [existingInDst.path, priorFile.path],
+            subject: "2 个项目",
+            createdAt: Date(),
+            phase: .running,
+            processedCount: 1,
+            totalCount: 2,
+            completedCount: 1,
+            failedCount: 0,
+            skippedCount: 0,
+            notStartedCount: 1,
+            currentIndex: nil,
+            currentSourcePath: nil,
+            itemResults: [],
+            undoableCount: 1,
+            fingerprintFailedCount: 0,
+            undoState: .available(count: 1),
+            cancelHint: nil,
+            errorMessage: nil,
+            operationRecordId: nil,
+            finishedAt: nil
+        )
+        expect(!gapTask.isLastItemRunning && gapTask.canRequestCancel, "两项间隙最后一项未开始时仍可取消")
+        gapTask.currentIndex = 1
+        expect(gapTask.isLastItemRunning && !gapTask.canRequestCancel, "最后一项实际开始后不可取消")
     }
 }

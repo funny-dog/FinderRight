@@ -30,8 +30,7 @@ final class PrintDialogModel: ObservableObject {
     init(
         files: [URL],
         printers: [PrinterInfo],
-        saved: PrintOptions = SharedConfig.shared.lastPrintOptions,
-        initialCapabilities: PrinterCapabilities? = nil
+        saved: PrintOptions = SharedConfig.shared.lastPrintOptions
     ) {
         self.files = files
         self.printers = printers
@@ -53,12 +52,7 @@ final class PrintDialogModel: ObservableObject {
         self.isClassifying = true
 
         classifyFilesAsync()
-        if let initialCapabilities, initialCapabilities.isDetected, !initialPrinterID.isEmpty {
-            self.capabilitiesCache[initialPrinterID] = initialCapabilities
-            applyCapabilities(initialCapabilities)
-        } else {
-            loadCapabilities(for: initialPrinterID)
-        }
+        loadCapabilities(for: initialPrinterID)
     }
 
     var selectedPrinter: PrinterInfo? {
@@ -456,12 +450,11 @@ final class PrintDialogController: NSObject, NSWindowDelegate {
     func show(
         files: [URL],
         printers: [PrinterInfo],
-        initialCapabilities: PrinterCapabilities? = nil,
         service: FinderRightService
     ) {
         window?.close()
 
-        let model = PrintDialogModel(files: files, printers: printers, initialCapabilities: initialCapabilities)
+        let model = PrintDialogModel(files: files, printers: printers)
         activeModel = model
 
         let panel = FRTransientPanel(

@@ -168,6 +168,11 @@ struct PermissionBlock: View {
     }
 }
 
+/// 弱引用持有宿主 `NSWindow`，避免 SwiftUI `@FRState` 强持有导致窗口关闭后形成引用环泄漏。
+final class WeakWindowBox {
+    weak var window: NSWindow?
+}
+
 /// 读取当前 SwiftUI 视图实际所在的 `NSWindow`，用于多屏定位临时引导卡及监听来源窗口关闭。
 struct PermissionHostWindowReader: NSViewRepresentable {
     let onResolve: (NSWindow?) -> Void
@@ -181,22 +186,30 @@ struct PermissionHostWindowReader: NSViewRepresentable {
     func updateNSView(_ nsView: NSView, context: Context) {
         if let probe = nsView as? HostWindowProbeView {
             probe.onResolve = onResolve
-            probe.notifyWindow()
+            probe.notifyWindowIfChanged()
         }
     }
 
     private final class HostWindowProbeView: NSView {
         var onResolve: ((NSWindow?) -> Void)?
+        private weak var lastWindow: NSWindow?
+        private var hasNotifiedInitial = false
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            notifyWindow()
+            notifyWindowIfChanged()
         }
 
-        func notifyWindow() {
+        func notifyWindowIfChanged() {
             let win = window
-            DispatchQueue.main.async { [onResolve] in
-                onResolve?(win)
+            if hasNotifiedInitial && win === lastWindow {
+                return
+            }
+            hasNotifiedInitial = true
+            lastWindow = win
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.onResolve?(self.window)
             }
         }
     }

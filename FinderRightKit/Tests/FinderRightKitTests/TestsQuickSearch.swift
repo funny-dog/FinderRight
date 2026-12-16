@@ -1540,6 +1540,20 @@ enum QuickSearchTests {
             try assertEqual(restored.index.search(query: "alpha-keep.txt").map(\.path), [keepFile.path])
             try assertEqual(restored.index.search(query: "beta-ws.txt").map(\.path), [wsFile.path])
             try assertTrue(restored.index.search(query: "gamma-ignored.txt").isEmpty, "原地裁剪后快照恢复不得复活已排除文件")
+
+            // rootDev == 0 时（如设备号探测退化为 0）深层子目录也必须正常装配进树
+            let deepUnderZeroDev = home.appendingPathComponent("ZeroDevSub/Level2", isDirectory: true)
+            try fm.createDirectory(at: deepUnderZeroDev, withIntermediateDirectories: true)
+            let zeroDevNeedle = deepUnderZeroDev.appendingPathComponent("zero-dev-deep.txt")
+            try Data("ok".utf8).write(to: zeroDevNeedle)
+            let zeroDevBuilt = FileSearchIndex.build(
+                roots: [home.path],
+                rootDevices: [0],
+                home: home.path,
+                includeHiddenDirectories: false,
+                concurrency: 2
+            )
+            try assertEqual(zeroDevBuilt?.search(query: "zero-dev-deep.txt").map(\.path), [zeroDevNeedle.path])
         }
     }
 }

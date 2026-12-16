@@ -1116,7 +1116,7 @@ public final class FileSearchIndex {
                         mtime: entry.modTime
                     )
                     if entry.isDirectory && !entry.isSymlink && !entry.isPackage,
-                       (entry.device == 0 || entry.device == rootDev) {
+                       (rootDev == 0 || entry.device == 0 || entry.device == rootDev) {
                         dirNodeMap[FileSearchIndexPolicy.joinPath(batch.dirPath, entry.name)] = childIdx
                     }
                 }

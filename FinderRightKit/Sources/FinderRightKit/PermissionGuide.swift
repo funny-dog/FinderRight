@@ -166,7 +166,10 @@ public struct PermissionGuideStateMachine: Equatable {
         guard var session = activeSession, session.id == sessionId else {
             return .ignored
         }
-        guard session.phase != .granted else {
+        if session.phase == .granted {
+            if !granted {
+                activeSession = nil
+            }
             return .ignored
         }
         guard granted else {

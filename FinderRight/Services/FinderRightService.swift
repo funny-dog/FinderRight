@@ -101,8 +101,8 @@ final class FinderRightService {
                 }
             }
         }
-        // 图片转换/缩放与哈希复制支持批量容错与逐项过滤，不因单项失效而拒绝整批
-        let skipsBatchPrecheck = (req.action == "convertImage" || req.action == "scaleImage" || req.action == "copyFileHash")
+        // 图片转换/缩放、哈希复制与打印支持批量容错与逐项过滤，不因单项失效而拒绝整批
+        let skipsBatchPrecheck = (req.action == "convertImage" || req.action == "scaleImage" || req.action == "copyFileHash" || req.action == "printFiles")
         if !skipsBatchPrecheck {
             let arrayKeys = ["items", "paths"]
             for key in arrayKeys {

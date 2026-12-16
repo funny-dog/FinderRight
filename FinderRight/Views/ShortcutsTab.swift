@@ -205,6 +205,17 @@ struct ShortcutsTab: View {
         .onDisappear {
             stopRecording()
         }
+        .onChange(of: SettingsPresentation.shared.isCompact) { compact in
+            if compact {
+                stopRecording()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
+            stopRecording()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willBeginSheetNotification)) { _ in
+            stopRecording()
+        }
         // 从系统设置授权后切回本 App 时刷新提示
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             hasAccessibility = AccessibilityChecker.check()

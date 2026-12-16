@@ -18,22 +18,42 @@ public enum ProcessRunner {
         public let status: Int32
         /// stderr 尾部（已去首尾空白）
         public let stderr: String
+        public let timedOut: Bool
+
+        public init(status: Int32, stderr: String, timedOut: Bool = false) {
+            self.status = status
+            self.stderr = stderr
+            self.timedOut = timedOut
+        }
+    }
+
+    public struct OutputResult {
+        public let status: Int32
+        public let stdout: String
+        public let stderr: String
+        public let timedOut: Bool
     }
 
     public static func run(executableURL: URL,
                            arguments: [String],
                            currentDirectoryURL: URL? = nil,
                            standardOutput: FileHandle? = nil,
+                           environment: [String: String]? = nil,
+                           timeout: TimeInterval? = nil,
                            stderrTailLimit: Int = defaultStderrTailLimit) throws -> Result {
         let proc = Process()
         proc.executableURL = executableURL
         proc.arguments = arguments
         if let currentDirectoryURL { proc.currentDirectoryURL = currentDirectoryURL }
+        if let environment { proc.environment = environment }
         proc.standardInput = FileHandle.nullDevice
         proc.standardOutput = standardOutput ?? FileHandle.nullDevice
         let errPipe = Pipe()
         proc.standardError = errPipe
         try proc.run()
+
+        let timer = TimeoutGuard(process: proc, timeout: timeout)
+        defer { timer.cancel() }
 
         // 边读边丢弃旧数据：availableData 阻塞到有数据，子进程关闭 stderr（退出）时返回空
         let reader = errPipe.fileHandleForReading
@@ -49,6 +69,94 @@ public enum ProcessRunner {
         proc.waitUntilExit()
 
         let text = String(decoding: tail, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        return Result(status: proc.terminationStatus, stderr: text)
+        return Result(status: proc.terminationStatus, stderr: text, timedOut: timer.didTimeout)
+    }
+
+    /// 同步执行短时子进程并采集 stdout（带可选超时与 SIGTERM→SIGKILL 升级）。
+    public static func runCapturingStdout(
+        executableURL: URL,
+        arguments: [String],
+        environment: [String: String]? = nil,
+        timeout: TimeInterval? = nil,
+        stdoutLimit: Int = 512 * 1024
+    ) throws -> OutputResult {
+        let proc = Process()
+        proc.executableURL = executableURL
+        proc.arguments = arguments
+        if let environment { proc.environment = environment }
+        proc.standardInput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        let outPipe = Pipe()
+        proc.standardOutput = outPipe
+        try proc.run()
+
+        let timer = TimeoutGuard(process: proc, timeout: timeout)
+        defer { timer.cancel() }
+
+        let reader = outPipe.fileHandleForReading
+        var output = Data()
+        while true {
+            let chunk = reader.availableData
+            if chunk.isEmpty { break }
+            if output.count < stdoutLimit {
+                let remaining = stdoutLimit - output.count
+                output.append(chunk.prefix(remaining))
+            }
+        }
+        proc.waitUntilExit()
+
+        return OutputResult(
+            status: proc.terminationStatus,
+            stdout: String(decoding: output, as: UTF8.self),
+            stderr: "",
+            timedOut: timer.didTimeout
+        )
+    }
+
+    private final class TimeoutGuard {
+        private let lock = NSLock()
+        private var timedOut = false
+        private var terminateItem: DispatchWorkItem?
+        private var killItem: DispatchWorkItem?
+
+        var didTimeout: Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return timedOut
+        }
+
+        init(process: Process, timeout: TimeInterval?) {
+            guard let timeout, timeout > 0 else { return }
+            let pid = process.processIdentifier
+            let killWork = DispatchWorkItem { [weak process] in
+                guard let process, process.isRunning else { return }
+                _ = kill(pid, SIGKILL)
+            }
+            let termWork = DispatchWorkItem { [weak self, weak process] in
+                guard let self, let process, process.isRunning else { return }
+                self.lock.lock()
+                self.timedOut = true
+                let pendingKill = self.killItem
+                self.lock.unlock()
+                process.terminate()
+                if let pendingKill {
+                    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.5, execute: pendingKill)
+                }
+            }
+            self.terminateItem = termWork
+            self.killItem = killWork
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout, execute: termWork)
+        }
+
+        func cancel() {
+            lock.lock()
+            let term = terminateItem
+            let kill = killItem
+            terminateItem = nil
+            killItem = nil
+            lock.unlock()
+            term?.cancel()
+            kill?.cancel()
+        }
     }
 }

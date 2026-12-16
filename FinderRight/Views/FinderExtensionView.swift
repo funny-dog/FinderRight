@@ -11,7 +11,7 @@ struct FinderExtensionView: View {
 
     var source: PermissionGuideSource = .settings
     @ObservedObject private var guide = PermissionGuideController.shared
-    @FRState private var hostWindow: NSWindow?
+    @FRState private var hostWindowBox = WeakWindowBox()
 
     private var enabled: Bool {
         guide.grantedStates[.finderExtension] ?? false
@@ -37,10 +37,10 @@ struct FinderExtensionView: View {
             statusMessage: feedback?.message,
             statusTone: feedback?.tone ?? .neutral,
             onRevealApp: nil,
-            onOpen: { guide.startGuide(kind: .finderExtension, source: source, hostWindow: hostWindow) },
+            onOpen: { guide.startGuide(kind: .finderExtension, source: source, hostWindow: hostWindowBox.window) },
             onRecheck: { guide.refreshStatus(for: .finderExtension, userInitiatedRecheck: true) }
         )
-        .background(PermissionHostWindowReader { hostWindow = $0 })
+        .background(PermissionHostWindowReader { hostWindowBox.window = $0 })
         .onAppear {
             guide.refreshStatus(for: .finderExtension)
         }

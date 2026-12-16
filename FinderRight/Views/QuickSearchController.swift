@@ -575,6 +575,8 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
             }
             if viewModel.layer != .search {
                 resetToSearchRoot(clearQuery: true)
+            } else if previewInteraction.isPreviewVisible {
+                closePreview(restoreSearchFocus: false)
             }
         }
 
@@ -584,7 +586,10 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
             } else {
                 if viewModel.layer != .search {
                     resetToSearchRoot(clearQuery: false)
+                } else if previewInteraction.isPreviewVisible {
+                    closePreview(restoreSearchFocus: false)
                 }
+                previewInteraction.didEditInput()
                 viewModel.query = initialPath
                 runSearch(for: initialPath, immediate: true)
             }

@@ -52,9 +52,10 @@ public struct ClipboardFileContent {
         return []
     }
 
-    /// 读取并校验单帧图片的像素尺寸（须在 `ImageTransformer.maxConversionPixels` 上限内）
-    public static func validatedImageDimensions(from source: CGImageSource) throws -> (width: Int, height: Int) {
-        guard CGImageSourceGetCount(source) == 1,
+    /// 读取并校验图片的像素尺寸（须在 `ImageTransformer.maxConversionPixels` 上限内）
+    public static func validatedImageDimensions(from source: CGImageSource, allowMultiFrame: Bool = false) throws -> (width: Int, height: Int) {
+        let count = CGImageSourceGetCount(source)
+        guard (allowMultiFrame ? count >= 1 : count == 1),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = properties[kCGImagePropertyPixelWidth] as? Int,
               let height = properties[kCGImagePropertyPixelHeight] as? Int else {
@@ -72,8 +73,8 @@ public struct ClipboardFileContent {
     }
 
     /// 将图片源按 EXIF 方向归一化并编码为 PNG 数据及最终像素宽高
-    public static func normalizedPNG(from source: CGImageSource) throws -> (data: Data, width: Int, height: Int) {
-        let (width, height) = try validatedImageDimensions(from: source)
+    public static func normalizedPNG(from source: CGImageSource, allowMultiFrame: Bool = false) throws -> (data: Data, width: Int, height: Int) {
+        let (width, height) = try validatedImageDimensions(from: source, allowMultiFrame: allowMultiFrame)
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,

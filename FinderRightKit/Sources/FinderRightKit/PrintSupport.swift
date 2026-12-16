@@ -31,12 +31,12 @@ public enum PrintPaperSize: String, Codable, CaseIterable, Identifiable {
     case photo5x7 = "5x7"
 
     /// 无法探测打印机能力时的默认可选纸张列表（不含 `.auto`）
-    public static let fallbackSelectableSizes: [PrintPaperSize] = [
+    fileprivate static let fallbackSelectableSizes: [PrintPaperSize] = [
         .a4, .a3, .a5, .b5, .letter, .legal
     ]
 
     /// 全部具体纸张的固定展示顺序（不含 `.auto`）
-    public static let concreteSizes: [PrintPaperSize] = [
+    fileprivate static let concreteSizes: [PrintPaperSize] = [
         .a4, .a3, .a5, .b5, .letter, .legal, .photo4x6, .photo5x7
     ]
 
@@ -492,29 +492,36 @@ public enum PrintSupport {
         }
     }
 
+    private static func isExcludedByExtension(_ url: URL) -> Bool {
+        let ext = url.pathExtension.lowercased()
+        if nonPrintableExtensions.contains(ext) { return true }
+        if !ext.isEmpty, let type = UTType(filenameExtension: ext), type.conforms(to: .application) {
+            return true
+        }
+        return false
+    }
+
+    private static func isDirectoryPackage(_ url: URL) -> Bool {
+        (try? url.resourceValues(forKeys: [.isPackageKey]).isPackage) ?? false
+    }
+
     /// 菜单展示阶段的快速可打印判定：不读文件内容，仅依据文件类型与扩展名。
     /// 普通文件与文档包（如 `.pages`、`.rtfd`）返回 true；普通文件夹与应用/镜像包返回 false。
     public static func isPrintableForMenu(_ url: URL) -> Bool {
-        let ext = url.pathExtension.lowercased()
-        if nonPrintableExtensions.contains(ext) { return false }
-        if !ext.isEmpty, let type = UTType(filenameExtension: ext), type.conforms(to: .application) {
-            return false
-        }
+        if isExcludedByExtension(url) { return false }
 
         let fm = FileManager.default
         if let attrs = try? fm.attributesOfItem(atPath: url.path),
            let fileType = attrs[.type] as? FileAttributeType {
             if fileType == .typeDirectory {
-                let isPackage = (try? url.resourceValues(forKeys: [.isPackageKey]).isPackage) ?? false
-                return isPackage
+                return isDirectoryPackage(url)
             }
             if fileType == .typeSymbolicLink {
                 let resolved = url.resolvingSymlinksInPath()
                 if resolved.path != url.path,
                    let targetAttrs = try? fm.attributesOfItem(atPath: resolved.path),
                    (targetAttrs[.type] as? FileAttributeType) == .typeDirectory {
-                    let isPackage = (try? resolved.resourceValues(forKeys: [.isPackageKey]).isPackage) ?? false
-                    return isPackage
+                    return isDirectoryPackage(resolved)
                 }
             }
             return true
@@ -528,21 +535,10 @@ public enum PrintSupport {
         let fm = FileManager.default
         guard fm.fileExists(atPath: url.path) else { return false }
         let resolved = url.resolvingSymlinksInPath()
-        guard fm.fileExists(atPath: resolved.path) else { return false }
-
-        let ext = resolved.pathExtension.lowercased()
-        if nonPrintableExtensions.contains(ext) { return false }
-        if !ext.isEmpty, let type = UTType(filenameExtension: ext), type.conforms(to: .application) {
-            return false
-        }
-
         var isDir: ObjCBool = false
         guard fm.fileExists(atPath: resolved.path, isDirectory: &isDir) else { return false }
-        if isDir.boolValue {
-            let isPackage = (try? resolved.resourceValues(forKeys: [.isPackageKey]).isPackage) ?? false
-            return isPackage
-        }
-        return true
+        if isExcludedByExtension(resolved) { return false }
+        return isDir.boolValue ? isDirectoryPackage(resolved) : true
     }
 
     /// 判定在「打印设置弹窗」模式下单个文件的派发路径
@@ -574,9 +570,59 @@ public enum PrintSupport {
                 return .convertImageToPNG
             }
         }
-        if FileContentReader.isEligible(url: resolved, maxBytes: maxTextRenderBytes) {
+        if isPrintableTextFile(resolved, fileExtension: ext) {
             return .renderTextToPDF
         }
         return .defaultApp
+    }
+
+    /// 仅读取文件头部最多 8KB 校验是否为纯文本（防止 .zip/.mp3/.sqlite 等 ≤10MB 二进制误走文本渲染）。
+    private static func isPrintableTextFile(_ url: URL, fileExtension ext: String) -> Bool {
+        guard FileContentReader.isEligible(url: url, maxBytes: maxTextRenderBytes) else {
+            return false
+        }
+        guard let handle = try? FileHandle(forReadingFrom: url) else {
+            return false
+        }
+        defer { try? handle.close() }
+        let sample = (try? handle.read(upToCount: 8192)) ?? Data()
+        if sample.isEmpty {
+            return true
+        }
+        if sample.starts(with: [0xFE, 0xFF]) || sample.starts(with: [0xFF, 0xFE]) {
+            let evenLength = sample.count - (sample.count % 2)
+            guard evenLength >= 2,
+                  let text = String(data: sample.prefix(evenLength), encoding: .utf16),
+                  !text.contains("\0") else {
+                return false
+            }
+            return true
+        }
+        if sample.contains(0) {
+            return false
+        }
+        if !ext.isEmpty, let type = UTType(filenameExtension: ext),
+           type.conforms(to: .text) || type.conforms(to: .sourceCode) {
+            return true
+        }
+        // 未知或无扩展名：裁掉 8KB 边界可能被截断的最后一个 UTF-8 多字节序列后再做严格 UTF-8 校验
+        var trimmed = sample
+        if sample.count == 8192 {
+            var dropped = 0
+            while let last = trimmed.last, (last & 0xC0) == 0x80, dropped < 3 {
+                trimmed.removeLast()
+                dropped += 1
+            }
+            if let last = trimmed.last, (last & 0x80) != 0 {
+                trimmed.removeLast()
+            }
+        }
+        guard let text = String(data: trimmed, encoding: .utf8) else {
+            return false
+        }
+        return !text.unicodeScalars.contains { scalar in
+            let v = scalar.value
+            return (v < 0x20 && v != 0x09 && v != 0x0A && v != 0x0D && v != 0x0C) || v == 0x7F
+        }
     }
 }

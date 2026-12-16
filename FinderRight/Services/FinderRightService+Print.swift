@@ -8,33 +8,40 @@ import FinderRightKit
 
 private func L(_ key: String) -> String { NSLocalizedString(key, comment: "print") }
 
+private enum PrintPreparationError: Error {
+    case binaryFallback
+}
+
 /// 为 CUPS `lpr` 准备临时渲染文件（HEIC/WebP 转 PNG、纯文本转多页 UTF-8 PDF）。
 enum PrintDocumentPreparer {
 
-    /// 用 ImageIO 把 HEIC / WebP / BMP 等图片转为临时 PNG，保留原尺寸。
+    /// 用 ImageIO 把 HEIC / WebP / BMP 等图片按 EXIF 方向归一化为临时 PNG（含 40M 像素保护）。
     static func convertImageToTemporaryPNG(sourceURL: URL, in scratchDir: URL) throws -> URL {
-        guard let source = CGImageSourceCreateWithURL(sourceURL as CFURL, nil),
-              let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+        guard let source = CGImageSourceCreateWithURL(
+            sourceURL as CFURL,
+            [kCGImageSourceShouldCache: false] as CFDictionary
+        ) else {
             throw NSError(domain: "com.finderright.print", code: 1,
                           userInfo: [NSLocalizedDescriptionKey: L("无法读取图片内容")])
         }
+        let pngData = try ClipboardFileContent.normalizedPNG(from: source, allowMultiFrame: true).data
         let outputURL = scratchDir.appendingPathComponent("\(UUID().uuidString).png")
-        guard let dest = CGImageDestinationCreateWithURL(outputURL as CFURL, UTType.png.identifier as CFString, 1, nil) else {
-            throw NSError(domain: "com.finderright.print", code: 2,
-                          userInfo: [NSLocalizedDescriptionKey: L("无法创建临时打印文件")])
-        }
-        CGImageDestinationAddImage(dest, cgImage, nil)
-        guard CGImageDestinationFinalize(dest) else {
-            throw NSError(domain: "com.finderright.print", code: 3,
-                          userInfo: [NSLocalizedDescriptionKey: L("无法生成临时打印图片")])
-        }
+        try pngData.write(to: outputURL, options: .atomic)
         return outputURL
     }
 
     /// 读取纯文本并按指定纸张尺寸渲染为支持中英文的临时多页 PDF，避免 `lpr` 直接打印中文纯文本乱码。
     static func renderTextToTemporaryPDF(sourceURL: URL, pageSize: CGSize, in scratchDir: URL) throws -> URL {
-        let data = try Data(contentsOf: sourceURL)
-        let text = decodeText(from: data)
+        let text: String
+        switch FileContentReader.readText(from: sourceURL, maxBytes: PrintSupport.maxTextRenderBytes) {
+        case .success(let content):
+            text = content
+        case .binaryFile:
+            throw PrintPreparationError.binaryFallback
+        case .notRegularFile, .fileTooLarge, .readFailed:
+            throw NSError(domain: "com.finderright.print", code: 5,
+                          userInfo: [NSLocalizedDescriptionKey: L("无法读取文本内容")])
+        }
 
         let outputURL = scratchDir.appendingPathComponent("\(UUID().uuidString).pdf")
         var mediaBox = CGRect(origin: .zero, size: pageSize)
@@ -86,23 +93,6 @@ enum PrintDocumentPreparer {
         pdfContext.closePDF()
         return outputURL
     }
-
-    private static func decodeText(from data: Data) -> String {
-        if let utf8 = String(data: data, encoding: .utf8) {
-            return utf8
-        }
-        var converted: NSString?
-        let encoding = NSString.stringEncoding(
-            for: data,
-            encodingOptions: nil,
-            convertedString: &converted,
-            usedLossyConversion: nil
-        )
-        if encoding != 0, let converted {
-            return converted as String
-        }
-        return String(decoding: data, as: UTF8.self)
-    }
 }
 
 // MARK: - 打印
@@ -141,19 +131,10 @@ extension FinderRightService {
             return IPCResponse(id: req.id, success: true, message: "ok")
 
         case .dialog:
-            let saved = SharedConfig.shared.lastPrintOptions
-            let initialPrinterID: String
-            if let savedID = saved.printerID, printers.contains(where: { $0.id == savedID }) {
-                initialPrinterID = savedID
-            } else {
-                initialPrinterID = printers.first(where: \.isDefault)?.id ?? printers.first?.id ?? ""
-            }
-            let initialCapabilities = PrinterService.queryCapabilities(for: initialPrinterID, timeout: 0.5)
             DispatchQueue.main.async {
                 PrintDialogController.shared.show(
                     files: printableURLs,
                     printers: printers,
-                    initialCapabilities: initialCapabilities,
                     service: self
                 )
             }
@@ -272,6 +253,8 @@ extension FinderRightService {
                     defer { try? FileManager.default.removeItem(at: tempPDF) }
                     try submitToLPR(fileURL: tempPDF, options: options, capabilities: capabilities, fitToPage: false)
                     sentViaCUPS += 1
+                } catch PrintPreparationError.binaryFallback {
+                    defaultAppURLs.append(url)
                 } catch {
                     failures.append((name, error.localizedDescription))
                 }
@@ -318,7 +301,15 @@ extension FinderRightService {
         fitToPage: Bool
     ) throws {
         let args = options.lprArguments(for: fileURL.path, fitToPage: fitToPage, capabilities: capabilities)
-        let result = try ProcessRunner.run(executableURL: URL(fileURLWithPath: "/usr/bin/lpr"), arguments: args)
+        let result = try ProcessRunner.run(
+            executableURL: URL(fileURLWithPath: "/usr/bin/lpr"),
+            arguments: args,
+            timeout: 30
+        )
+        if result.timedOut {
+            throw NSError(domain: "com.finderright.print", code: -1,
+                          userInfo: [NSLocalizedDescriptionKey: L("打印命令响应超时")])
+        }
         guard result.status == 0 else {
             let detail = OperationRecord.summary(of: result.stderr)
                 ?? String(format: L("打印命令失败（退出码 %d）"), result.status)
@@ -347,18 +338,42 @@ extension FinderRightService {
         let lock = NSLock()
         var sent = 0
         var failures: [(name: String, reason: String)] = []
+        var pendingNames: [String: Int] = [:]
         let group = DispatchGroup()
+
+        func trackPending(_ names: [String]) {
+            lock.lock()
+            for name in names {
+                pendingNames[name, default: 0] += 1
+            }
+            lock.unlock()
+        }
+
+        func finishPending(_ names: [String]) {
+            for name in names {
+                if let count = pendingNames[name] {
+                    if count <= 1 {
+                        pendingNames.removeValue(forKey: name)
+                    } else {
+                        pendingNames[name] = count - 1
+                    }
+                }
+            }
+        }
 
         for appURL in orderedApps {
             guard let batch = groups[appURL], !batch.isEmpty else { continue }
+            let batchNames = batch.map(\.lastPathComponent)
+            trackPending(batchNames)
             group.enter()
             let config = NSWorkspace.OpenConfiguration()
             config.isForPrinting = true
             NSWorkspace.shared.open(batch, withApplicationAt: appURL, configuration: config) { _, error in
                 lock.lock()
+                finishPending(batchNames)
                 if let error {
-                    for url in batch {
-                        failures.append((url.lastPathComponent, error.localizedDescription))
+                    for name in batchNames {
+                        failures.append((name, error.localizedDescription))
                     }
                 } else {
                     sent += batch.count
@@ -369,13 +384,16 @@ extension FinderRightService {
         }
 
         for url in unmapped {
+            let name = url.lastPathComponent
+            trackPending([name])
             group.enter()
             let config = NSWorkspace.OpenConfiguration()
             config.isForPrinting = true
             NSWorkspace.shared.open(url, configuration: config) { _, error in
                 lock.lock()
+                finishPending([name])
                 if let error {
-                    failures.append((url.lastPathComponent, error.localizedDescription))
+                    failures.append((name, error.localizedDescription))
                 } else {
                     sent += 1
                 }
@@ -384,7 +402,18 @@ extension FinderRightService {
             }
         }
 
-        _ = group.wait(timeout: .now() + 15)
+        let waitResult = group.wait(timeout: .now() + 15)
+        lock.lock()
+        defer { lock.unlock() }
+        if waitResult == .timedOut, !pendingNames.isEmpty {
+            let timeoutReason = L("默认应用响应超时")
+            for (name, count) in pendingNames.sorted(by: { $0.key < $1.key }) {
+                for _ in 0..<count {
+                    failures.append((name, timeoutReason))
+                }
+            }
+            pendingNames.removeAll()
+        }
         return (sent, failures)
     }
 
