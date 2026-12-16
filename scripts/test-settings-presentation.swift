@@ -131,6 +131,21 @@ enum SettingsPresentationTests {
                      "动画中途关窗解绑后不得重新挂回 frameAutosaveName")
         detachWindow.close()
 
+        // 模式切换时应清除旧布局里的键盘焦点，避免隐藏层残留编辑态
+        let focusSuite = "FinderRight.SettingsPresentationFocusTests.\(UUID().uuidString)"
+        let focusDefaults = UserDefaults(suiteName: focusSuite)!
+        defer { focusDefaults.removePersistentDomain(forName: focusSuite) }
+        let focusWindow = StubRestoredSettingsWindow(restoredFrame: full)
+        let focusField = NSTextField(frame: NSRect(x: 0, y: 0, width: 120, height: 24))
+        focusWindow.contentView?.addSubview(focusField)
+        let focusPresentation = SettingsPresentation(defaults: focusDefaults)
+        focusPresentation.attach(to: focusWindow)
+        precondition(focusWindow.makeFirstResponder(focusField))
+        precondition(focusWindow.firstResponder !== focusWindow)
+        focusPresentation.toggle(reduceMotion: true)
+        precondition(focusWindow.firstResponder === focusWindow, "切换模式时应释放旧布局的键盘焦点")
+        focusWindow.close()
+
         window.close()
         print("PASS: 简洁模式固定尺寸、可移动、旧尺寸恢复、完整模式缩放、屏幕边界与模式持久化")
     }

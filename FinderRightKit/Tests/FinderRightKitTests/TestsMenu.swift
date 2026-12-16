@@ -8,6 +8,37 @@ import ImageIO
 // 复制路径、菜单与常用目录
 enum MenuTests {
     static func run() {
+        runTest("菜单设置：每个常规功能恰好属于一个分组") {
+            let ids = MenuSettingsGroup.allCases.flatMap(\.features).map(\.id)
+            try assertEqual(ids.sorted(), MenuFeatureCatalog.regular.map(\.id).sorted())
+        }
+
+        runTest("菜单设置：排序只移动开启项，保留关闭项位置且可还原") {
+            let order = ["x", "a", "y", "b", "c", "z"]
+            let enabled: Set<String> = ["a", "b", "c"]
+            let moved = MenuFeatureCatalog.movingEnabledItem("a", to: "c", in: order, enabled: enabled)
+            try assertEqual(moved, ["x", "b", "y", "c", "a", "z"])
+            try assertEqual(MenuFeatureCatalog.movingEnabledItem("a", to: "b", in: moved ?? [], enabled: enabled), order)
+            for id in ["a", "x", "unknown"] {
+                try assertEqual(MenuFeatureCatalog.movingEnabledItem(id, to: "a", in: order, enabled: enabled), nil)
+            }
+        }
+
+        runTest("菜单设置：示例按场景、打印机和用户顺序过滤，排除开发者工具") {
+            typealias C = MenuFeatureCatalog
+            let order = [C.print, C.copyFileContent, C.copyPath, C.imageTools, C.batchRename, C.decompress,
+                         C.newFile, C.goToDirectory, C.copyDirectoryTree, C.cut]
+            func ids(_ scene: MenuPreviewScene, printer: Bool = false) -> [String] {
+                scene.nodes(enabled: Set(order.dropLast()), order: order, hasPrinter: printer).map(\.id)
+            }
+            try assertEqual(ids(.text), [C.copyFileContent, C.copyPath])
+            try assertEqual(ids(.image, printer: true), [C.print, C.copyPath, C.imageTools])
+            try assertEqual(ids(.folder), [C.copyPath])
+            try assertEqual(ids(.multiple), [C.copyPath, C.batchRename, C.decompress])
+            try assertEqual(ids(.empty), [C.newFile, C.goToDirectory])
+            try assertEqual(MenuPreviewScene.text.nodes(enabled: [], order: order, hasPrinter: true), [])
+        }
+
         // MARK: - 复制路径格式
 
         runTest("PathFormatter 各格式输出") {

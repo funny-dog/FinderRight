@@ -710,6 +710,25 @@ struct FRThemeSwatches: View {
     }
 }
 
+struct MenuIconStyleRow: View {
+    @Binding var style: MenuIconStyle
+    var compact = false
+
+    var body: some View {
+        FRRow(title: Text("右键菜单图标")) {
+            HStack(spacing: 8) {
+                MenuIconPreview(style: style, maxCount: compact ? 1 : 3)
+                FRPicker(label: "右键菜单图标", titleKey: style.titleKey, selection: $style) {
+                    ForEach(MenuIconStyle.allCases) { item in
+                        Text(LocalizedStringKey(item.titleKey)).tag(item)
+                    }
+                }
+                .controlSize(.small)
+            }
+        }
+    }
+}
+
 /// 右键菜单图标风格实时预览（展示具有代表性的功能图标样式）
 struct MenuIconPreview: View {
     let style: MenuIconStyle
@@ -741,7 +760,7 @@ struct MenuIconPreview: View {
                 }
             } else {
                 ForEach(sampleFeatures) { feature in
-                    sampleIcon(feature)
+                    MenuFeatureIcon(feature: feature, style: style)
                         .help(Text(LocalizedStringKey(feature.nameKey)))
                 }
             }
@@ -751,9 +770,13 @@ struct MenuIconPreview: View {
         .accessibilityLabel(Text(LocalizedStringKey("右键菜单预览")))
         .animation(.easeInOut(duration: 0.18), value: style)
     }
+}
 
-    @ViewBuilder
-    private func sampleIcon(_ feature: MenuFeature) -> some View {
+struct MenuFeatureIcon: View {
+    let feature: MenuFeature
+    let style: MenuIconStyle
+
+    var body: some View {
         switch style {
         case .tile:
             ZStack {

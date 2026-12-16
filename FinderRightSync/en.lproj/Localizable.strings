@@ -122,3 +122,5 @@
 "无法打开代码行数统计" = "Unable to open Count Lines of Code";
 "复制适应性链接" = "Copy Adaptive Link";
 "复制适应性链接失败" = "Failed to copy adaptive link";
+"打印" = "Print";
+"打印失败" = "Print failed";

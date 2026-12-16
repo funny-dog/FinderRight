@@ -10,14 +10,16 @@ struct CompactSettingsView: View {
     let onOpenChangelog: () -> Void
 
     @FRState private var isExtensionEnabled: Bool = FinderExtensionChecker.fastCheck
-    @FRState private var menuIconStyle: MenuIconStyle = SharedConfig.shared.menuIconStyle
+    @Binding private var menuIconStyle: MenuIconStyle
 
     init(
+        menuIconStyle: Binding<MenuIconStyle>,
         isActive: Bool = true,
         hasUnreadChangelog: Bool = false,
         onOpenPermissions: @escaping () -> Void,
         onOpenChangelog: @escaping () -> Void = {}
     ) {
+        self._menuIconStyle = menuIconStyle
         self.isActive = isActive
         self.hasUnreadChangelog = hasUnreadChangelog
         self.onOpenPermissions = onOpenPermissions
@@ -51,14 +53,13 @@ struct CompactSettingsView: View {
 
     private func refreshState() {
         FinderExtensionChecker.checkAsync { isExtensionEnabled = $0 }
-        menuIconStyle = SharedConfig.shared.menuIconStyle
     }
 
     private var settingsCard: some View {
         FRCard {
             appearanceRow
             FRDivider()
-            menuIconRow
+            MenuIconStyleRow(style: $menuIconStyle, compact: true)
             FRDivider()
             LaunchAtLoginControl(embedInCard: false)
         }
@@ -68,27 +69,6 @@ struct CompactSettingsView: View {
         FRRow(title: Text("深色模式")) {
             FRAppearancePicker()
                 .controlSize(.small)
-        }
-    }
-
-    private var menuIconRow: some View {
-        FRRow(title: Text("右键菜单图标")) {
-            HStack(spacing: 8) {
-                MenuIconPreview(style: menuIconStyle, maxCount: 1)
-
-                FRPicker(label: "右键菜单图标", titleKey: menuIconStyle.titleKey, selection: Binding(
-                    get: { menuIconStyle },
-                    set: { newValue in
-                        menuIconStyle = newValue
-                        SharedConfig.shared.menuIconStyle = newValue
-                    }
-                )) {
-                    ForEach(MenuIconStyle.allCases) { style in
-                        Text(LocalizedStringKey(style.titleKey)).tag(style)
-                    }
-                }
-                .controlSize(.small)
-            }
         }
     }
 

@@ -516,6 +516,21 @@ extension FinderSync {
         }
     }
 
+    @objc func printFiles(_ sender: NSMenuItem) {
+        let urls = currentContext().selectedItems
+        guard !urls.isEmpty else { return }
+        let paths = urls.map(\.path)
+        logToFile("printFiles ipc (async) → count=\(paths.count)")
+        IPCClient.shared.callAsync(action: "printFiles", payload: [
+            "items": .stringArray(paths)
+        ]) { r in
+            logToFile("printFiles ipc result: success=\(r.success) msg=\(r.message ?? "")")
+            if !r.success {
+                ClipboardToast.show(message: r.message ?? NSLocalizedString("打印失败", comment: ""), style: .failure)
+            }
+        }
+    }
+
     @objc func copyFilePermissions(_ sender: NSMenuItem) {
         guard let url = permissionsTarget ?? currentContext().selectedItems.first ?? currentContext().directory else { return }
         guard let perm = FilePermissions.permissions(at: url.path) else { return }

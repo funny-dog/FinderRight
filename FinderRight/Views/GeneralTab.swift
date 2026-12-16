@@ -10,7 +10,6 @@ struct GeneralTab: View {
     @AppStorage("showDockIcon") private var showDockIcon = false
     @AppStorage(ServiceShortcutSync.showsServicesMenuKey) private var showServicesMenu = ServiceShortcutSync.defaultShowsServicesMenu
     @FRState private var servicesMenuNeedsRestart = ServiceShortcutSync.finderNeedsRelaunch
-    @FRState private var menuIconStyle: MenuIconStyle = SharedConfig.shared.menuIconStyle
     @FRState private var appLanguage: String = SharedConfig.shared.appLanguage
     @AppStorage(FRThemeID.storageKey) private var themeRaw = FRThemeID.midnight.rawValue
 
@@ -21,12 +20,10 @@ struct GeneralTab: View {
             systemEntrySection
         }
         .onAppear {
-            menuIconStyle = SharedConfig.shared.menuIconStyle
             appLanguage = SharedConfig.shared.appLanguage
             servicesMenuNeedsRestart = ServiceShortcutSync.finderNeedsRelaunch
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            menuIconStyle = SharedConfig.shared.menuIconStyle
             appLanguage = SharedConfig.shared.appLanguage
             servicesMenuNeedsRestart = ServiceShortcutSync.finderNeedsRelaunch
         }
@@ -85,26 +82,6 @@ struct GeneralTab: View {
                             ("en", "English"),
                         ]
                     )
-                }
-
-                FRDivider()
-
-                FRRow(title: Text("右键菜单图标")) {
-                    HStack(spacing: 12) {
-                        MenuIconPreview(style: menuIconStyle)
-
-                        FRPicker(label: "右键菜单图标", titleKey: menuIconStyle.titleKey, selection: Binding(
-                            get: { menuIconStyle },
-                            set: { newValue in
-                                menuIconStyle = newValue
-                                SharedConfig.shared.menuIconStyle = newValue
-                            }
-                        )) {
-                            ForEach(MenuIconStyle.allCases) { style in
-                                Text(LocalizedStringKey(style.titleKey)).tag(style)
-                            }
-                        }
-                    }
                 }
             }
         }

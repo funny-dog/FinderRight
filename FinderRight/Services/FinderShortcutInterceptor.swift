@@ -127,8 +127,11 @@ final class FinderShortcutInterceptor {
         for (actionId, shortcut) in SharedConfig.shared.shortcuts where Self.canHandle(actionId) {
             let featureId = actionId.replacingOccurrences(of: "shortcut.", with: "feature.")
             if (MenuFeatureCatalog.developerFeatureIds.contains(featureId)
-                || featureId == MenuFeatureCatalog.copyAdaptiveLink),
+                || featureId == MenuFeatureCatalog.copyAdaptiveLink
+                || featureId == MenuFeatureCatalog.print),
                !SharedConfig.shared.isActionEnabled(featureId) { continue }
+            if actionId == FinderKeyTakeover.printActionId,
+               !SharedConfig.shared.hasAvailablePrinters { continue }
             if actionId == FinderKeyTakeover.goToDirectoryActionId,
                GlobalDirectoryShortcut.shared.isEnabled { continue }
             newChords[actionId] = Self.chord(for: shortcut)
@@ -305,6 +308,11 @@ final class FinderShortcutInterceptor {
                     // 默认不在「服务」菜单显示 FinderRight 时，通过访达「编辑 → 拷贝」读取当前选中项，
                     // 让开启「复制适应性链接」后的 ⌃H 无需开启服务菜单也能直接生效。
                     if !isRepeat { workQueue.async { self.performCopyAdaptiveLink() } }
+                } else if actionId == FinderKeyTakeover.printActionId,
+                          isFinderEditItemEnabled(Self.copyItem) {
+                    // 默认不在「服务」菜单显示 FinderRight 时，临时通过「编辑 → 拷贝」读取选中项后立即还原剪贴板，
+                    // 让 ⌘P 无需开启服务菜单也能直接触发 FinderRight 打印（含打印设置弹窗）。
+                    if !isRepeat { workQueue.async { self.performPrintFiles() } }
                 } else {
                     ServicesProvider.trace("takeover action: \(actionId) 服务不可用，交还访达")
                     return Unmanaged.passUnretained(event)
@@ -395,6 +403,82 @@ final class FinderShortcutInterceptor {
                 ClipboardToast.show(message: message, style: .failure)
             }
         }
+    }
+
+    private func performPrintFiles() {
+        guard locked({ finderIsFrontmost }) else { return }
+        SharedConfig.shared.reload()
+        guard SharedConfig.shared.isActionEnabled(MenuFeatureCatalog.print),
+              SharedConfig.shared.hasAvailablePrinters else { return }
+
+        // 抑制剪贴板历史轮询，并在读取选中文件后立即恢复原有剪贴板与剪切镜像状态
+        ClipboardHistoryService.shared.beginInternalPasteboardSuppression()
+        defer {
+            ClipboardHistoryService.shared.endInternalPasteboardSuppression(syncChangeCount: true)
+        }
+
+        let pasteboard = NSPasteboard.general
+        let savedItems = snapshotPasteboard(pasteboard)
+        let wasCutMirror = isPasteboardCutMirror()
+        let before = pasteboard.changeCount
+        guard pressFinderEditItem(Self.copyItem) else {
+            ServicesProvider.trace("takeover print: 拷贝不可用")
+            return
+        }
+        guard waitForPasteboardChange(from: before) else {
+            ServicesProvider.trace("takeover print: 剪贴板未变化")
+            return
+        }
+        let urls = (pasteboard.readObjects(forClasses: [NSURL.self],
+                                           options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
+        restorePasteboard(savedItems, to: pasteboard)
+        if wasCutMirror {
+            locked { mirror.record(changeCount: pasteboard.changeCount) }
+        }
+
+        let printable = urls.filter { PrintSupport.isPrintableOnDisk($0) }
+        guard !printable.isEmpty else {
+            ServicesProvider.trace("takeover print: 选中项无可打印文件")
+            DispatchQueue.main.async { NSSound.beep() }
+            return
+        }
+
+        let response = service.handle(IPCRequest(
+            id: UUID().uuidString,
+            action: "printFiles",
+            payload: ["items": .stringArray(printable.map(\.path))]))
+        ServicesProvider.trace("takeover print: items=\(printable.count) success=\(response.success)")
+        if !response.success {
+            let message = response.message ?? NSLocalizedString("打印失败", comment: "print")
+            DispatchQueue.main.async {
+                ClipboardToast.show(message: message, style: .failure)
+            }
+        }
+    }
+
+    private func snapshotPasteboard(_ pasteboard: NSPasteboard) -> [[NSPasteboard.PasteboardType: Data]] {
+        (pasteboard.pasteboardItems ?? []).compactMap { item in
+            var dict: [NSPasteboard.PasteboardType: Data] = [:]
+            for type in item.types {
+                if let data = item.data(forType: type) {
+                    dict[type] = data
+                }
+            }
+            return dict.isEmpty ? nil : dict
+        }
+    }
+
+    private func restorePasteboard(_ snapshot: [[NSPasteboard.PasteboardType: Data]], to pasteboard: NSPasteboard) {
+        pasteboard.clearContents()
+        guard !snapshot.isEmpty else { return }
+        let items: [NSPasteboardItem] = snapshot.map { dict in
+            let item = NSPasteboardItem()
+            for (type, data) in dict {
+                item.setData(data, forType: type)
+            }
+            return item
+        }
+        pasteboard.writeObjects(items)
     }
 
     private func performPaste() {

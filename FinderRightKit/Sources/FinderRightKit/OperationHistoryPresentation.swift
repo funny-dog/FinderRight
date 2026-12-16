@@ -51,6 +51,7 @@ public enum OperationHistoryPresentation {
         case .scaleImage: return L("图片处理")
         case .rename: return L("批量重命名")
         case .customCommand: return L("自定义命令")
+        case .print: return L("打印文件")
         }
     }
 
@@ -68,6 +69,7 @@ public enum OperationHistoryPresentation {
         case .convertImage, .scaleImage: return "photo.on.rectangle.angled"
         case .rename: return "pencil"
         case .customCommand: return "terminal"
+        case .print: return "printer"
         }
     }
 

@@ -246,12 +246,14 @@ enum ShortcutTests {
             let sftCmdG = ActionShortcut(key: "g", modifiers: cmd | shift)
             let sftCmd5 = ActionShortcut(key: "5", modifiers: cmd | shift)
             let cmdZ = ActionShortcut(key: "z", modifiers: cmd)
+            let cmdP = ActionShortcut(key: "p", modifiers: cmd)
             let all = ["shortcut.cut": cmdX, "shortcut.paste": cmdV, "shortcut.copyPath": optCmdC,
-                       T.copyAdaptiveLinkActionId: ctlH,
+                       T.copyAdaptiveLinkActionId: ctlH, T.printActionId: cmdP,
                        "shortcut.toggleHidden": sftCmdDot, "shortcut.undo": cmdZ, "shortcut.goToDirectory": sftCmdG,
                        T.screenshotActionId: sftCmd5]
             try assertEqual(T.defaultShortcuts, all, "默认值与访达原生一致")
             try assertEqual(T.defaultShortcuts[T.copyAdaptiveLinkActionId], ctlH, "适应性链接默认 ⌃H")
+            try assertEqual(T.defaultShortcuts[T.printActionId], cmdP, "打印默认 ⌘P")
             try assertEqual(T.defaultShortcuts[T.goToDirectoryActionId], sftCmdG, "打开路径默认 ⇧⌘G")
             try assertEqual(T.defaultShortcuts[T.screenshotActionId], sftCmd5, "截图默认 ⇧⌘5")
             try assertEqual(T.defaultsToApply(current: [:], alreadyApplied: []), all, "全新安装")
@@ -259,18 +261,18 @@ enum ShortcutTests {
                 "shortcut.cut": ActionShortcut(key: "c", modifiers: ctl),
                 "shortcut.paste": ActionShortcut(key: "v", modifiers: ctl),
                 "shortcut.copyPath": ActionShortcut(key: "p", modifiers: cmd | ctl),
-            ], alreadyApplied: []).keys.sorted(), ["shortcut.copyAdaptiveLink", "shortcut.goToDirectory", "shortcut.screenshot", "shortcut.toggleHidden", "shortcut.undo"], "用户设置过的行一律保留")
+            ], alreadyApplied: []).keys.sorted(), ["shortcut.copyAdaptiveLink", "shortcut.goToDirectory", "shortcut.print", "shortcut.screenshot", "shortcut.toggleHidden", "shortcut.undo"], "用户设置过的行一律保留")
             try assertEqual(T.defaultsToApply(current: ["shortcut.paste": ActionShortcut(key: "v", modifiers: cmd | ctl)],
-                                              alreadyApplied: ["shortcut.copyPath", "shortcut.copyAdaptiveLink", "shortcut.toggleHidden", "shortcut.undo", "shortcut.goToDirectory", "shortcut.screenshot"]),
+                                              alreadyApplied: ["shortcut.copyPath", "shortcut.copyAdaptiveLink", "shortcut.print", "shortcut.toggleHidden", "shortcut.undo", "shortcut.goToDirectory", "shortcut.screenshot"]),
                             ["shortcut.cut": cmdX], "只补没设置的那一行")
             try assertEqual(T.defaultsToApply(current: ["shortcut.openTerminal": ActionShortcut(key: "V", modifiers: cmd)],
-                                              alreadyApplied: ["shortcut.copyPath", "shortcut.copyAdaptiveLink", "shortcut.toggleHidden", "shortcut.undo", "shortcut.goToDirectory", "shortcut.screenshot"]),
+                                              alreadyApplied: ["shortcut.copyPath", "shortcut.copyAdaptiveLink", "shortcut.print", "shortcut.toggleHidden", "shortcut.undo", "shortcut.goToDirectory", "shortcut.screenshot"]),
                             ["shortcut.cut": cmdX], "⌘V 已被其他动作占用则不填")
             // 1.6.4 升级：剪切 / 粘贴补过（用户之后清空了剪切），新增默认只补空位
             let legacy = T.legacyAppliedActionIds(cutPasteApplied: true)
             try assertEqual(T.defaultsToApply(current: ["shortcut.paste": cmdV, "shortcut.copyPath": ActionShortcut(key: "p", modifiers: cmd | ctl)],
                                               alreadyApplied: legacy),
-                            [T.copyAdaptiveLinkActionId: ctlH, "shortcut.toggleHidden": sftCmdDot, "shortcut.undo": cmdZ, "shortcut.goToDirectory": sftCmdG, "shortcut.screenshot": sftCmd5], "清空的剪切不补回，用户的复制路径不覆盖；升级时补上新增默认")
+                            [T.copyAdaptiveLinkActionId: ctlH, T.printActionId: cmdP, "shortcut.toggleHidden": sftCmdDot, "shortcut.undo": cmdZ, "shortcut.goToDirectory": sftCmdG, "shortcut.screenshot": sftCmd5], "清空的剪切不补回，用户的复制路径不覆盖；升级时补上新增默认")
             let oldDefaults = Set(all.keys).subtracting([T.goToDirectoryActionId])
             try assertEqual(T.defaultsToApply(current: [:], alreadyApplied: oldDefaults),
                             [T.goToDirectoryActionId: sftCmdG], "升级时给打开路径补上 ⇧⌘G")

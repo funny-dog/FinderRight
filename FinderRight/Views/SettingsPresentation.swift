@@ -92,6 +92,8 @@ final class SettingsPresentation: ObservableObject {
         let id = UUID()
         transitionID = id
         let currentWindow = window
+        // 切换简洁/完整模式前清掉旧布局里的键盘焦点，避免隐藏层残留输入焦点
+        currentWindow?.makeFirstResponder(nil)
         if compact, let currentWindow, !isTransitioning {
             fullSize = SettingsWindowLayout.clampedFullSize(currentWindow.frame.size)
             defaults.set([Double(fullSize.width), Double(fullSize.height)], forKey: Self.fullSizeKey)

@@ -42,6 +42,7 @@ public enum ServiceShortcuts {
         Binding(actionId: "shortcut.openEditor",      menuTitle: "FinderRight: Open in Editor",           message: "openEditor"),
         Binding(actionId: "shortcut.cut",             menuTitle: "FinderRight: Cut",                      message: "cutFiles"),
         Binding(actionId: "shortcut.paste",           menuTitle: "FinderRight: Paste into This Folder",   message: "pasteFiles"),
+        Binding(actionId: "shortcut.print",           menuTitle: "FinderRight: Print",                    message: "printFiles"),
         Binding(actionId: "shortcut.compress",        menuTitle: "FinderRight: Compress to ZIP",          message: "compressZip"),
         Binding(actionId: "shortcut.decompress",      menuTitle: "FinderRight: Extract Here",             message: "decompress"),
         Binding(actionId: "shortcut.copyProjectRelativePath", menuTitle: "FinderRight: Copy Project Relative Path", message: "copyProjectRelativePath"),

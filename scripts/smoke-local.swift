@@ -3,7 +3,7 @@ import ApplicationServices
 import Foundation
 
 // 本地桌面端到端冒烟测试：
-// 驱动真实打包出来的 FinderRight.app 窗口，覆盖设置全部 11 个分页、关于子弹窗、
+// 驱动真实打包出来的 FinderRight.app 窗口，覆盖所有设置分页、关于子弹窗、
 // 简洁/完整模式切换、工具窗口 URL 入口，以及可选的 Finder 真实右键与 Quick Look 校验。
 // 需要运行终端已获系统「辅助功能」权限；不修改真实用户文件，并在退出时恢复剪贴板。
 
@@ -311,7 +311,7 @@ struct SmokeLocalRunner {
         }
 
         let tabs = [
-            "general", "features", "shortcuts", "newfile", "favorites",
+            "general", "features", "extras", "shortcuts", "newfile", "favorites",
             "tools", "editors", "developer", "history", "permissions", "about"
         ]
 
@@ -331,7 +331,7 @@ struct SmokeLocalRunner {
         guard let win = settingsWindow else {
             throw SmokeError.message("未找到 FinderRight 设置窗口")
         }
-        print("✓ 设置窗口全部 11 个分页切换渲染通过")
+        print("✓ 设置窗口全部 \(tabs.count) 个分页切换渲染通过")
 
         // 校验「关于」页 3 个子弹窗与诊断复制
         let changelogBtn = try waitForButton(in: win, app: app, titles: ["更新日志", "What's New"])

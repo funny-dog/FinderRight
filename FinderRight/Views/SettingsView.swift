@@ -4,17 +4,38 @@ import FinderRightKit
 
 // MARK: - SettingsView
 
-/// 设置窗口当前显示的标签页。由 finderright://settings/<页名> 链接驱动（例如右键「管理常用目录…」）
+/// 设置窗口当前显示的标签页。由 finderright://settings/<页名> 链接与键盘导航共用（例如右键「管理常用目录…」）
 final class SettingsNavigation: ObservableObject {
     static let shared = SettingsNavigation()
     @Published var selectedTab: SettingsView.SettingsTab = .general
+    /// 快捷键录制器激活时暂停设置窗口自身键盘导航，避免抢占按键
+    var isRecordingShortcut = false
+
+    @discardableResult
+    func handleKeyboardCommand(_ command: SettingsKeyboardCommand) -> Bool {
+        let tabs = SettingsView.SettingsTab.sidebarOrder
+        let currentIndex = tabs.firstIndex(of: selectedTab) ?? 0
+        guard let targetIndex = SettingsKeyboardNavigation.targetIndex(
+            for: command,
+            currentIndex: currentIndex,
+            tabCount: tabs.count
+        ) else {
+            return false
+        }
+        let targetTab = tabs[targetIndex]
+        if selectedTab != targetTab {
+            selectedTab = targetTab
+        }
+        return true
+    }
 }
 
 /// 设置窗口：左侧侧边栏导航 + 右侧卡片式内容。窗口为无标题栏样式，侧边栏延伸到红绿灯下方。
 struct SettingsView: View {
     enum SettingsTab: String, CaseIterable {
         case general = "通用"
-        case features = "功能"
+        case features = "右键菜单"
+        case extras = "扩展功能"
         case newFile = "文件模板"
         case favorites = "常用目录"
         case shortcuts = "快捷键"
@@ -25,10 +46,26 @@ struct SettingsView: View {
         case permissions = "权限与扩展"
         case about = "关于"
 
+        /// 侧边栏分组顺序（同时作为键盘切页的唯一顺序来源）
+        struct SidebarGroup: Identifiable {
+            let id: String
+            let titleKey: LocalizedStringKey
+            let tabs: [SettingsTab]
+        }
+
+        static let sidebarGroups: [SidebarGroup] = [
+            SidebarGroup(id: "core", titleKey: "基础", tabs: [.general, .features, .extras, .shortcuts]),
+            SidebarGroup(id: "custom", titleKey: "定制", tabs: [.newFile, .favorites, .tools, .editors, .developer]),
+            SidebarGroup(id: "system", titleKey: "系统", tabs: [.history, .permissions, .about]),
+        ]
+
+        static let sidebarOrder: [SettingsTab] = sidebarGroups.flatMap(\.tabs)
+
         var icon: String {
             switch self {
             case .general: return "gearshape"
-            case .features: return "slider.horizontal.3"
+            case .features: return "list.bullet.rectangle"
+            case .extras: return "square.grid.2x2"
             case .favorites: return "folder"
             case .shortcuts: return "keyboard"
             case .newFile: return "doc.badge.plus"
@@ -46,6 +83,7 @@ struct SettingsView: View {
             switch self {
             case .general: return "general"
             case .features: return "features"
+            case .extras: return "extras"
             case .favorites: return "favorites"
             case .shortcuts: return "shortcuts"
             case .newFile: return "newfile"
@@ -68,6 +106,15 @@ struct SettingsView: View {
     @FRState private var showingChangelog = false
     @FRState private var pendingChangelogAfterExpand = false
 
+    @FRState private var iconStyle = SharedConfig.shared.menuIconStyle
+
+    private var menuIconStyle: Binding<MenuIconStyle> {
+        Binding(get: { iconStyle }, set: {
+            iconStyle = $0
+            SharedConfig.shared.menuIconStyle = $0
+        })
+    }
+
     var body: some View {
         let showCompact = presentation.isCompact
         let showFull = !presentation.isCompact
@@ -80,6 +127,7 @@ struct SettingsView: View {
             .overlay(alignment: .topTrailing) {
                 ZStack(alignment: .topTrailing) {
                     CompactSettingsView(
+                        menuIconStyle: menuIconStyle,
                         isActive: presentation.isCompact && !presentation.isTransitioning,
                         hasUnreadChangelog: changelogBadge.hasUnreadChangelog,
                         onOpenPermissions: {
@@ -93,6 +141,7 @@ struct SettingsView: View {
                     .scaleEffect(showCompact ? 1 : 0.98, anchor: .topTrailing)
                     .opacity(showCompact ? 1 : 0)
                     .allowsHitTesting(showCompact && !presentation.isTransitioning)
+                    .disabled(!showCompact && !presentation.isTransitioning)
                     .accessibilityHidden(!showCompact)
                     .animation(compactAnimation, value: showCompact)
 
@@ -105,6 +154,7 @@ struct SettingsView: View {
                             .scaleEffect(showFull ? 1 : 0.96, anchor: .topTrailing)
                             .opacity(showFull ? 1 : 0)
                             .allowsHitTesting(showFull && !presentation.isTransitioning)
+                            .disabled(!showFull && !presentation.isTransitioning)
                             .accessibilityHidden(!showFull)
                             .animation(fullAnimation, value: showFull)
                     }
@@ -127,6 +177,9 @@ struct SettingsView: View {
                         hasLoadedFullLayout = true
                     }
                 }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                iconStyle = SharedConfig.shared.menuIconStyle
             }
             .onChange(of: presentation.isCompact) { compact in
                 if !compact {
@@ -187,7 +240,8 @@ struct SettingsView: View {
     private var page: some View {
         switch navigation.selectedTab {
         case .general: GeneralTab()
-        case .features: FeaturesTab()
+        case .features: ContextMenuTab(iconStyle: menuIconStyle)
+        case .extras: FeaturesTab()
         case .favorites: FavoritesTab()
         case .shortcuts: ShortcutsTab()
         case .newFile: NewFileTab()
@@ -210,17 +264,7 @@ private struct SettingsSidebar: View {
     @AppStorage("compactSidebar") private var isCompactSidebar = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private struct TabGroup: Identifiable {
-        let id: String
-        let titleKey: LocalizedStringKey
-        let tabs: [SettingsView.SettingsTab]
-    }
-
-    private let groups: [TabGroup] = [
-        TabGroup(id: "core", titleKey: "基础", tabs: [.general, .features, .shortcuts]),
-        TabGroup(id: "custom", titleKey: "定制", tabs: [.newFile, .favorites, .tools, .editors]),
-        TabGroup(id: "system", titleKey: "系统", tabs: [.developer, .history, .permissions, .about]),
-    ]
+    private let groups = SettingsView.SettingsTab.sidebarGroups
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -237,22 +281,34 @@ private struct SettingsSidebar: View {
             .padding(.top, 46)
             .padding(.horizontal, 16)
 
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: isCompactSidebar ? 2 : 16) {
-                    ForEach(groups) { group in
-                        VStack(alignment: .leading, spacing: 2) {
-                            if !isCompactSidebar {
-                                Text(group.titleKey)
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundColor(FRTheme.mute.opacity(0.85))
-                                    .padding(.horizontal, 10)
-                                    .padding(.bottom, 4)
-                            }
-                            ForEach(group.tabs, id: \.self) { tab in
-                                SidebarItem(tab: tab, isSelected: selection == tab) {
-                                    selection = tab
+            ScrollViewReader { proxy in
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: isCompactSidebar ? 2 : 16) {
+                        ForEach(groups) { group in
+                            VStack(alignment: .leading, spacing: 2) {
+                                if !isCompactSidebar {
+                                    Text(group.titleKey)
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundColor(FRTheme.mute.opacity(0.85))
+                                        .padding(.horizontal, 10)
+                                        .padding(.bottom, 4)
+                                }
+                                ForEach(group.tabs, id: \.self) { tab in
+                                    SidebarItem(tab: tab, isSelected: selection == tab) {
+                                        selection = tab
+                                    }
+                                    .id(tab)
                                 }
                             }
+                        }
+                    }
+                }
+                .onChange(of: selection) { newTab in
+                    if reduceMotion {
+                        proxy.scrollTo(newTab)
+                    } else {
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            proxy.scrollTo(newTab)
                         }
                     }
                 }

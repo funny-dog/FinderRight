@@ -209,4 +209,63 @@ extension SharedConfig {
     public var copyFileContentMaxBytes: Int64 {
         Int64(copyFileContentMaxSizeKB) * 1024
     }
+
+    // MARK: - Print
+
+    /// 右键「打印」的执行模式（默认交由文件对应的默认应用打印，等同 ⌘P）
+    public var printMode: PrintMode {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            if let raw = store[Keys.printMode] as? String, let mode = PrintMode(rawValue: raw) {
+                return mode
+            }
+            return .system
+        }
+        set {
+            lock.lock()
+            defer { lock.unlock() }
+            store[Keys.printMode] = newValue.rawValue
+            save()
+        }
+    }
+
+    /// 本机是否存在可用打印机（由主 App 监测并刷新，扩展直接读取缓存以零阻塞决定菜单显隐）
+    public var hasAvailablePrinters: Bool {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return store[Keys.hasAvailablePrinters] as? Bool ?? false
+        }
+        set {
+            lock.lock()
+            defer { lock.unlock() }
+            if let existing = store[Keys.hasAvailablePrinters] as? Bool, existing == newValue {
+                return
+            }
+            store[Keys.hasAvailablePrinters] = newValue
+            save()
+        }
+    }
+
+    /// 打印设置弹窗上次记住的纸张、色彩、双面与打印机偏好（份数始终重置为 1）
+    public var lastPrintOptions: PrintOptions {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            guard let data = store[Keys.lastPrintOptions] as? Data,
+                  let decoded = try? JSONDecoder().decode(PrintOptions.self, from: data) else {
+                return PrintOptions()
+            }
+            return decoded.persistedPreferences
+        }
+        set {
+            lock.lock()
+            defer { lock.unlock() }
+            if let data = try? JSONEncoder().encode(newValue.persistedPreferences) {
+                store[Keys.lastPrintOptions] = data
+                save()
+            }
+        }
+    }
 }

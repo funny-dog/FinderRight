@@ -19,6 +19,7 @@ struct ShortcutsTab: View {
             ("shortcut.openEditor",   "打开编辑器",     "curlybraces"),
             ("shortcut.cut",          "剪切",           "scissors"),
             ("shortcut.paste",        "粘贴",           "doc.on.clipboard"),
+            ("shortcut.print",        "打印",           "printer"),
             ("shortcut.compress",     "压缩为 ZIP",     "doc.zipper"),
             ("shortcut.decompress",   "解压到当前目录", "shippingbox.and.arrow.backward"),
             ("shortcut.toggleHidden", "切换隐藏文件",   "eye"),
@@ -42,6 +43,7 @@ struct ShortcutsTab: View {
     /// 授权后所有快捷键由按键拦截处理；未授权时剪切 / 粘贴不可用，其他行退回服务快捷键
     @FRState private var hasAccessibility = AccessibilityChecker.check()
     @FRState private var adaptiveLinkEnabled = SharedConfig.shared.isActionEnabled(MenuFeatureCatalog.copyAdaptiveLink)
+    @FRState private var printEnabled = SharedConfig.shared.isActionEnabled(MenuFeatureCatalog.print)
     @FRState private var shortcuts: [String: ActionShortcut] = SharedConfig.shared.shortcuts
     /// 全局仅允许同时录制一行快捷键，避免多行同时处于录制态
     @FRState private var recordingActionId: String?
@@ -53,7 +55,7 @@ struct ShortcutsTab: View {
 
     private var clipboardShortcutSubtitle: String {
         if !clipboardService.isEnabled {
-            return NSLocalizedString("需先在「功能 → 剪贴板」中开启", comment: "")
+            return NSLocalizedString("需先在「扩展功能 → 剪贴板」中开启", comment: "")
         }
         if let error = clipboardShortcut.errorMessage {
             return error
@@ -63,14 +65,14 @@ struct ShortcutsTab: View {
 
     private var screenshotShortcutSubtitle: String {
         if !screenshotService.isEnabled {
-            return NSLocalizedString("需先在「功能 → 截图」中开启", comment: "")
+            return NSLocalizedString("需先在「扩展功能 → 截图」中开启", comment: "")
         }
         if let error = screenshotService.errorMessage {
             return error
         }
         if screenshotService.mode == .snapshot {
             if !screenshotService.hasScreenCaptureAccess {
-                return NSLocalizedString("需先在「功能 → 截图」中授权屏幕录制", comment: "")
+                return NSLocalizedString("需先在「扩展功能 → 截图」中授权屏幕录制", comment: "")
             }
             return NSLocalizedString("全局可用，任意应用定格框选截图", comment: "")
         }
@@ -195,6 +197,7 @@ struct ShortcutsTab: View {
             SharedConfig.shared.reload()
             shortcuts = SharedConfig.shared.shortcuts
             adaptiveLinkEnabled = SharedConfig.shared.isActionEnabled(MenuFeatureCatalog.copyAdaptiveLink)
+            printEnabled = SharedConfig.shared.isActionEnabled(MenuFeatureCatalog.print)
             needsFinderRestart = ServiceShortcutSync.finderNeedsRelaunch
             hasAccessibility = AccessibilityChecker.check()
             screenshotService.refreshPermission()
@@ -217,7 +220,10 @@ struct ShortcutsTab: View {
 
     private func subtitleOverride(for actionId: String) -> String? {
         if actionId == FinderKeyTakeover.copyAdaptiveLinkActionId && !adaptiveLinkEnabled {
-            return NSLocalizedString("需先在「功能 → 右键菜单功能」中开启", comment: "")
+            return NSLocalizedString("需先在「右键菜单」中开启", comment: "")
+        }
+        if actionId == FinderKeyTakeover.printActionId && !printEnabled {
+            return NSLocalizedString("需先在「右键菜单」中开启", comment: "")
         }
         return nil
     }
@@ -240,6 +246,7 @@ struct ShortcutsTab: View {
     private func startRecording(for actionId: String) {
         stopRecording()
         recordingActionId = actionId
+        SettingsNavigation.shared.isRecordingShortcut = true
         GlobalDirectoryShortcut.shared.setRecording(true)
         GlobalClipboardShortcut.shared.setRecording(true)
         ScreenshotService.shared.setRecording(true)
@@ -265,6 +272,7 @@ struct ShortcutsTab: View {
 
     private func stopRecording() {
         recordingActionId = nil
+        SettingsNavigation.shared.isRecordingShortcut = false
         if let monitor = recordingMonitor {
             NSEvent.removeMonitor(monitor)
             recordingMonitor = nil
@@ -384,7 +392,8 @@ struct ShortcutCell: View {
                 Text(LocalizedStringKey(actionName))
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(FRTheme.text)
-                if actionId == FinderKeyTakeover.copyAdaptiveLinkActionId, let subtitleOverride {
+                if (actionId == FinderKeyTakeover.copyAdaptiveLinkActionId || actionId == FinderKeyTakeover.printActionId),
+                   let subtitleOverride {
                     Text(verbatim: subtitleOverride)
                         .font(.system(size: 12))
                         .foregroundColor(subtitleIsWarning ? FRTheme.warnText : FRTheme.mute)
@@ -499,7 +508,7 @@ enum ServiceShortcutSync {
         }
         let showsMenu = (UserDefaults.standard.object(forKey: showsServicesMenuKey) as? Bool) ?? defaultShowsServicesMenu
         var gatedVisibility: [String: Bool] = [:]
-        for id in MenuFeatureCatalog.developerFeatureIds + [MenuFeatureCatalog.copyAdaptiveLink] {
+        for id in MenuFeatureCatalog.developerFeatureIds + [MenuFeatureCatalog.copyAdaptiveLink, MenuFeatureCatalog.print] {
             let enabled = SharedConfig.shared.isActionEnabled(id)
             if !enabled { shortcuts.removeValue(forKey: id.replacingOccurrences(of: "feature.", with: "shortcut.")) }
             for service in MenuFeatureCatalog.feature(forId: id)?.serviceDeclarations ?? [] {

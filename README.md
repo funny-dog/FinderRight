@@ -37,6 +37,7 @@
 - 📁 **移动到 / 复制到** —— 一键将选中项送到常用目录，支持按最近使用排序；耗时批量传输自动展示按项目数更新的轻量进度面板，支持排队取消、在当前项完成后安全停止后续项目，并查看各项目结果与撤销本批已完成项。
 - 🛠 **开发者工具**（默认关闭）—— 集成复制哈希、符号链接、项目相对路径、目录树、文件比较、本地 Git 状态和自定义命令，可单独开关与排序。
 - 🖼️ **图片快速转换 / 缩放** —— 选中图片时可批量转换格式（PNG / JPEG / HEIC）或按常用尺寸等比缩放，并支持撤销。
+- 🖨️ **右键打印** —— 选中文件且本机存在可用打印机时自动出现（默认快捷键 ⌘P），支持在「默认应用直接打印」与「打印设置弹窗（按打印机型号动态适配纸张大小、色彩、份数与双面）」之间切换，也支持在快速搜索动作菜单中调用。
 - ✏️ **批量重命名**（默认关闭）—— 多选后按查找替换、前后缀、序号、日期或大小写批量改名，预览提供字符级增删差异高亮并可展开核对完整长文件名，确认后执行并支持撤销。
 - 📦 **压缩 / 解压**（默认关闭）—— 快速打包含 UTF-8 文件名的 ZIP 压缩包，或直接解压常见归档文件。
 - 👀 **扩展空格预览** —— 增强系统快速查看，按空格即可预览文件夹、压缩包、源码配置和渲染后的 Markdown。
@@ -47,7 +48,8 @@
 - 🕘 **操作历史** —— 按日期记录每次操作的结果与失败原因，支持搜索、筛选和在访达中定位。
 - ☁️ **云盘里也能用** —— 在 iCloud、Google Drive 等云盘目录中通过右键「服务」菜单使用各项操作。
 - 🪟 **简洁模式** —— 点击设置窗口右上角即可收拢为可拖动的紧凑小窗并记住状态，随时还原完整视图。
-- ⌨️ **自定义快捷键与菜单顺序**，🌗 **中英双语**，🔄 **应用内自动更新**
+- 🧩 **右键菜单管理** —— 按分组浏览或搜索菜单项，点击名称调整选项，拖动已开启项排序，按不同选中场景预览。搜索索引、剪贴板、截图和快速查看在「设置 → 扩展功能」中管理。
+- ⌨️ **自定义快捷键**，🌗 **中英双语**，🔄 **应用内自动更新**
 
 ### 📸 截图
 
@@ -88,7 +90,7 @@
 <p align="center">
   <img src="docs/images/settings-demo.gif" alt="FinderRight 设置页多主题与界面演示" width="720" />
   <br />
-  <sub>设置界面：9 套主题色（含 2 套渐变主题）、深浅色模式与功能页演示</sub>
+  <sub>设置界面：9 套主题色（含 2 套渐变主题）、深浅色模式与设置页演示</sub>
 </p>
 
 ### 📥 安装
@@ -149,13 +151,13 @@ killall Finder
 | 升级后菜单或角标还是旧的 | 重启访达：`killall Finder`。 |
 | 云盘、`/Applications` 等目录没有菜单 | 系统限制，改用 **右键 → 服务** 子菜单（见下方说明）。 |
 | 只读磁盘或安装镜像没有菜单 | 为避免侧边栏图标被替换，只读卷不启用扩展菜单，请使用 **右键 → 服务**。 |
-| 菜单里没有压缩 / 解压 | 默认关闭，在「设置 → 功能」中开启；复制哈希与创建符号链接属于开发者工具，在「设置 → 开发者工具」中开启。 |
+| 菜单里没有压缩 / 解压 | 默认关闭，在「设置 → 右键菜单」中开启；复制哈希与创建符号链接属于开发者工具，在「设置 → 开发者工具」中开启。 |
 | 快捷键按了没反应 | 授予「辅助功能」权限；多数快捷键需要先选中文件。 |
-| 剪切后没有剪刀角标 | 可能被其他扩展（如 Keka）占用，不影响粘贴；可在「设置 → 功能」开启「自动解决角标冲突」。 |
+| 剪切后没有剪刀角标 | 可能被其他扩展（如 Keka）占用，不影响粘贴；可在「设置 → 扩展功能 → 访达增强」开启「自动解决剪切角标冲突」。 |
 | 操作后看不到结果 | 在「设置 → 操作历史」查看结果或失败原因。 |
 | 打开终端没有切到当前目录 | Ghostty / Alacritty / Kitty 已在运行时无法指定目录，属于终端自身限制。 |
 | 升级后权限开关是开的却不生效 | 从 1.2.0 及更早版本升级需重新授权一次（见「升级」）。 |
-| 选中文件夹或 ZIP 按空格仍是系统预览 | 在「设置 → 功能 → 快速查看」打开「预览增强」，再重新打开快速查看。 |
+| 选中文件夹或 ZIP 按空格仍是系统预览 | 在「设置 → 扩展功能 → 快速查看」打开「预览增强」，再重新打开快速查看。 |
 | 按空格看 `.md` 不是 FinderRight 的排版 | 在同一处打开「Markdown 渲染」；若提示检测到其他应用的 Markdown 预览，关闭其中一个。 |
 
 <details>
@@ -163,7 +165,7 @@ killall Finder
 
 iCloud Drive、Google Drive、OneDrive、Dropbox 等云盘是 macOS 的 File Provider 域，目录归云盘自己的扩展管理，第三方 Finder 扩展的右键菜单不会出现，完全磁盘访问也改变不了（见 [Keka #1327 中转述的 Apple DTS 答复](https://github.com/aonez/Keka/issues/1327)）。`/Applications`、`/Users/Shared` 等未注册目录同理。
 
-在这些位置，FinderRight 的操作改由 **右键 → 服务** 提供：复制路径 / 复制文件名 / 复制文件内容 / 复制适应性链接 / 复制 SHA-256 / 复制项目相对路径 / 复制目录树 / 创建符号链接 / 转换为 PNG / 转换为 JPEG / 转换为 HEIC / 快速搜索 / 新建文件 / 移动到 / 复制到 / 打开终端 / 打开编辑器 / 剪切 / 粘贴到此文件夹 / 压缩 / 解压。
+在这些位置，FinderRight 的操作改由 **右键 → 服务** 提供：复制路径 / 复制文件名 / 复制文件内容 / 复制适应性链接 / 复制 SHA-256 / 复制项目相对路径 / 复制目录树 / 创建符号链接 / 转换为 PNG / 转换为 JPEG / 转换为 HEIC / 打印 / 快速搜索 / 新建文件 / 移动到 / 复制到 / 打开终端 / 打开编辑器 / 剪切 / 粘贴到此文件夹 / 压缩 / 解压。
 
 - 粘贴：剪切后在目标目录空白处选「服务 → FinderRight：粘贴到此文件夹」；若空白处没有「服务」，可回到上一级右键目标文件夹。它移动的是 FinderRight 的剪切队列，而不是系统剪贴板。
 - 新建文件、移动到 / 复制到会先弹确认框；取消不会操作文件。
@@ -197,7 +199,7 @@ iCloud Drive、Google Drive、OneDrive、Dropbox 等云盘是 macOS 的 File Pro
 - **加密 / 分卷压缩包**：加密 ZIP 会弹密码框；加密的 7z / RAR 和分卷包无法解压，会提示失败并自动清理临时文件。
 - **撤销**：只支持单级撤销，与访达自己的撤销按先后顺序共存；文件被改过或原位置有同名项时跳过，删除一律进废纸篓。批量移动／复制取消发生在项目之间，不中断当前正在写入的单个文件／文件夹；若本批已完成且未被后续操作覆盖，可在进度面板中直接撤销本批可安全恢复的项目。
 - **新建文件**：桌面新建不弹出访达窗口，其他目录仍自动选中新文件。
-- **轻量剪贴板**：默认跳过「密码」等系统密码应用及带有敏感或临时标记的剪贴板内容，可在「设置 → 功能 → 剪贴板」中开启「记录密码等敏感内容」以允许存储。
+- **轻量剪贴板**：默认跳过「密码」等系统密码应用及带有敏感或临时标记的剪贴板内容，可在「设置 → 扩展功能 → 剪贴板」中开启「记录密码等敏感内容」以允许存储。
 - **剪贴板新建**：文件名默认 `untitled`，可修改；文本类型从下拉框选择，最后一项「自定义」可填写后缀；图片可选 PNG、JPEG 或 HEIC，JPEG 的透明区域会铺白底。文本和图片分别记住上次成功创建时的格式，包括自定义文本后缀；取消或创建失败不更新记忆。
 - **开发者工具**：复制哈希计算 SHA-256 / SHA-1 / MD5，多选与 shasum 格式一致；创建符号链接在原位置生成终端与开发工具可识别的符号链接。项目相对路径以最近 Git 仓库为基准；目录树最多 4 层、1,000 项和 128 KiB，跳过常见依赖与构建目录，不展开符号链接或文件包。文件比较使用紧凑窗口，未选齐时显示左右拖入框，选齐后收成顶部窄栏，下方按行并排显示新增、删除与行号，可随时移除、替换或一键交换左右文件；只读支持 UTF-8 和带 BOM 的 UTF-16，每个文件最多 1 MiB、20,000 行。Git 状态支持切换和新建本地分支、暂存／取消暂存、提交，以及目录筛选和已暂存／未暂存 diff。提交前列出整个仓库的暂存文件，沿用 Git 身份、hooks 与签名配置；需要终端交互的流程暂不支持。拉取会把远端改动合并到当前分支，推送按当前分支的上游提交，两者都只通过 https、ssh 或 git 协议联网，并且需要仓库已在终端配置好远端与上游分支。不比较符号链接或子模块内容。自定义命令支持一键套用常用预设模板，也可从预设中自选图标与颜色（默认跟随应用主题色），并以 `zsh` 登录环境在后台执行，选中项通过 `"$@"` 传入；不支持交互输入和撤销，可按命令开启「静默运行」（不弹输出窗口，成功给轻提示，失败可点开查看输出），默认展示结果窗口并在关闭窗口或退出应用时停止命令。自定义命令暂不提供云盘「服务」入口。
 - **操作历史**：仅保存在本机，默认保留最近 100 条（可选 0 / 50 / 500）；清空历史不影响文件和撤销。
@@ -256,6 +258,7 @@ bash scripts/build.sh          # 产出 .app 与 DMG / ZIP
 - 📁 **Move To / Copy To** — Send selected items to favorite folders in one click with optional recent-first sorting. Longer batches open a lightweight item-count progress panel where you can cancel queued or remaining items cleanly, inspect per-item outcomes, and undo the completed items of that batch.
 - 🛠 **Developer Tools** (off by default) — Copy hashes, create symlinks, copy relative paths or directory trees, compare files, manage local Git status, and run custom commands, each toggleable and reorderable.
 - 🖼️ **Image Convert / Scale** — Batch convert selected images (PNG / JPEG / HEIC) or resize them proportionally to preset dimensions, with undo support.
+- 🖨️ **Right-Click Print** — Shown automatically when files are selected and a local printer is available (default shortcut ⌘P). Choose between direct default-app printing or FinderRight’s print dialog (adapting paper size, color, and duplex options to the selected printer), also available from Quick Search actions.
 - ✏️ **Batch Rename** (off by default) — Rename multiple selected items by find & replace, prefix/suffix, numbering, date, or letter case, with character-level diff highlights in preview, expandable full names, and undo.
 - 📦 **Compress / Extract** (off by default) — Create UTF-8 ZIP archives or extract common archive formats directly from the menu.
 - 👀 **Extended Quick Look Previews** — Enhance Space-bar Quick Look to inspect folders, archives, source/config files, and rendered Markdown.
@@ -266,7 +269,8 @@ bash scripts/build.sh          # 产出 .app 与 DMG / ZIP
 - 🕘 **Operation History** — Review past action results and errors by date, with search, filtering, and Finder reveal.
 - ☁️ **Works in Cloud Folders** — Access FinderRight actions inside iCloud Drive, Google Drive, and other cloud folders via right-click → Services.
 - 🪟 **Compact Mode** — Collapse Settings into a small draggable window that remembers your preferred layout.
-- ⌨️ **Custom shortcuts and menu order**, 🌗 **English & Chinese**, 🔄 **in-app auto-update**
+- 🧩 **Context menu settings** — Browse by group or search, click an item to configure it, drag enabled items to reorder them, and preview different selections. Manage indexing, clipboard, screenshots and Quick Look in Settings → Extras.
+- ⌨️ **Custom shortcuts**, 🌗 **English & Chinese**, 🔄 **in-app auto-update**
 
 ### 📸 Screenshots
 
@@ -370,13 +374,13 @@ killall Finder
 | Menu or badges look old after upgrading | Relaunch Finder: `killall Finder`. |
 | No menu in cloud folders, `/Applications`, etc. | A system limitation; use **right-click → Services** instead (see below). |
 | No menu on read-only disks or installer images | To preserve sidebar icons, extension menus are disabled on read-only volumes. Use **right-click → Services**. |
-| No Compress / Extract in the menu | Off by default; turn them on in Settings → Features. Copy Hash and Make Symbolic Link belong to Developer Tools; turn them on in Settings → Developer Tools. |
+| No Compress / Extract in the menu | Off by default; turn them on in Settings → Context Menu. Copy Hash and Make Symbolic Link belong to Developer Tools; turn them on in Settings → Developer Tools. |
 | Shortcuts do nothing | Grant Accessibility; most shortcuts need a selected item. |
-| No scissors badge after cutting | Another extension (such as Keka) may hold the badge; paste still works. Turn on "Resolve Badge Conflicts Automatically" in Settings → Features. |
+| No scissors badge after cutting | Another extension (such as Keka) may hold the badge; paste still works. Turn on "Resolve Cut Badge Conflicts Automatically" in Settings → Extras → Finder Enhancements. |
 | No visible result after an action | Check Settings → Operation History for the result or failure reason. |
 | Open in Terminal doesn't switch folders | Ghostty / Alacritty / Kitty can't take a working directory while already running. |
 | Permissions look on but don't work after upgrading | Upgrading from 1.2.0 or earlier requires re-granting once (see "Upgrading"). |
-| Space on a folder or ZIP still shows the system preview | Turn on "Enhanced previews" in Settings → Features → Quick Look, then reopen Quick Look. |
+| Space on a folder or ZIP still shows the system preview | Turn on "Enhanced previews" in Settings → Extras → Quick Look, then reopen Quick Look. |
 | Space on a `.md` file doesn't show FinderRight's formatting | Turn on "Markdown rendering" in the same place; if it reports another app’s Markdown preview, turn one of them off. |
 
 <details>
@@ -384,7 +388,7 @@ killall Finder
 
 iCloud Drive, Google Drive, OneDrive, Dropbox and similar services are File Provider domains on macOS, owned by the provider's own extension, so third-party Finder extension menus don't appear there, and Full Disk Access doesn't change that (see [the Apple DTS reply quoted in Keka #1327](https://github.com/aonez/Keka/issues/1327)). Unregistered folders such as `/Applications` and `/Users/Shared` behave the same way.
 
-In these places FinderRight's actions are available under **right-click → Services**: Copy Path / Copy File Name / Copy File Content / Copy Adaptive Link / Copy SHA-256 / Create Symbolic Link / Convert to PNG / Convert to JPEG / Convert to HEIC / Go to Folder / New File / Move To / Copy To / Open in Terminal / Open in Editor / Cut / Paste into This Folder / Compress / Extract.
+In these places FinderRight's actions are available under **right-click → Services**: Copy Path / Copy File Name / Copy File Content / Copy Adaptive Link / Copy SHA-256 / Create Symbolic Link / Convert to PNG / Convert to JPEG / Convert to HEIC / Print / Go to Folder / New File / Move To / Copy To / Open in Terminal / Open in Editor / Cut / Paste into This Folder / Compress / Extract.
 
 - Paste: after cutting, right-click empty space in the destination and choose "Services → FinderRight: Paste into This Folder"; if Services is missing there, right-click the destination folder from its parent. It moves FinderRight's cut queue, not the system clipboard.
 - New File and Move To / Copy To show a confirmation dialog first; cancelling does nothing.
@@ -418,7 +422,7 @@ In these places FinderRight's actions are available under **right-click → Serv
 - **Encrypted / multi-volume archives**: encrypted ZIPs prompt for a password; encrypted 7z / RAR and split archives fail with a message, and temporary files are cleaned up.
 - **Undo**: single-level only, interleaved with Finder's own undo; items that changed or whose original location is taken are skipped, and deletions always go to the Trash. Batch move/copy cancellation takes effect between items without interrupting an in-flight item; completed items from the latest batch can be undone directly from the transfer panel until replaced by a newer action.
 - **New File**: creating a file on the desktop does not open a Finder window; other folders still select the new file automatically.
-- **Lightweight clipboard**: items from built-in password apps (such as Passwords) or marked as sensitive or transient are skipped by default; enable "Save Passwords & Sensitive Items" in Settings → Features → Clipboard to allow storing them.
+- **Lightweight clipboard**: items from built-in password apps (such as Passwords) or marked as sensitive or transient are skipped by default; enable "Save Passwords & Sensitive Items" in Settings → Extras → Clipboard to allow storing them.
 - **Create from Clipboard**: the file name defaults to `untitled` and can be changed. Select a text file type from the dropdown, or use its final Custom option to enter an extension. Images can be saved as PNG, JPEG or HEIC; transparent areas are filled white for JPEG. Text and images separately remember the last successfully used format, including custom text extensions; cancelling or a failed creation keeps the previous choice.
 - **Developer Tools**: Copy Hash computes SHA-256 / SHA-1 / MD5 with output matching shasum for multiple items. Make Symbolic Link creates symbolic links next to the originals that Terminal and developer tools recognize. Relative paths use the nearest Git repository. Directory trees show up to 4 levels, 1,000 items and 128 KiB, skip common dependency and build folders, and do not expand symbolic links or packages. File comparison uses a compact window: two drop areas before both files are selected, then slim file bars above aligned line numbers and additions/deletions. Files can be removed, replaced, or swapped at any time. It is read-only and supports UTF-8 and UTF-16 with a BOM, up to 1 MiB and 20,000 lines per file. Git status supports switching and creating local branches, staging/unstaging, commits, folder filtering and staged/unstaged diffs. Review all staged files across the repository before committing. Git identity, hooks and signing settings are respected; workflows requiring terminal input are unsupported. Pull merges remote changes into the current branch, and push sends it to its upstream; both connect only over https, ssh or git, and require a remote and upstream branch already configured in Terminal. Content diffs for symbolic links or submodules are not provided. Custom commands include built-in preset templates, let you pick a preset icon and color (matching the app theme by default) and run in a background login `zsh`, with selected items passed as `"$@"`; interactive input and undo are unavailable. Commands can optionally run silently without opening an output window (showing a brief toast on completion with an option to inspect output on failure); otherwise closing the output window or quitting stops the command. Custom commands are not currently available through Services in cloud folders.
 - **Operation history**: stored only on this Mac, keeping the latest 100 entries by default (0 / 50 / 500 also available); clearing it doesn't affect files or undo.

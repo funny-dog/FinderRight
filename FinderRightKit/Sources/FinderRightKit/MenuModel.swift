@@ -14,6 +14,7 @@ public enum MenuTreeBuilder {
         let isSingleTextFile: Bool
         let hasRegularFiles: Bool
         let hasArchiveFiles: Bool
+        let hasPrintableFiles: Bool
 
         if input.location == .sidebar {
             // 侧边栏右键目标始终是该侧边栏文件夹（容器），不混入主窗口的选中项操作
@@ -23,6 +24,7 @@ public enum MenuTreeBuilder {
             isSingleTextFile = false
             hasRegularFiles = false
             hasArchiveFiles = false
+            hasPrintableFiles = false
         } else {
             switch input.selection {
             case .empty:
@@ -32,6 +34,7 @@ public enum MenuTreeBuilder {
                 isSingleTextFile = false
                 hasRegularFiles = false
                 hasArchiveFiles = false
+                hasPrintableFiles = false
             case .singleFolder:
                 isContainerLike = input.location == .container
                 hasSelection = true
@@ -39,20 +42,23 @@ public enum MenuTreeBuilder {
                 isSingleTextFile = false
                 hasRegularFiles = false
                 hasArchiveFiles = false
-            case .singleFile(let isText, let isArchive, let regular, _, _):
+                hasPrintableFiles = false
+            case .singleFile(let isText, let isArchive, let regular, _, _, let isPrintable):
                 isContainerLike = input.location == .container
                 hasSelection = true
                 hasExplicitSelection = input.location == .items
                 isSingleTextFile = isText
                 hasRegularFiles = regular
                 hasArchiveFiles = isArchive
-            case .multiple(let count, let regular, let archives, _):
+                hasPrintableFiles = isPrintable
+            case .multiple(let count, let regular, let archives, _, let printable):
                 isContainerLike = input.location == .container || count == 0
                 hasSelection = count > 0
                 hasExplicitSelection = count > 0 && input.location == .items
                 isSingleTextFile = false
                 hasRegularFiles = regular
                 hasArchiveFiles = archives
+                hasPrintableFiles = printable
             }
         }
 
@@ -174,10 +180,10 @@ public enum MenuTreeBuilder {
             case MenuFeatureCatalog.compareFiles:
                 guard input.location == .items else { break }
                 switch input.selection {
-                case .singleFile(_, _, _, _, let isComparable) where isComparable:
+                case .singleFile(_, _, _, _, let isComparable, _) where isComparable:
                     items.append(.action(id: feature.id, titleKey: feature.nameKey,
                                          systemImage: feature.systemImage, tint: feature.tint, actionId: "compareFiles"))
-                case .multiple(let count, _, _, let canCompare) where count == 2 && canCompare:
+                case .multiple(let count, _, _, let canCompare, _) where count == 2 && canCompare:
                     items.append(.action(id: feature.id, titleKey: feature.nameKey,
                                          systemImage: feature.systemImage, tint: feature.tint, actionId: "compareFiles"))
                 default:
@@ -204,7 +210,7 @@ public enum MenuTreeBuilder {
                     case .empty, .singleFolder:
                         items.append(.action(id: feature.id, titleKey: feature.nameKey,
                                              systemImage: feature.systemImage, tint: feature.tint, actionId: "lineCount"))
-                    case .singleFile(_, _, _, let isLineCountable, _) where isLineCountable:
+                    case .singleFile(_, _, _, let isLineCountable, _, _) where isLineCountable:
                         items.append(.action(id: feature.id, titleKey: feature.nameKey,
                                              systemImage: feature.systemImage, tint: feature.tint, actionId: "lineCount"))
                     default:
@@ -453,6 +459,17 @@ public enum MenuTreeBuilder {
                         systemImage: "photo.on.rectangle.angled",
                         tint: .teal,
                         children: children
+                    ))
+                }
+            case MenuFeatureCatalog.print:
+                if input.hasAvailablePrinters && hasExplicitSelection && hasPrintableFiles {
+                    items.append(.action(
+                        id: MenuFeatureCatalog.print,
+                        titleKey: "打印",
+                        systemImage: "printer",
+                        tint: .blue,
+                        actionId: "printFiles",
+                        shortcutId: "shortcut.print"
                     ))
                 }
             case MenuFeatureCatalog.compress:

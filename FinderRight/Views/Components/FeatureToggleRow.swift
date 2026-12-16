@@ -36,14 +36,20 @@ struct FeatureToggleRow<Trailing: View>: View {
                 get: { isEnabled },
                 set: { newValue in
                     isEnabled = newValue
-                    SharedConfig.shared.setActionEnabled(feature.id, enabled: newValue)
-                    if MenuFeatureCatalog.developerFeatureIds.contains(feature.id)
-                        || feature.id == MenuFeatureCatalog.copyAdaptiveLink {
-                        if ServiceShortcutSync.run() { NSUpdateDynamicServices() }
-                        FinderShortcutInterceptor.shared.refresh()
-                    }
+                    setMenuFeatureEnabled(feature.id, enabled: newValue)
                 }
             ))
         }
+    }
+}
+
+/// 常规菜单和开发者工具共用开关的持久化及快捷键同步行为。
+func setMenuFeatureEnabled(_ id: String, enabled: Bool) {
+    SharedConfig.shared.setActionEnabled(id, enabled: enabled)
+    if MenuFeatureCatalog.developerFeatureIds.contains(id)
+        || id == MenuFeatureCatalog.copyAdaptiveLink
+        || id == MenuFeatureCatalog.print {
+        if ServiceShortcutSync.run() { NSUpdateDynamicServices() }
+        FinderShortcutInterceptor.shared.refresh()
     }
 }

@@ -11,17 +11,19 @@ public struct QuickSearchTargetItem: Equatable {
     public let isArchive: Bool
     public let isRegularFile: Bool
     public let isTextEligible: Bool
+    public let isPrintable: Bool
 
     public var name: String { url.lastPathComponent }
     public var isFolder: Bool { kind == .folder }
     public var isPresent: Bool { kind != .missing }
 
-    public init(url: URL, kind: Kind, isArchive: Bool = false, isRegularFile: Bool = false, isTextEligible: Bool = false) {
+    public init(url: URL, kind: Kind, isArchive: Bool = false, isRegularFile: Bool = false, isTextEligible: Bool = false, isPrintable: Bool = false) {
         self.url = url
         self.kind = kind
         self.isArchive = isArchive
         self.isRegularFile = isRegularFile
         self.isTextEligible = isTextEligible
+        self.isPrintable = isPrintable
     }
 
     /// 读取一次文件系统。符号链接即使指向目录也不是文件夹，避免误当成目录去移动 / 新建。
@@ -33,13 +35,15 @@ public struct QuickSearchTargetItem: Equatable {
         if type == .typeDirectory {
             let isPackage = (try? url.resourceValues(forKeys: [.isPackageKey]).isPackage) ?? false
             return QuickSearchTargetItem(url: url, kind: isPackage ? .package : .folder,
-                                         isArchive: false, isRegularFile: false, isTextEligible: false)
+                                         isArchive: false, isRegularFile: false, isTextEligible: false,
+                                         isPrintable: isPackage && PrintSupport.isPrintableOnDisk(url))
         }
         return QuickSearchTargetItem(
             url: url, kind: .file,
             isArchive: ArchiveKind.isArchive(fileName: url.lastPathComponent),
             isRegularFile: FileHasher.isRegularFile(url),
-            isTextEligible: FileContentReader.isEligible(url: url, maxBytes: textMaxBytes))
+            isTextEligible: FileContentReader.isEligible(url: url, maxBytes: textMaxBytes),
+            isPrintable: PrintSupport.isPrintableOnDisk(url))
     }
 }
 
@@ -172,6 +176,7 @@ public enum QuickSearchActionID {
     public static let copyFileHash = "copyFileHash"
     public static let convertImage = "convertImage"
     public static let scaleImage = "scaleImage"
+    public static let printFiles = "printFiles"
     public static let toggleHidden = "toggleHidden"
     public static let undo = "undo"
     public static let cutQueue = "cutQueue"
@@ -234,11 +239,13 @@ public struct QuickSearchActionSnapshot: Equatable {
     public var hashAlgorithms: [FileHasher.Algorithm]
     public var cutQueueCount: Int
     public var undoTitle: String?
+    public var hasAvailablePrinters: Bool
 
     public init(enabledFeatureIds: Set<String>, featureOrder: [String] = MenuFeatureCatalog.all.map(\.id),
                 templates: [NewFileTemplateItem] = [], favorites: [Favorite] = [],
                 hashAlgorithms: [FileHasher.Algorithm] = FileHasher.Algorithm.allCases,
-                cutQueueCount: Int = 0, undoTitle: String? = nil) {
+                cutQueueCount: Int = 0, undoTitle: String? = nil,
+                hasAvailablePrinters: Bool = false) {
         self.enabledFeatureIds = enabledFeatureIds
         self.featureOrder = featureOrder
         self.templates = templates
@@ -246,11 +253,13 @@ public struct QuickSearchActionSnapshot: Equatable {
         self.hashAlgorithms = hashAlgorithms
         self.cutQueueCount = cutQueueCount
         self.undoTitle = undoTitle
+        self.hasAvailablePrinters = hasAvailablePrinters
     }
 
     /// 读取当前配置。含文件系统探测（常用目录是否存在），调用方放后台线程。
     public static func current(config: SharedConfig = .shared, undoTitle: String?,
-                               cutQueueCount: Int) -> QuickSearchActionSnapshot {
+                               cutQueueCount: Int,
+                               hasAvailablePrinters: Bool? = nil) -> QuickSearchActionSnapshot {
         config.reload()
         let allTemplates = NewFileTemplateCatalog.resolvedTemplates(
             order: config.newFileOrder, customTemplates: config.customFileTemplates)
@@ -268,7 +277,8 @@ public struct QuickSearchActionSnapshot: Equatable {
             templates: allTemplates.filter { !hidden.contains($0.id) },
             favorites: favorites,
             cutQueueCount: cutQueueCount,
-            undoTitle: undoTitle)
+            undoTitle: undoTitle,
+            hasAvailablePrinters: hasAvailablePrinters ?? config.hasAvailablePrinters)
     }
 }
 
@@ -342,6 +352,8 @@ public enum QuickSearchActionCatalog {
             MenuFeatureCatalog.imageTools, prompt: "选择格式"),
         def(QuickSearchActionID.scaleImage, "缩放图片", "Resize Image", ["resize", "scale", "缩放", "缩小", "尺寸", "image", "图片"], "arrow.up.left.and.down.right.magnifyingglass",
             MenuFeatureCatalog.imageTools, prompt: "选择尺寸"),
+        def(QuickSearchActionID.printFiles, "打印", "Print", ["print", "printer", "打印", "打印机"], "printer",
+            MenuFeatureCatalog.print, completion: .accepted, handsOff: true),
         def(QuickSearchActionID.toggleHidden, "切换隐藏文件", "Toggle Hidden Files", ["hidden", "隐藏", "dotfiles", "显示隐藏"], "eye",
             MenuFeatureCatalog.toggleHidden),
         def(QuickSearchActionID.undo, "撤销上次操作", "Undo Last Operation", ["undo", "撤销", "还原"], "arrow.uturn.backward",
@@ -456,6 +468,11 @@ public enum QuickSearchActionCatalog {
                                         subtitle: nil, keywords: [$0.rawValue, $0.fileExtension], value: .imageFormat($0.rawValue),
                                         disabledReasonKey: nil)
             })
+        case QuickSearchActionID.printFiles:
+            guard enabled, snapshot.hasAvailablePrinters, context.allPresent else { return nil }
+            let printableCount = items.filter(\.isPrintable).count
+            guard printableCount > 0 else { return nil }
+            return make(printableCount > 1 ? .itemCount(printableCount) : nil)
         default:
             return nil
         }
@@ -593,6 +610,10 @@ public extension QuickSearchActionCatalog {
         case QuickSearchActionID.scaleImage:
             guard case .imageMaxPixel(let pixel)? = option?.value else { return .failure(.optionUnavailable) }
             requests = [P(action: "scaleImage", payload: ["items": .stringArray(paths), "maxPixel": .int(pixel)])]
+        case QuickSearchActionID.printFiles:
+            let printablePaths = context.items.filter(\.isPrintable).map(\.url.path)
+            guard !printablePaths.isEmpty else { return .failure(.unavailable) }
+            requests = [P(action: "printFiles", payload: ["items": .stringArray(printablePaths)])]
         default: return .failure(.unavailable)
         }
         return .success(QuickSearchActionPlan(actionId: actionId, requests: requests, definition: action.definition))

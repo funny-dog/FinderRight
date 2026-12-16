@@ -28,7 +28,6 @@
 "切换到完整模式" = "Switch to full mode";
 "切换到简洁模式" = "Switch to compact mode";
 "通用" = "General";
-"功能" = "Features";
 "快捷键" = "Shortcuts";
 "终端 / 编辑器" = "Terminal / Editor";
 "关于" = "About";
@@ -476,7 +475,6 @@
 "打开" = "Open";
 "拖动调整在右键菜单中的顺序" = "Drag to reorder in the right-click menu";
 "恢复默认顺序" = "Restore Default Order";
-"关闭项不显示在右键菜单，拖动 ≡ 可排序。" = "Disabled items are hidden; drag ≡ to reorder.";
 
 /* Favorites: move / copy to */
 "常用目录" = "Favorite Folders";
@@ -509,7 +507,6 @@
 
 /* Redesigned settings window */
 "启动、显示与外观" = "Launch, display and appearance";
-"选择出现在右键菜单中的功能，拖动调整顺序" = "Choose what appears in the right-click menu, and drag to reorder";
 "右键「移动到 / 复制到」使用的目的地" = "Destinations for the right-click \"Move to / Copy to\"";
 "清除" = "Clear";
 "删除" = "Delete";
@@ -1197,8 +1194,9 @@
 /* 剪贴板历史 */
 "5 条" = "5 items";
 "10 条" = "10 items";
-"15 条" = "15 items";
 "20 条" = "20 items";
+"50 条" = "50 items";
+"100 条" = "100 items";
 "剪贴板…" = "Clipboard…";
 "已固定：复制或拖动后保持打开" = "Pinned: stays open after copying or dragging";
 "未固定：复制或拖动后自动关闭" = "Unpinned: closes automatically after copying or dragging";
@@ -1212,9 +1210,11 @@
 "全局快捷键请在「快捷键」页设置。" = "Set global shortcuts in Shortcuts.";
 "全局快捷键" = "Global Shortcuts";
 "任意应用可用，无需辅助功能权限或重启访达。" = "Works in any app without Accessibility or relaunching Finder.";
-"需先在「功能 → 剪贴板」中开启" = "Enable it first in Features → Clipboard";
+"需先在「扩展功能 → 剪贴板」中开启" = "Enable it first in Extras → Clipboard";
 "全局可用，任意应用唤起剪贴板" = "Works globally to open Clipboard from any app";
 "剪贴板记录为空" = "Clipboard History Is Empty";
+"搜索剪贴板" = "Search clipboard";
+"没有匹配的剪贴板记录" = "No matching clipboard items";
 "也可将文件拖入此处" = "You can also drop files here";
 "松开以加入剪贴板" = "Drop to add to clipboard";
 "图片 (%d×%d)" = "Image (%d×%d)";
@@ -1239,7 +1239,7 @@
 "截图" = "Screenshot";
 "启用截图" = "Enable Screenshot";
 "默认关闭。开启后可从菜单栏或自定义全局快捷键直接唤起系统截图面板（⌘⇧5），无需额外录制权限。" = "Off by default. When enabled, open the system Screenshot panel (⌘⇧5) from the menu bar or a custom global shortcut with no extra screen recording permission.";
-"需先在「功能 → 截图」中开启" = "Enable it first in Features → Screenshot";
+"需先在「扩展功能 → 截图」中开启" = "Enable it first in Extras → Screenshot";
 "全局可用，任意应用唤起系统截图" = "Works globally to open Screenshot from any app";
 
 /* Git 远程状态与拉取反馈 */
@@ -1281,7 +1281,7 @@
 "需要「屏幕录制」权限" = "Screen Recording Permission Required";
 "未授权时无法截取其他应用窗口" = "Cannot capture other app windows without permission";
 "授权屏幕录制…" = "Authorize Screen Recording…";
-"需先在「功能 → 截图」中授权屏幕录制" = "Authorize Screen Recording first in Features → Screenshot";
+"需先在「扩展功能 → 截图」中授权屏幕录制" = "Authorize Screen Recording first in Extras → Screenshot";
 "全局可用，任意应用定格框选截图" = "Works globally to capture a screen snapshot from any app";
 "⇧⌘5 已被系统截屏占用，请换一个组合或在系统设置中关闭系统截屏快捷键" = "⇧⌘5 is reserved by macOS Screenshot. Record another shortcut or disable it in System Settings.";
 "请先在系统设置中授权「屏幕录制」权限" = "Please allow Screen Recording in System Settings first";
@@ -1339,11 +1339,9 @@
 "基础" = "Core";
 "定制" = "Customize";
 "系统" = "System";
-"复制选项" = "Copy Options";
 "复制路径格式" = "Copy Path Format";
 "复制文件名格式" = "Copy File Name Format";
 "复制文件内容上限" = "Copy File Content Limit";
-"路径与文件名多选时每行一项（Shell 转义以空格分隔）；文件内容仅单选且不超过上限时显示。" = "Multiple items copy one per line (space-separated for Shell Escaped); file content applies only to single files within the limit.";
 "访达扩展未启用，右键菜单暂不可用" = "Finder extension is off; context menu unavailable";
 "前往启用" = "Enable";
 "源码与版本发布" = "Source code & releases";
@@ -1687,7 +1685,7 @@
 /* Adaptive Link */
 "复制适应性链接" = "Copy Adaptive Link";
 "复制追踪移动与改名的文件链接" = "Copy file links that stay valid after moving or renaming";
-"需先在「功能 → 右键菜单功能」中开启" = "Enable in Features → Context Menu first";
+"需先在「右键菜单」中开启" = "Enable it in Context Menu first";
 "适应性链接功能已关闭，请在设置中启用" = "Adaptive Link is disabled; please enable it in Settings";
 "打开设置" = "Open Settings";
 "适应性链接数据损坏，无法保存" = "Adaptive link data is corrupted and could not be saved";
@@ -1701,3 +1699,96 @@
 "找不到目标文件，可能已被删除或所在磁盘未挂载" = "Target file not found; it may have been deleted or on an unmounted volume";
 "未找到对应的适应性链接记录" = "No matching adaptive link record found";
 "适应性链接数据损坏，无法解析" = "Adaptive link data is corrupted and could not be resolved";
+
+/* Print */
+"打印选中的文件（仅本机有可用打印机时显示）" = "Print selected files (shown only when a printer is available)";
+"打印方式" = "Print Mode";
+"默认应用打印" = "Default App";
+"打印设置弹窗" = "Print Dialog";
+"交由对应默认应用直接打印（等同 ⌘P）" = "Print directly with each file's default app (same as ⌘P)";
+"先弹出窗口设置打印机、纸张大小、色彩、份数与双面" = "Open a panel to choose printer, paper size, color, copies, and duplex";
+"本机打印机" = "Local Printers";
+"当前未检测到可用打印机，右键菜单会自动隐藏「打印」" = "No printers detected; Print is hidden from the context menu automatically";
+"已检测到 %d 台打印机（默认：%@）" = "%1$d printer(s) detected (default: %2$@)";
+"已检测到 %d 台打印机" = "%d printer(s) detected";
+"仅选中文件且本机存在可用打印机时显示「打印」；弹窗模式下的纸张、色彩等参数适用于 PDF、图片和纯文本，Office 等专有格式自动交由默认应用打印。" = "Print appears only when files are selected and a printer is available. Dialog options apply to PDFs, images, and plain text; proprietary formats such as Office documents print via their default apps.";
+"打印设置" = "Print Settings";
+"打印机" = "Printer";
+"系统默认打印机" = "System Default Printer";
+"刷新打印机列表" = "Refresh Printer List";
+"已暂停" = "Paused";
+"该打印机当前已暂停，提交后将进入打印队列等待恢复" = "This printer is paused; jobs will wait in the print queue until resumed";
+"纸张大小" = "Paper Size";
+"打印机默认" = "Printer Default";
+"色彩" = "Color";
+"彩色" = "Color";
+"黑白" = "Black & White";
+"份数" = "Copies";
+"减少份数" = "Decrease Copies";
+"增加份数" = "Increase Copies";
+"双面打印" = "Two-Sided";
+"单面" = "One-Sided";
+"双面（长边翻转）" = "Two-Sided (Long Edge)";
+"双面（短边翻转）" = "Two-Sided (Short Edge)";
+"共 %d 个文件" = "%d files";
+" 等" = " and more";
+"未检测到可用打印机" = "No available printer detected";
+"交由默认应用打印" = "Print with Default App";
+"所选文件为专有或富文档格式，将交由默认应用打印（下方参数仅适用于 PDF、图片和纯文本）" = "Selected files use proprietary or rich document formats and will print via their default app (the options below apply only to PDFs, images, and plain text)";
+"其中 %d 个文件将按下方参数打印，另 %d 个专有格式交由默认应用打印" = "%1$d file(s) will use the options below; %2$d proprietary file(s) will print via their default app";
+"没有可打印的文件" = "No printable files";
+"所选项目中没有可打印的文件" = "No printable files in the selection";
+"当前没有可用的打印机，请在系统设置中添加打印机" = "No printers are available. Add a printer in System Settings first.";
+"文件不存在或无法打印" = "File does not exist or cannot be printed";
+"无法读取图片内容" = "Unable to read image data";
+"无法创建临时打印文件" = "Unable to create temporary print file";
+"无法生成临时打印图片" = "Unable to generate temporary print image";
+"无法创建临时打印 PDF" = "Unable to create temporary print PDF";
+"打印命令失败（退出码 %d）" = "Print command failed (exit code %d)";
+"已发送到默认应用打印" = "Sent to default app for printing";
+"已发送 %d 个文件到默认应用打印" = "Sent %d files to default app for printing";
+"已发送 %d 个文件打印（其中 %d 个交由默认应用）" = "Sent %1$d files to print (%2$d via default app)";
+"已发送到「%@」打印" = "Sent to \"%@\" for printing";
+"已发送 %d 个文件到「%@」打印" = "Sent %1$d files to \"%2$@\" for printing";
+"已发送到打印机" = "Sent to printer";
+"已发送 %d 个文件到打印机" = "Sent %d files to printer";
+"已发送 %d 个文件，%d 个打印失败" = "Sent %1$d file(s); %2$d failed to print";
+"打印失败：%@" = "Print failed: %@";
+"打印失败" = "Print failed";
+"4×6 英寸" = "4×6 in";
+"5×7 英寸" = "5×7 in";
+"打印机默认 (%@)" = "Printer Default (%@)";
+"当前打印机不支持彩色切换与自动双面，已自动隐藏对应选项。" = "This printer does not support color switching or automatic two-sided printing; those options are hidden.";
+"当前打印机不支持自动双面打印，已自动隐藏双面选项。" = "This printer does not support automatic two-sided printing; the two-sided option is hidden.";
+"当前打印机不支持彩色切换，已自动隐藏色彩选项。" = "This printer does not support color switching; the color option is hidden.";
+
+/* 右键菜单与扩展功能 */
+"右键菜单" = "Context Menu";
+"扩展功能" = "Extras";
+"常规菜单 · 已开启 %d / %d" = "%d of %d regular items on";
+"全部功能" = "All Items";
+"调整顺序" = "Reorder";
+"场景预览" = "Preview";
+"搜索菜单项" = "Search menu items";
+"没有匹配的菜单项" = "No matching menu items";
+"多选时每行一条路径，终端转义格式用空格分隔。" = "Multiple paths use one line each, or spaces in shell-escaped format.";
+"复制信息" = "Copy Information";
+"搜索与打开" = "Search & Open";
+"图片与打印" = "Images & Printing";
+"压缩与解压" = "Compress & Extract";
+"访达显示" = "Finder Display";
+"管理开发者工具…" = "Manage Developer Tools…";
+"已展开" = "Expanded";
+"已收起" = "Collapsed";
+"拖动调整已开启项的顺序" = "Drag enabled items to reorder";
+"尚未开启常规菜单项" = "No regular menu items are enabled";
+"上移" = "Move up";
+"下移" = "Move down";
+"示例场景" = "Example Selection";
+"文本文件" = "Text File";
+"单张图片" = "One Image";
+"单个文件夹" = "One Folder";
+"两个 ZIP 文件" = "Two ZIP Files";
+"文件夹空白处" = "Empty Space in Folder";
+"此场景没有可用的菜单项" = "No menu items apply to this selection";
+"仅预览常规菜单，使用示例模板、终端、编辑器和常用目录。无待粘贴或可撤销的操作。" = "Regular items only, with sample templates, terminal, editor and favorite folder. Nothing to paste or undo.";

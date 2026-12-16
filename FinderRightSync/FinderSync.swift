@@ -417,23 +417,27 @@ class FinderSync: FIFinderSync {
                 let isArchive = ArchiveKind.isArchive(fileName: first.lastPathComponent)
                 let isLineCountable = LineCounter.isSupportedFile(first)
                 let isComparable = ComparisonDocument.isMenuEligible(first)
+                let isPrintable = PrintSupport.isPrintableForMenu(first)
                 selectionKind = .singleFile(
                     isTextEligible: isText,
                     isArchive: isArchive,
                     isRegularFile: FileHasher.isRegularFile(first),
                     isLineCountable: isLineCountable,
-                    isComparable: isComparable
+                    isComparable: isComparable,
+                    isPrintable: isPrintable
                 )
             }
         } else {
             let hasRegular = selected.prefix(50).contains(where: FileHasher.isRegularFile)
             let hasArchives = selected.contains(where: { ArchiveKind.isArchive(fileName: $0.lastPathComponent) })
             let canCompare = selected.count == 2 && selected.allSatisfy(ComparisonDocument.isMenuEligible)
+            let hasPrintable = selected.prefix(50).contains(where: PrintSupport.isPrintableForMenu)
             selectionKind = .multiple(
                 count: selected.count,
                 hasRegularFiles: hasRegular,
                 hasArchives: hasArchives,
-                canCompareFiles: canCompare
+                canCompareFiles: canCompare,
+                hasPrintableFiles: hasPrintable
             )
         }
         let isContainerContext = location == .container || location == .sidebar
@@ -531,7 +535,8 @@ class FinderSync: FIFinderSync {
             diskUsageToolTip: diskUsage?.toolTip,
             isDiskUsageInteractive: diskUsage?.isInteractive ?? false,
             filePermissionsTitle: filePermissions?.title,
-            filePermissionsToolTip: filePermissions?.toolTip
+            filePermissionsToolTip: filePermissions?.toolTip,
+            hasAvailablePrinters: SharedConfig.shared.hasAvailablePrinters
         )
 
         let nodes = MenuTreeBuilder.buildMenuTree(input: input)
@@ -653,6 +658,7 @@ class FinderSync: FIFinderSync {
         case "archiveOperation": return #selector(self.archiveOperation(_:))
         case "convertImage": return #selector(self.convertImage(_:))
         case "scaleImage": return #selector(self.scaleImage(_:))
+        case "printFiles": return #selector(self.printFiles(_:))
         case "toggleHiddenFiles": return #selector(self.toggleHiddenFiles(_:))
         case "undoLast": return #selector(self.undoLast(_:))
         case "copyFilePermissions": return #selector(self.copyFilePermissions(_:))

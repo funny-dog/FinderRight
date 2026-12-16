@@ -27,6 +27,7 @@ final class ClipboardHistoryController: NSObject, NSWindowDelegate {
 
     func show() {
         guard ClipboardHistoryService.shared.isEnabled else { return }
+        viewState.resetSearch()
         viewState.selectedId = ClipboardHistoryService.shared.items.first?.id
         let showDetails = ClipboardHistoryService.shared.showDetails
         if window == nil {
@@ -97,6 +98,10 @@ final class ClipboardHistoryController: NSObject, NSWindowDelegate {
 
     func updateLayout(showDetails: Bool, animated: Bool) {
         guard let panel = window else { return }
+        if !showDetails {
+            viewState.resetSearch()
+            panel.makeFirstResponder(nil)
+        }
         let targetMinContent = showDetails ? Self.expandedMinSize : Self.compactMinSize
         let minFrameSize = NSWindow.frameRect(
             forContentRect: NSRect(origin: .zero, size: targetMinContent),
@@ -137,36 +142,68 @@ final class ClipboardHistoryController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        viewState.resetSearch()
         window = nil
     }
 
     private func handleKeyDown(_ event: NSEvent) -> Bool {
-        let mods = event.modifierFlags.intersection([.command, .option, .control])
+        let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
         let service = ClipboardHistoryService.shared
-        guard !service.items.isEmpty else { return false }
-        let active = viewState.selectedId.flatMap { id in service.items.first { $0.id == id } } ?? service.items[0]
+        let visibleItems = viewState.visibleItems(from: service.items, showDetails: service.showDetails)
+        let responder = window?.firstResponder
+        let isEditingSearchField = responder is NSTextView || responder is NSTextField
+        let isComposingText = (responder as? NSTextInputClient)?.hasMarkedText() ?? false
 
-        if event.keyCode == 126 && mods.isEmpty { // ↑
-            viewState.selectedId = ClipboardHistoryStore.adjacentItemId(in: service.items, currentId: active.id, movingDown: false)
-            return true
+        guard let action = ClipboardKeyboardNavigation.action(
+            keyCode: event.keyCode,
+            charactersIgnoringModifiers: event.charactersIgnoringModifiers,
+            hasCommand: flags.contains(.command),
+            hasOption: flags.contains(.option),
+            hasControl: flags.contains(.control),
+            hasShift: flags.contains(.shift),
+            showDetails: service.showDetails,
+            hasAnyItems: !service.items.isEmpty,
+            hasVisibleItems: !visibleItems.isEmpty,
+            hasSearchQuery: !viewState.searchQuery.isEmpty,
+            isEditingSearchField: isEditingSearchField,
+            isComposingText: isComposingText
+        ) else {
+            return false
         }
-        if event.keyCode == 125 && mods.isEmpty { // ↓
-            viewState.selectedId = ClipboardHistoryStore.adjacentItemId(in: service.items, currentId: active.id, movingDown: true)
+
+        switch action {
+        case .focusSearch:
+            viewState.focusSearchTrigger &+= 1
+            if let editor = responder as? NSTextView {
+                editor.selectAll(nil)
+            }
             return true
-        }
-        if (event.keyCode == 36 || event.keyCode == 76) && mods.isEmpty { // Return / Enter
+        case .clearSearch:
+            viewState.resetSearch()
+            if viewState.selectedId == nil {
+                viewState.selectedId = service.items.first?.id
+            }
+            return true
+        case .closePanel:
+            close()
+            return true
+        case .moveSelection(let down):
+            let active = viewState.selectedId.flatMap { id in visibleItems.first { $0.id == id } } ?? visibleItems[0]
+            viewState.selectedId = ClipboardHistoryStore.adjacentItemId(in: visibleItems, currentId: active.id, movingDown: down)
+            return true
+        case .copyActive:
+            let active = viewState.selectedId.flatMap { id in visibleItems.first { $0.id == id } } ?? visibleItems[0]
             if service.copyItem(active), !service.isPinned {
                 close()
             }
             return true
-        }
-        if (event.keyCode == 51 || event.keyCode == 117) && (mods.isEmpty || mods == .command) { // Delete / ⌘Delete
-            let nextId = ClipboardHistoryStore.nextSelectedIdAfterRemoval(in: service.items, removingId: active.id)
+        case .deleteActive:
+            let active = viewState.selectedId.flatMap { id in visibleItems.first { $0.id == id } } ?? visibleItems[0]
+            let nextId = ClipboardHistoryStore.nextSelectedIdAfterRemoval(in: visibleItems, removingId: active.id)
             service.removeItem(id: active.id)
             viewState.selectedId = nextId
             return true
         }
-        return false
     }
 
     private func installHeaderDragBar(in window: NSWindow) {

@@ -241,6 +241,8 @@ final class FinderRightService {
             return convertImage(req)
         case "scaleImage":
             return scaleImage(req)
+        case "printFiles":
+            return printFiles(req)
         case "undoLast":
             return undoLast(req)
         case BadgeReclaimIPC.action:

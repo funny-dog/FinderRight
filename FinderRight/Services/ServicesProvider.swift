@@ -579,6 +579,20 @@ final class ServicesProvider: NSObject {
         convertImages(pboard, format: "heic", actionName: "convertImageToHEIC")
     }
 
+    @objc func printFiles(_ pboard: NSPasteboard,
+                          userData: String?,
+                          error: AutoreleasingUnsafeMutablePointer<NSString?>?) {
+        guard isInvokedFromFinder("printFiles"),
+              ensureFeatureEnabled(MenuFeatureCatalog.print) else { return }
+        let items = fileURLs(from: pboard)
+        guard !items.isEmpty else { return }
+        performFileAction(IPCRequest(
+            id: UUID().uuidString,
+            action: "printFiles",
+            payload: ["items": .stringArray(items.map(\.path))]
+        ), feature: MenuFeatureCatalog.print)
+    }
+
     private func convertImages(_ pboard: NSPasteboard, format: String, actionName: String) {
         guard isInvokedFromFinder(actionName),
               ensureFeatureEnabled(MenuFeatureCatalog.imageTools) else { return }

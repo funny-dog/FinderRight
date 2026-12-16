@@ -8,19 +8,39 @@ import FinderRightKit
 final class ClipboardViewState: ObservableObject {
     @Published var isTargeted = false
     @Published var selectedId: UUID? = nil
+    @Published var searchQuery: String = ""
+    @Published var focusSearchTrigger: UInt64 = 0
+
+    func visibleItems(from items: [ClipboardItem], showDetails: Bool) -> [ClipboardItem] {
+        guard showDetails else { return items }
+        return ClipboardHistoryStore.filteredItems(items, query: searchQuery)
+    }
+
+    func resetSearch() {
+        if !searchQuery.isEmpty {
+            searchQuery = ""
+        }
+    }
 }
 
 struct ClipboardHistoryView: View {
     @ObservedObject private var service = ClipboardHistoryService.shared
     @ObservedObject var viewState: ClipboardViewState
     @AppStorage(FRThemeID.storageKey) private var themeRaw = FRThemeID.midnight.rawValue
+    @FocusState private var searchFocused: Bool
+    @FRState private var lastTopItemId: UUID? = nil
+
+    private var visibleItems: [ClipboardItem] {
+        viewState.visibleItems(from: service.items, showDetails: service.showDetails)
+    }
 
     private var activeItem: ClipboardItem? {
+        let items = visibleItems
         if let selectedId = viewState.selectedId,
-           let matched = service.items.first(where: { $0.id == selectedId }) {
+           let matched = items.first(where: { $0.id == selectedId }) {
             return matched
         }
-        return service.items.first
+        return items.first
     }
 
     var body: some View {
@@ -54,21 +74,52 @@ struct ClipboardHistoryView: View {
         .ignoresSafeArea()
         .id(themeRaw)
         .onAppear {
-            if viewState.selectedId == nil {
-                viewState.selectedId = service.items.first?.id
-            }
+            lastTopItemId = service.items.first?.id
+            syncSelection(preferFirst: viewState.selectedId == nil)
         }
         .onChange(of: service.items.map(\.id)) { ids in
-            if let first = ids.first, viewState.selectedId == nil || !ids.contains(viewState.selectedId!) {
-                viewState.selectedId = first
-            } else if let first = ids.first, viewState.selectedId != first {
-                // 新复制的记录出现在顶部时同步更新详情预览
-                viewState.selectedId = first
-            }
+            let newTopId = ids.first
+            let topChanged = newTopId != lastTopItemId
+            lastTopItemId = newTopId
             if ids.isEmpty {
+                viewState.resetSearch()
                 viewState.selectedId = nil
+                return
+            }
+            // 新复制的记录出现在顶部时同步更新详情预览，删除后面项时保留 nextSelectedId
+            syncSelection(preferFirst: topChanged)
+        }
+        .onChange(of: viewState.searchQuery) { _ in
+            syncSelection(preferFirst: false)
+        }
+        .onChange(of: service.showDetails) { showDetails in
+            if !showDetails {
+                searchFocused = false
+                viewState.resetSearch()
+            }
+            syncSelection(preferFirst: false)
+        }
+        .onChange(of: viewState.focusSearchTrigger) { _ in
+            if service.showDetails && !service.items.isEmpty {
+                searchFocused = true
             }
         }
+    }
+
+    private func syncSelection(preferFirst: Bool) {
+        let items = visibleItems
+        guard let firstId = items.first?.id else {
+            viewState.selectedId = nil
+            return
+        }
+        if preferFirst {
+            viewState.selectedId = firstId
+            return
+        }
+        if let selectedId = viewState.selectedId, items.contains(where: { $0.id == selectedId }) {
+            return
+        }
+        viewState.selectedId = firstId
     }
 
     // MARK: - 顶栏
@@ -95,6 +146,7 @@ struct ClipboardHistoryView: View {
             .help("记录条数")
 
             FRIconButton(systemName: "trash", help: "清空剪贴板", isDestructive: true) {
+                viewState.resetSearch()
                 viewState.selectedId = nil
                 service.clear()
             }
@@ -107,6 +159,10 @@ struct ClipboardHistoryView: View {
                 accessibilityLabelKey: "详情"
             ) {
                 let next = !service.showDetails
+                if !next {
+                    searchFocused = false
+                    viewState.resetSearch()
+                }
                 service.setShowDetails(next)
                 ClipboardHistoryController.shared.updateLayout(showDetails: next, animated: true)
             }
@@ -146,10 +202,22 @@ struct ClipboardHistoryView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if service.showDetails {
+                let items = visibleItems
                 HStack(spacing: 0) {
-                    listColumn
-                        .frame(width: 240)
-                        .frame(maxHeight: .infinity)
+                    VStack(spacing: 0) {
+                        searchField
+                            .padding(.horizontal, 8)
+                            .padding(.top, 8)
+                            .padding(.bottom, 6)
+                        FRDivider()
+                        if items.isEmpty {
+                            noSearchMatchesView
+                        } else {
+                            listColumn(items: items)
+                        }
+                    }
+                    .frame(width: 240)
+                    .frame(maxHeight: .infinity)
 
                     Rectangle()
                         .fill(FRTheme.border)
@@ -159,17 +227,62 @@ struct ClipboardHistoryView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             } else {
-                listColumn
+                listColumn(items: service.items)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
     }
 
-    private var listColumn: some View {
+    private var searchField: some View {
+        FRTextFieldContainer(symbol: "magnifyingglass", isFocused: searchFocused, height: 28) {
+            TextField("搜索剪贴板", text: $viewState.searchQuery)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12.5))
+                .foregroundColor(FRTheme.text)
+                .focused($searchFocused)
+                .accessibilityLabel(Text("搜索剪贴板"))
+            if !viewState.searchQuery.isEmpty {
+                Button {
+                    viewState.resetSearch()
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 12))
+                        .frame(width: 18, height: 18)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundColor(FRTheme.mute)
+                .help(Text("清除搜索"))
+                .accessibilityLabel(Text("清除搜索"))
+            }
+        }
+    }
+
+    private var noSearchMatchesView: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 20, weight: .light))
+                .foregroundColor(FRTheme.mute.opacity(0.8))
+                .accessibilityHidden(true)
+            Text("没有匹配的剪贴板记录")
+                .font(.system(size: 12))
+                .foregroundColor(FRTheme.mute)
+                .multilineTextAlignment(.center)
+            Button("清除搜索") {
+                viewState.resetSearch()
+            }
+            .buttonStyle(.frSecondary)
+            .controlSize(.small)
+        }
+        .padding(.horizontal, 16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func listColumn(items: [ClipboardItem]) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 2) {
-                    ForEach(service.items) { item in
+                    ForEach(items) { item in
                         ClipboardHistoryRow(
                             item: item,
                             isSelected: activeItem?.id == item.id,
@@ -182,11 +295,12 @@ struct ClipboardHistoryView: View {
                                 }
                             },
                             onDelete: {
-                                let nextId = ClipboardHistoryStore.nextSelectedIdAfterRemoval(in: service.items, removingId: item.id)
+                                let nextId = ClipboardHistoryStore.nextSelectedIdAfterRemoval(in: items, removingId: item.id)
                                 service.removeItem(id: item.id)
                                 viewState.selectedId = nextId
                             },
                             onClearAll: {
+                                viewState.resetSearch()
                                 viewState.selectedId = nil
                                 service.clear()
                             },

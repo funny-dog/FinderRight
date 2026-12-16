@@ -174,10 +174,13 @@ enum RegressionTests {
 
         runTest("剪贴板历史：容量上限、去重置顶、单项移除与配置持久化") {
             try assertEqual(ClipboardHistoryLimitPreset.defaultLimit, 5)
+            try assertEqual(ClipboardHistoryLimitPreset.allCases.map(\.rawValue), [5, 10, 20, 50, 100])
             try assertEqual(ClipboardHistoryLimitPreset.normalize(5), 5)
             try assertEqual(ClipboardHistoryLimitPreset.normalize(10), 10)
-            try assertEqual(ClipboardHistoryLimitPreset.normalize(15), 15)
+            try assertEqual(ClipboardHistoryLimitPreset.normalize(15), 20, "旧版 15 条预设应平滑迁移为 20 条")
             try assertEqual(ClipboardHistoryLimitPreset.normalize(20), 20)
+            try assertEqual(ClipboardHistoryLimitPreset.normalize(50), 50)
+            try assertEqual(ClipboardHistoryLimitPreset.normalize(100), 100)
             try assertEqual(ClipboardHistoryLimitPreset.normalize(0), 5)
             try assertEqual(ClipboardHistoryLimitPreset.normalize(12), 5)
 
@@ -233,7 +236,7 @@ enum RegressionTests {
             try assertEqual(config.screenshotEnabled, false)
 
             config.clipboardEnabled = false
-            config.clipboardHistoryLimit = 15
+            config.clipboardHistoryLimit = 50
             config.clipboardRecordSensitive = true
             config.clipboardWindowPinned = true
             config.clipboardShowDetails = true
@@ -241,11 +244,20 @@ enum RegressionTests {
 
             let reloaded = SharedConfig(fileURL: configURL)
             try assertEqual(reloaded.clipboardEnabled, false)
-            try assertEqual(reloaded.clipboardHistoryLimit, 15)
+            try assertEqual(reloaded.clipboardHistoryLimit, 50)
             try assertEqual(reloaded.clipboardRecordSensitive, true)
             try assertEqual(reloaded.clipboardWindowPinned, true)
             try assertEqual(reloaded.clipboardShowDetails, true)
             try assertEqual(reloaded.screenshotEnabled, true)
+
+            reloaded.clipboardHistoryLimit = 100
+            try assertEqual(SharedConfig(fileURL: configURL).clipboardHistoryLimit, 100)
+
+            // 模拟老版本 settings.plist 保存的 15 条配置，读取时平滑迁移为 20 条
+            let legacyPlist: [String: Any] = ["clipboardHistoryLimit": 15]
+            let legacyData = try PropertyListSerialization.data(fromPropertyList: legacyPlist, format: .binary, options: 0)
+            try legacyData.write(to: configURL)
+            try assertEqual(SharedConfig(fileURL: configURL).clipboardHistoryLimit, 20)
 
             reloaded.clipboardHistoryLimit = 99
             try assertEqual(SharedConfig(fileURL: configURL).clipboardHistoryLimit, 5)
@@ -539,6 +551,127 @@ enum RegressionTests {
             try assertEqual(navStore.items.map(\.id), [navA, navC])
             navStore.remove(id: navA)
             try assertEqual(ClipboardHistoryStore.nextSelectedIdAfterRemoval(in: navStore.items, removingId: navC), nil)
+        }
+
+        runTest("剪贴板历史：展开态搜索过滤与键盘焦点冲突决策") {
+            let longPrefix = String(repeating: "a", count: 220)
+            let textA = ClipboardItem(kind: .text("Hello FinderRight"))
+            let textLong = ClipboardItem(kind: .text("\(longPrefix) SecretKeywordTail"))
+            let fileItem = ClipboardItem(kind: .files([
+                URL(fileURLWithPath: "/Users/demo/Projects/Report_Q4.pdf"),
+                URL(fileURLWithPath: "/Users/demo/Archive/notes.md"),
+            ]))
+            let imageItem = ClipboardItem(kind: .image(Data([0x89, 0x50, 0x4E, 0x47]), pixelWidth: 64, pixelHeight: 64))
+            let allItems = [textA, textLong, fileItem, imageItem]
+
+            // 空与空白搜索词返回原列表并保持顺序
+            try assertEqual(ClipboardHistoryStore.filteredItems(allItems, query: ""), allItems)
+            try assertEqual(ClipboardHistoryStore.filteredItems(allItems, query: "   \n\t "), allItems)
+
+            // 大小写不敏感匹配文本正文（含超长正文尾部）
+            try assertEqual(ClipboardHistoryStore.filteredItems(allItems, query: "finderright"), [textA])
+            try assertEqual(ClipboardHistoryStore.filteredItems(allItems, query: "secretkeywordtail"), [textLong])
+
+            // 匹配文件条目的文件名与目录路径，图片条目不匹配
+            try assertEqual(ClipboardHistoryStore.filteredItems(allItems, query: "report_q4"), [fileItem])
+            try assertEqual(ClipboardHistoryStore.filteredItems(allItems, query: "/users/demo/archive"), [fileItem])
+            try assertEqual(ClipboardHistoryStore.filteredItems(allItems, query: "64"), [])
+
+            // 过滤后列表的上下选择与删除下一项联动
+            let filtered = ClipboardHistoryStore.filteredItems(allItems, query: "e")
+            try assertEqual(filtered, [textA, textLong, fileItem])
+            try assertEqual(ClipboardHistoryStore.adjacentItemId(in: filtered, currentId: textA.id, movingDown: true), textLong.id)
+            try assertEqual(ClipboardHistoryStore.nextSelectedIdAfterRemoval(in: filtered, removingId: textLong.id), fileItem.id)
+
+            // 键盘导航决策：⌘F 仅在展开态且有条目时聚焦搜索框
+            try assertEqual(
+                ClipboardKeyboardNavigation.action(
+                    keyCode: 3, charactersIgnoringModifiers: "f",
+                    hasCommand: true, hasOption: false, hasControl: false, hasShift: false,
+                    showDetails: true, hasAnyItems: true, hasVisibleItems: true,
+                    hasSearchQuery: false, isEditingSearchField: false, isComposingText: false
+                ),
+                .focusSearch
+            )
+            try assertNil(
+                ClipboardKeyboardNavigation.action(
+                    keyCode: 3, charactersIgnoringModifiers: "f",
+                    hasCommand: true, hasOption: false, hasControl: false, hasShift: false,
+                    showDetails: false, hasAnyItems: true, hasVisibleItems: true,
+                    hasSearchQuery: false, isEditingSearchField: false, isComposingText: false
+                ),
+                "紧凑模式不触发搜索聚焦"
+            )
+
+            // Esc：展开态有搜索词时优先清空，否则关闭面板
+            try assertEqual(
+                ClipboardKeyboardNavigation.action(
+                    keyCode: ClipboardKeyboardNavigation.escapeKeyCode, charactersIgnoringModifiers: nil,
+                    hasCommand: false, hasOption: false, hasControl: false, hasShift: false,
+                    showDetails: true, hasAnyItems: true, hasVisibleItems: false,
+                    hasSearchQuery: true, isEditingSearchField: true, isComposingText: false
+                ),
+                .clearSearch
+            )
+            try assertEqual(
+                ClipboardKeyboardNavigation.action(
+                    keyCode: ClipboardKeyboardNavigation.escapeKeyCode, charactersIgnoringModifiers: nil,
+                    hasCommand: false, hasOption: false, hasControl: false, hasShift: false,
+                    showDetails: true, hasAnyItems: true, hasVisibleItems: true,
+                    hasSearchQuery: false, isEditingSearchField: true, isComposingText: false
+                ),
+                .closePanel
+            )
+
+            // 焦点在搜索框时普通 Delete 放行删字，⌘Delete 删除选中条目；非编辑态普通 Delete 可删条目
+            try assertNil(
+                ClipboardKeyboardNavigation.action(
+                    keyCode: ClipboardKeyboardNavigation.deleteKeyCode, charactersIgnoringModifiers: nil,
+                    hasCommand: false, hasOption: false, hasControl: false, hasShift: false,
+                    showDetails: true, hasAnyItems: true, hasVisibleItems: true,
+                    hasSearchQuery: true, isEditingSearchField: true, isComposingText: false
+                ),
+                "搜索框编辑中普通 Delete 必须放行给输入框删字"
+            )
+            try assertEqual(
+                ClipboardKeyboardNavigation.action(
+                    keyCode: ClipboardKeyboardNavigation.deleteKeyCode, charactersIgnoringModifiers: nil,
+                    hasCommand: true, hasOption: false, hasControl: false, hasShift: false,
+                    showDetails: true, hasAnyItems: true, hasVisibleItems: true,
+                    hasSearchQuery: true, isEditingSearchField: true, isComposingText: false
+                ),
+                .deleteActive,
+                "搜索框编辑中 ⌘Delete 仍应删除选中条目"
+            )
+            try assertEqual(
+                ClipboardKeyboardNavigation.action(
+                    keyCode: ClipboardKeyboardNavigation.deleteKeyCode, charactersIgnoringModifiers: nil,
+                    hasCommand: false, hasOption: false, hasControl: false, hasShift: false,
+                    showDetails: true, hasAnyItems: true, hasVisibleItems: true,
+                    hasSearchQuery: false, isEditingSearchField: false, isComposingText: false
+                ),
+                .deleteActive
+            )
+
+            // 中文输入法组字状态（hasMarkedText）下不拦截回车或 Esc
+            try assertNil(
+                ClipboardKeyboardNavigation.action(
+                    keyCode: ClipboardKeyboardNavigation.returnKeyCode, charactersIgnoringModifiers: "\r",
+                    hasCommand: false, hasOption: false, hasControl: false, hasShift: false,
+                    showDetails: true, hasAnyItems: true, hasVisibleItems: true,
+                    hasSearchQuery: true, isEditingSearchField: true, isComposingText: true
+                ),
+                "组字态下不得拦截回车复制"
+            )
+            try assertNil(
+                ClipboardKeyboardNavigation.action(
+                    keyCode: ClipboardKeyboardNavigation.escapeKeyCode, charactersIgnoringModifiers: nil,
+                    hasCommand: false, hasOption: false, hasControl: false, hasShift: false,
+                    showDetails: true, hasAnyItems: true, hasVisibleItems: true,
+                    hasSearchQuery: true, isEditingSearchField: true, isComposingText: true
+                ),
+                "组字态下不得拦截 Esc"
+            )
         }
 
         runTest("剪贴板窗口：展开后恢复简略态应还原原位置与尺寸") {

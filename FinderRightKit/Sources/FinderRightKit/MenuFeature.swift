@@ -167,6 +167,7 @@ public enum MenuFeatureCatalog {
     public static let batchRename  = "feature.batchRename"
     public static let createSymlink = "feature.createSymlink"
     public static let imageTools   = "feature.imageTools"
+    public static let print        = "feature.print"
     public static let compress     = "feature.compress"
     public static let decompress   = "feature.decompress"
     public static let toggleHidden = "feature.toggleHidden"
@@ -223,6 +224,8 @@ public enum MenuFeatureCatalog {
                         ServiceMenuDeclaration(message: "convertImageToJPEG", menuItemTitle: "FinderRight: Convert to JPEG"),
                         ServiceMenuDeclaration(message: "convertImageToHEIC", menuItemTitle: "FinderRight: Convert to HEIC")
                     ]),
+        MenuFeature(id: print,        nameKey: "打印",           descriptionKey: "打印选中的文件（仅本机有可用打印机时显示）", systemImage: "printer", tint: .blue,
+                    serviceDeclaration: ServiceMenuDeclaration(message: "printFiles", menuItemTitle: "FinderRight: Print")),
         MenuFeature(id: compress,     nameKey: "压缩为 ZIP",     descriptionKey: "打包为跨平台 UTF-8 编码 ZIP",     systemImage: "doc.zipper", tint: .brown,
                     serviceDeclaration: ServiceMenuDeclaration(message: "compressZip", menuItemTitle: "FinderRight: Compress to ZIP")),
         MenuFeature(id: decompress,   nameKey: "解压到当前目录", descriptionKey: "解压到当前目录，支持加密 ZIP",         systemImage: "shippingbox.and.arrow.backward", tint: .brown,

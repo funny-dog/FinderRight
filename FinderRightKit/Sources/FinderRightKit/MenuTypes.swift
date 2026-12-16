@@ -12,8 +12,8 @@ public enum MenuTargetLocation: Equatable {
 public enum SelectionKind: Equatable {
     case empty                                                          // 空白处（无选中项）
     case singleFolder                                                   // 单个文件夹
-    case singleFile(isTextEligible: Bool, isArchive: Bool, isRegularFile: Bool = true, isLineCountable: Bool = false, isComparable: Bool = true) // 单个普通文件
-    case multiple(count: Int, hasRegularFiles: Bool, hasArchives: Bool, canCompareFiles: Bool = false) // 多个文件/文件夹
+    case singleFile(isTextEligible: Bool, isArchive: Bool, isRegularFile: Bool = true, isLineCountable: Bool = false, isComparable: Bool = true, isPrintable: Bool = true) // 单个普通文件
+    case multiple(count: Int, hasRegularFiles: Bool, hasArchives: Bool, canCompareFiles: Bool = false, hasPrintableFiles: Bool = false) // 多个文件/文件夹
 }
 
 /// 模板纯数据
@@ -202,6 +202,8 @@ public struct MenuBuildInput: Equatable {
     public var filePermissionsTitle: String?
     /// 文件权限行悬浮提示（所有者信息 + 点击复制引导）
     public var filePermissionsToolTip: String?
+    /// 本机是否存在可用打印机（由主 App 刷新并写入共享配置，扩展直接读取缓存）
+    public var hasAvailablePrinters: Bool
 
     public init(
         location: MenuTargetLocation,
@@ -223,7 +225,8 @@ public struct MenuBuildInput: Equatable {
         diskUsageToolTip: String? = nil,
         isDiskUsageInteractive: Bool = false,
         filePermissionsTitle: String? = nil,
-        filePermissionsToolTip: String? = nil
+        filePermissionsToolTip: String? = nil,
+        hasAvailablePrinters: Bool = false
     ) {
         self.location = location
         self.selection = selection
@@ -245,6 +248,7 @@ public struct MenuBuildInput: Equatable {
         self.isDiskUsageInteractive = isDiskUsageInteractive
         self.filePermissionsTitle = filePermissionsTitle
         self.filePermissionsToolTip = filePermissionsToolTip
+        self.hasAvailablePrinters = hasAvailablePrinters
     }
 }
 

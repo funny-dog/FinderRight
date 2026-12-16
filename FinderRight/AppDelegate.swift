@@ -75,6 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ClipboardHistoryService.shared.start()
         GlobalClipboardShortcut.shared.start { ClipboardHistoryController.shared.toggleFromShortcut() }
         ScreenshotService.shared.start()
+        PrinterService.shared.start()
         ServiceShortcutSync.run()
         ServicesProvider.register { [weak self] urls, caller in
             self?.quickSearchContextCoordinator.deliverService(urls: urls, callerBundleId: caller)

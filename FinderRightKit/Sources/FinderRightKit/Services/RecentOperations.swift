@@ -4,7 +4,7 @@ import Foundation
 public struct OperationRecord: Codable, Identifiable, Equatable {
 
     public enum Kind: String, Codable {
-        case compress, decompress, paste, move, copy, undo, createFile, cut, symlink, convertImage, scaleImage, rename, customCommand
+        case compress, decompress, paste, move, copy, undo, createFile, cut, symlink, convertImage, scaleImage, rename, customCommand, print
     }
 
     public let id: UUID

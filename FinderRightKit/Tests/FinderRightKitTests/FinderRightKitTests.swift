@@ -24,6 +24,8 @@ struct FinderRightKitTestsRunner {
         PermissionGuideTests.run()
         TransferTests.run()
         AdaptiveLinkTests.run()
+        PrintTests.run()
+        SettingsKeyboardTests.run()
         RegressionTests.run()
 
         print("\n-----------------------------------------")

@@ -5,8 +5,9 @@ import CoreGraphics
 public enum ClipboardHistoryLimitPreset: Int, CaseIterable, Identifiable {
     case five = 5
     case ten = 10
-    case fifteen = 15
     case twenty = 20
+    case fifty = 50
+    case hundred = 100
 
     public static let defaultLimit = 5
 
@@ -16,14 +17,16 @@ public enum ClipboardHistoryLimitPreset: Int, CaseIterable, Identifiable {
         switch self {
         case .five: return "5 条"
         case .ten: return "10 条"
-        case .fifteen: return "15 条"
         case .twenty: return "20 条"
+        case .fifty: return "50 条"
+        case .hundred: return "100 条"
         }
     }
 
-    /// 规范化存储的条数配置，不在预设范围内时回退为默认 5 条
+    /// 规范化存储的条数配置：旧版预设 15 条平滑迁移为 20 条，其他非预设值回退为默认 5 条
     public static func normalize(_ value: Int) -> Int {
-        Self(rawValue: value)?.rawValue ?? defaultLimit
+        if value == 15 { return Self.twenty.rawValue }
+        return Self(rawValue: value)?.rawValue ?? defaultLimit
     }
 }
 
@@ -137,6 +140,28 @@ public struct ClipboardHistoryStore: Equatable {
 
     public mutating func clear() {
         items.removeAll()
+    }
+
+    /// 按搜索词大小写不敏感过滤条目（空白搜索词返回原列表并保持顺序）。
+    /// 匹配文本正文、文件条目的文件名与路径；纯图片条目在有搜索词时不匹配。
+    public static func filteredItems(_ items: [ClipboardItem], query: String) -> [ClipboardItem] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return items }
+        return items.filter { matches($0, query: trimmed) }
+    }
+
+    private static func matches(_ item: ClipboardItem, query: String) -> Bool {
+        switch item.kind {
+        case .text(let text):
+            return text.localizedCaseInsensitiveContains(query)
+        case .files(let urls):
+            return urls.contains { url in
+                url.lastPathComponent.localizedCaseInsensitiveContains(query)
+                    || url.path.localizedCaseInsensitiveContains(query)
+            }
+        case .image:
+            return false
+        }
     }
 
     /// 键盘上下切换条目：未选中或当前项不存在时落回首项，到达首尾时夹紧不越界。
@@ -626,5 +651,78 @@ public enum ClipboardWindowLayout {
             frame.origin.y = max(visible.minY, visible.maxY - frame.height)
         }
         return frame
+    }
+}
+
+/// 剪贴板面板键盘事件决策动作（纯逻辑，供控制器与单元测试共用）。
+public enum ClipboardKeyboardAction: Equatable {
+    case focusSearch
+    case clearSearch
+    case closePanel
+    case moveSelection(down: Bool)
+    case copyActive
+    case deleteActive
+}
+
+public enum ClipboardKeyboardNavigation {
+    public static let returnKeyCode: UInt16 = 36
+    public static let deleteKeyCode: UInt16 = 51
+    public static let escapeKeyCode: UInt16 = 53
+    public static let keypadEnterKeyCode: UInt16 = 76
+    public static let forwardDeleteKeyCode: UInt16 = 117
+    public static let downArrowKeyCode: UInt16 = 125
+    public static let upArrowKeyCode: UInt16 = 126
+
+    public static func action(
+        keyCode: UInt16,
+        charactersIgnoringModifiers: String?,
+        hasCommand: Bool,
+        hasOption: Bool,
+        hasControl: Bool,
+        hasShift: Bool,
+        showDetails: Bool,
+        hasAnyItems: Bool,
+        hasVisibleItems: Bool,
+        hasSearchQuery: Bool,
+        isEditingSearchField: Bool,
+        isComposingText: Bool
+    ) -> ClipboardKeyboardAction? {
+        // 输入法组字中全部放行，避免回车上屏或 Esc 取消组字被误拦截
+        guard !isComposingText else { return nil }
+
+        let noMods = !hasCommand && !hasOption && !hasControl && !hasShift
+        let commandOnly = hasCommand && !hasOption && !hasControl && !hasShift
+
+        // ⌘F 在展开态聚焦搜索框
+        if commandOnly, charactersIgnoringModifiers?.lowercased() == "f",
+           showDetails, hasAnyItems {
+            return .focusSearch
+        }
+
+        // Esc：展开态有搜索词时优先清空，否则关闭面板
+        if noMods, keyCode == escapeKeyCode {
+            return (showDetails && hasSearchQuery) ? .clearSearch : .closePanel
+        }
+
+        guard hasVisibleItems else { return nil }
+
+        if noMods, keyCode == upArrowKeyCode {
+            return .moveSelection(down: false)
+        }
+        if noMods, keyCode == downArrowKeyCode {
+            return .moveSelection(down: true)
+        }
+        if noMods, keyCode == returnKeyCode || keyCode == keypadEnterKeyCode {
+            return .copyActive
+        }
+        if keyCode == deleteKeyCode || keyCode == forwardDeleteKeyCode {
+            if commandOnly {
+                return .deleteActive
+            }
+            if noMods, !isEditingSearchField {
+                return .deleteActive
+            }
+        }
+        return nil
     }
 }

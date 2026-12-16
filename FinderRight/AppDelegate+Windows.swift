@@ -9,7 +9,7 @@ extension AppDelegate {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             if self.settingsWindow == nil {
-                let win = NSWindow(
+                let win = SettingsWindow(
                     contentRect: NSRect(origin: .zero, size: SettingsWindowLayout.defaultFullSize),
                     // 侧边栏延伸到标题栏下方：隐藏标题文字、标题栏透明。
                     // 刻意不设 isMovableByWindowBackground：整窗背景拖动会和 SwiftUI 的拖拽排序抢事件，
@@ -152,6 +152,73 @@ extension AppDelegate {
         TransientWindowManager.shared.windowWillClose(closing)
     }
 
+}
+
+// MARK: - 设置窗口（键盘导航与 ⌘W 关闭）
+
+private final class SettingsWindow: NSWindow {
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, handleKeyDown(event) {
+            return
+        }
+        super.sendEvent(event)
+    }
+
+    private func handleKeyDown(_ event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        let input = SettingsKeyInput(
+            keyCode: event.keyCode,
+            charactersIgnoringModifiers: event.charactersIgnoringModifiers,
+            hasCommand: flags.contains(.command),
+            hasControl: flags.contains(.control),
+            hasOption: flags.contains(.option),
+            hasShift: flags.contains(.shift)
+        )
+        let context = SettingsKeyboardContext(
+            isCompactMode: SettingsPresentation.shared.isCompact,
+            isTransitioning: SettingsPresentation.shared.isTransitioning,
+            hasPresentedSheet: attachedSheet != nil,
+            isRecordingShortcut: SettingsNavigation.shared.isRecordingShortcut,
+            isEditingText: isEditingText,
+            isControlFocused: isControlFocused
+        )
+        guard let command = SettingsKeyboardNavigation.command(for: input, context: context) else {
+            return false
+        }
+        switch command {
+        case .closeWindow:
+            performClose(nil)
+            return true
+        case .selectTab, .selectPreviousTab, .selectNextTab:
+            let previousTab = SettingsNavigation.shared.selectedTab
+            guard SettingsNavigation.shared.handleKeyboardCommand(command) else {
+                return false
+            }
+            if SettingsNavigation.shared.selectedTab != previousTab {
+                makeFirstResponder(nil)
+            }
+            return true
+        }
+    }
+
+    private var isEditingText: Bool {
+        guard let responder = firstResponder else { return false }
+        if responder is NSText { return true }
+        if let textField = responder as? NSTextField, textField.isEditable { return true }
+        return false
+    }
+
+    private var isControlFocused: Bool {
+        guard let responder = firstResponder else { return false }
+        return responder is NSPopUpButton
+            || responder is NSSegmentedControl
+            || responder is NSSlider
+            || responder is NSStepper
+            || responder is NSTableView
+            || responder is NSOutlineView
+            || responder is NSComboBox
+            || responder is NSDatePicker
+    }
 }
 
 // MARK: - 窗口拖动条
