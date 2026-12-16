@@ -61,10 +61,19 @@ final class QuickSearchActionExecutor {
 
     /// 在后台队列拉取最新配置与动态状态快照，避免阻塞主线程与按键事件。
     func loadSnapshot(completion: @escaping (QuickSearchActionSnapshot) -> Void) {
+        performOnWorkQueue({ $0 }, completion: completion)
+    }
+
+    /// 在后台队列拉取快照并执行纯/磁盘计算后回传主线程。
+    func performOnWorkQueue<T>(
+        _ work: @escaping (QuickSearchActionSnapshot) -> T,
+        completion: @escaping (T) -> Void
+    ) {
         workQueue.async { [snapshotProvider] in
             let snapshot = snapshotProvider()
+            let output = work(snapshot)
             DispatchQueue.main.async {
-                completion(snapshot)
+                completion(output)
             }
         }
     }

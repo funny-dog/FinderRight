@@ -126,9 +126,7 @@ final class FinderShortcutInterceptor {
         var newChords: [String: FinderKeyTakeover.KeyChord] = [:]
         for (actionId, shortcut) in SharedConfig.shared.shortcuts where Self.canHandle(actionId) {
             let featureId = actionId.replacingOccurrences(of: "shortcut.", with: "feature.")
-            if (MenuFeatureCatalog.developerFeatureIds.contains(featureId)
-                || featureId == MenuFeatureCatalog.copyAdaptiveLink
-                || featureId == MenuFeatureCatalog.print),
+            if MenuFeatureCatalog.shortcutGatedFeatureIds.contains(featureId),
                !SharedConfig.shared.isActionEnabled(featureId) { continue }
             if actionId == FinderKeyTakeover.printActionId,
                !SharedConfig.shared.hasAvailablePrinters { continue }
@@ -638,15 +636,18 @@ final class FinderShortcutInterceptor {
 
     /// 各动作在访达「服务」子菜单里可能显示的标题（英文原文 + 本 App 各语言译名）。
     /// 服务标题跟随系统语言，菜单项标识都是 `_processRequest:`，只能按标题认。
-    private static let serviceTitles: [String: Set<String>] = {
-        let translations = Bundle.main.paths(forResourcesOfType: "lproj", inDirectory: nil).compactMap { lproj in
+    private static let serviceTranslations: [[String: String]] = {
+        Bundle.main.paths(forResourcesOfType: "lproj", inDirectory: nil).compactMap { lproj in
             NSDictionary(contentsOfFile: (lproj as NSString).appendingPathComponent("ServicesMenu.strings")) as? [String: String]
         }
+    }()
+
+    private static let serviceTitles: [String: Set<String>] = {
         var result: [String: Set<String>] = [:]
         // 打开路径只是打开输入框，不需要选中项，直接调用，不走服务
         for binding in ServiceShortcuts.bindings
         where !FinderKeyTakeover.handlesAction(binding.actionId) && binding.actionId != FinderKeyTakeover.goToDirectoryActionId {
-            result[binding.actionId] = FinderKeyTakeover.serviceMenuTitles(menuTitle: binding.menuTitle, translations: translations)
+            result[binding.actionId] = FinderKeyTakeover.serviceMenuTitles(menuTitle: binding.menuTitle, translations: serviceTranslations)
         }
         return result
     }()
@@ -654,13 +655,10 @@ final class FinderShortcutInterceptor {
     /// 快速搜索服务在访达「服务」子菜单里可能显示的本地化标题，供快捷呼出优先获取选区时复用。
     /// 单独保存而不放进 serviceTitles：找不到服务时不能把快捷键交还访达，仍要打开快速搜索。
     private static let goToDirectoryServiceTitles: Set<String> = {
-        let translations = Bundle.main.paths(forResourcesOfType: "lproj", inDirectory: nil).compactMap { lproj in
-            NSDictionary(contentsOfFile: (lproj as NSString).appendingPathComponent("ServicesMenu.strings")) as? [String: String]
-        }
         guard let binding = ServiceShortcuts.bindings.first(where: { $0.actionId == FinderKeyTakeover.goToDirectoryActionId }) else {
             return []
         }
-        return FinderKeyTakeover.serviceMenuTitles(menuTitle: binding.menuTitle, translations: translations)
+        return FinderKeyTakeover.serviceMenuTitles(menuTitle: binding.menuTitle, translations: serviceTranslations)
     }()
 
     /// 检查辅助功能权限但不弹出系统授权提示

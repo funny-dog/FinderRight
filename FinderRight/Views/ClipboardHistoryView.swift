@@ -16,6 +16,14 @@ final class ClipboardViewState: ObservableObject {
         return ClipboardHistoryStore.filteredItems(items, query: searchQuery)
     }
 
+    func activeItem(in visibleItems: [ClipboardItem]) -> ClipboardItem? {
+        if let selectedId,
+           let matched = visibleItems.first(where: { $0.id == selectedId }) {
+            return matched
+        }
+        return visibleItems.first
+    }
+
     func resetSearch() {
         if !searchQuery.isEmpty {
             searchQuery = ""
@@ -35,21 +43,19 @@ struct ClipboardHistoryView: View {
     }
 
     private var activeItem: ClipboardItem? {
-        let items = visibleItems
-        if let selectedId = viewState.selectedId,
-           let matched = items.first(where: { $0.id == selectedId }) {
-            return matched
-        }
-        return items.first
+        viewState.activeItem(in: visibleItems)
     }
 
     var body: some View {
+        let minSize = service.showDetails
+            ? ClipboardHistoryController.expandedMinSize
+            : ClipboardHistoryController.compactMinSize
         VStack(spacing: 0) {
             headerBar
             FRDivider()
             contentArea
         }
-        .frame(minWidth: service.showDetails ? 560 : 268, minHeight: service.showDetails ? 340 : 240)
+        .frame(minWidth: minSize.width, minHeight: minSize.height)
         .frWindowBackground()
         .overlay {
             if viewState.isTargeted {
@@ -159,10 +165,6 @@ struct ClipboardHistoryView: View {
                 accessibilityLabelKey: "详情"
             ) {
                 let next = !service.showDetails
-                if !next {
-                    searchFocused = false
-                    viewState.resetSearch()
-                }
                 service.setShowDetails(next)
                 ClipboardHistoryController.shared.updateLayout(showDetails: next, animated: true)
             }
@@ -242,17 +244,9 @@ struct ClipboardHistoryView: View {
                 .focused($searchFocused)
                 .accessibilityLabel(Text("搜索剪贴板"))
             if !viewState.searchQuery.isEmpty {
-                Button {
+                FRIconButton(systemName: "xmark.circle.fill", help: "清除搜索") {
                     viewState.resetSearch()
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 12))
-                        .frame(width: 18, height: 18)
-                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .foregroundColor(FRTheme.mute)
-                .help(Text("清除搜索"))
                 .accessibilityLabel(Text("清除搜索"))
             }
         }

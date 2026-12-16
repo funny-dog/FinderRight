@@ -160,7 +160,7 @@ struct TransferProgressView: View {
                     } label: {
                         HStack(spacing: 6) {
                             Circle()
-                                .fill(phaseDotColor(task.phase))
+                                .fill(phaseAccentColor(task.phase))
                                 .frame(width: 7, height: 7)
                                 .accessibilityHidden(true)
                             Text(verbatim: taskShortTitle(task))
@@ -236,7 +236,7 @@ struct TransferProgressView: View {
                     total: Double(max(1, task.totalCount))
                 )
                 .progressViewStyle(.linear)
-                .tint(progressTint(task.phase))
+                .tint(phaseAccentColor(task.phase))
                 .accessibilityIdentifier("transfer.progress")
                 .accessibilityLabel(Text(L("传输进度")))
                 .accessibilityValue(Text(verbatim: progressDescription(task)))
@@ -519,21 +519,12 @@ struct TransferProgressView: View {
         }
     }
 
-    private func phaseDotColor(_ phase: TransferBatchTask.Phase) -> Color {
+    private func phaseAccentColor(_ phase: TransferBatchTask.Phase) -> Color {
         switch phase {
         case .queued, .cancelled: return FRTheme.mute
         case .running: return FRTheme.accentText
         case .cancelling, .partialFailure, .failed: return FRTheme.warnText
         case .completed: return FRTheme.okText
-        }
-    }
-
-    private func progressTint(_ phase: TransferBatchTask.Phase) -> Color {
-        switch phase {
-        case .failed, .partialFailure, .cancelling: return FRTheme.warnText
-        case .completed: return FRTheme.okText
-        case .cancelled, .queued: return FRTheme.mute
-        case .running: return FRTheme.accentText
         }
     }
 

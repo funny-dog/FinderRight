@@ -18,7 +18,7 @@ class FinderSync: FIFinderSync {
             "doc.badge.plus", "link", "link.circle", "character.cursor.ibeam", "arrow.right.circle",
             "terminal", "curlybraces", "scissors", "doc.on.clipboard", "xmark.circle",
             "arrowshape.turn.up.right", "plus.square.on.square", "doc.zipper",
-            "shippingbox.and.arrow.backward", "eye", "number", "link.badge.plus"
+            "shippingbox.and.arrow.backward", "eye", "number", "link.badge.plus", "printer"
         ]
         for s in symbols {
             _ = getSymbolImage(named: s)

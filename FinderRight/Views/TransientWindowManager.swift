@@ -28,7 +28,19 @@ class FRTransientPanel: NSPanel {
             setFrameAutosaveName(name)
         }
     }
+}
 
+/// 浮窗顶部显式拖动条：只在空白标题栏区移动窗口，避免干扰内部点击或拖拽。
+final class FRWindowDragBar: NSView {
+    override var isOpaque: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        window?.performDrag(with: event)
+    }
+}
+
+extension FRTransientPanel {
     /// 恢复的 frame 可能因屏幕变小或最小尺寸变化而越界，套回当前可见区域保证可操作。
     static func fittedFrame(_ frame: NSRect, window: NSWindow) -> NSRect? {
         guard let screen = NSScreen.screens.first(where: { $0.frame.intersects(frame) }) else { return nil }

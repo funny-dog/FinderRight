@@ -213,14 +213,7 @@ extension AppDelegate {
         if let cancelledMessage = OperationHistoryPresentation.transferCancelledMessage(record) {
             let batchId = TransferBatchManager.shared.batchId(for: record.id)
             let style: ClipboardToast.Style = (record.failure != nil && record.results.isEmpty) ? .failure : .partial
-            ClipboardToast.show(
-                message: cancelledMessage,
-                style: style,
-                actionTitle: batchId != nil ? L("查看详情") : nil,
-                action: batchId.map { id in
-                    { TransferProgressController.shared.show(selecting: id, focusPanel: true) }
-                }
-            )
+            showTransferToast(message: cancelledMessage, style: style, batchId: batchId)
             return
         }
         guard !record.succeeded, !record.cancelled,
@@ -233,9 +226,17 @@ extension AppDelegate {
         let batchId = (record.kind == .move || record.kind == .copy)
             ? TransferBatchManager.shared.batchId(for: record.id)
             : nil
-        ClipboardToast.show(
+        showTransferToast(
             message: message,
             style: record.results.isEmpty ? .failure : .partial,
+            batchId: batchId
+        )
+    }
+
+    private func showTransferToast(message: String, style: ClipboardToast.Style, batchId: UUID?) {
+        ClipboardToast.show(
+            message: message,
+            style: style,
             actionTitle: batchId != nil ? L("查看详情") : nil,
             action: batchId.map { id in
                 { TransferProgressController.shared.show(selecting: id, focusPanel: true) }

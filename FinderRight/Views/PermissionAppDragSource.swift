@@ -285,11 +285,6 @@ final class PermissionAppDragNSView: NSView, NSDraggingSource {
     }
 
     private static func abbreviatedPath(_ path: String) -> String {
-        let home = IPCBridge.realUserHomeDirectory.path
-        if path == home { return "~" }
-        if path.hasPrefix(home + "/") {
-            return "~" + path.dropFirst(home.count)
-        }
-        return path
+        PathFormatter.abbreviatingHome(path, home: IPCBridge.realUserHomeDirectory.path)
     }
 }

@@ -169,15 +169,6 @@ final class ClipboardPanel: FRTransientPanel {
     }
 }
 
-final class ClipboardWindowDragBar: NSView {
-    override var isOpaque: Bool { false }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    override func mouseDown(with event: NSEvent) {
-        window?.performDrag(with: event)
-    }
-}
-
 final class ClipboardDropContainerView: NSView {
     private let dropState: ClipboardViewState
     var onDropFiles: (([URL]) -> Bool)?

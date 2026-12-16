@@ -178,6 +178,7 @@ public enum MenuFeatureCatalog {
     public static let filePermissions = "feature.filePermissions"
     public static let lineCount = "feature.lineCount"
     public static let developerFeatureIds = [copyFileHash, createSymlink, copyProjectRelativePath, copyDirectoryTree, compareFiles, gitStatus, filePermissions, lineCount]
+    public static let shortcutGatedFeatureIds = developerFeatureIds + [copyAdaptiveLink, print]
 
     /// 显示选中项的磁盘占用。默认排在最前：它是一条状态信息，不是操作
     public static let diskUsageFeature = MenuFeature(

@@ -47,6 +47,7 @@ struct CompactSettingsView: View {
             if active { refreshState() }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            guard isActive else { return }
             refreshState()
         }
     }

@@ -158,51 +158,44 @@ struct ContextMenuTab: View {
         let id = feature.id
         let opt = option(id)
         let expanded = opt != nil && detailID == id
-        HStack(spacing: 14) {
+        let rowHeader = HStack(spacing: 10) {
+            Image(systemName: feature.systemImage)
+                .frame(width: 18)
+            Text(LocalizedStringKey(feature.nameKey))
+                .foregroundColor(FRTheme.text)
+                .layoutPriority(1)
+            Spacer(minLength: 0)
             if let opt {
+                Text(LocalizedStringKey(opt.value))
+                    .font(.system(size: 12))
+                    .lineLimit(1)
+                Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 10, weight: .medium))
+                    .frame(width: 12)
+            } else if let tab = destination(id) {
+                Button(LocalizedStringKey(tab.rawValue)) {
+                    SettingsNavigation.shared.selectedTab = tab
+                }
+                .buttonStyle(.frLink)
+            }
+        }
+        .font(.system(size: 13))
+        .foregroundColor(FRTheme.mute)
+        .frame(minHeight: 40)
+        .help(LocalizedStringKey(feature.descriptionKey))
+
+        HStack(spacing: 14) {
+            if opt != nil {
                 Button {
                     detailID = expanded ? nil : id
                 } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: feature.systemImage)
-                            .frame(width: 18)
-                        Text(LocalizedStringKey(feature.nameKey))
-                            .foregroundColor(FRTheme.text)
-                            .layoutPriority(1)
-                        Spacer(minLength: 0)
-                        Text(LocalizedStringKey(opt.value))
-                            .font(.system(size: 12))
-                            .lineLimit(1)
-                        Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                            .font(.system(size: 10, weight: .medium))
-                            .frame(width: 12)
-                    }
-                    .font(.system(size: 13))
-                    .foregroundColor(FRTheme.mute)
-                    .frame(minHeight: 40)
-                    .contentShape(Rectangle())
+                    rowHeader
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityValue(expanded ? Text("已展开") : Text("已收起"))
             } else {
-                HStack(spacing: 10) {
-                    Image(systemName: feature.systemImage)
-                        .frame(width: 18)
-                    Text(LocalizedStringKey(feature.nameKey))
-                        .foregroundColor(FRTheme.text)
-                        .layoutPriority(1)
-                    Spacer(minLength: 0)
-                    if let tab = destination(id) {
-                        Button(LocalizedStringKey(tab.rawValue)) {
-                            SettingsNavigation.shared.selectedTab = tab
-                        }
-                        .buttonStyle(.frLink)
-                    }
-                }
-                .font(.system(size: 13))
-                .foregroundColor(FRTheme.mute)
-                .frame(minHeight: 40)
-                .help(LocalizedStringKey(feature.descriptionKey))
+                rowHeader
             }
             FRSwitch(label: LocalizedStringKey(feature.nameKey), isOn: Binding(
                 get: { enabled.contains(id) },

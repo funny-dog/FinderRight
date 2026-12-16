@@ -14,8 +14,8 @@ final class ClipboardHistoryController: NSObject, NSWindowDelegate {
     private static let frameBeforeExpandKey = "FRTransientPanel.clipboardHistoryCompact.frameBeforeExpand"
     private static let compactSize = CGSize(width: 300, height: 360)
     private static let expandedSize = CGSize(width: 740, height: 480)
-    private static let compactMinSize = CGSize(width: 268, height: 240)
-    private static let expandedMinSize = CGSize(width: 560, height: 380)
+    static let compactMinSize = CGSize(width: 268, height: 240)
+    static let expandedMinSize = CGSize(width: 560, height: 380)
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -188,17 +188,17 @@ final class ClipboardHistoryController: NSObject, NSWindowDelegate {
             close()
             return true
         case .moveSelection(let down):
-            let active = viewState.selectedId.flatMap { id in visibleItems.first { $0.id == id } } ?? visibleItems[0]
+            guard let active = viewState.activeItem(in: visibleItems) else { return false }
             viewState.selectedId = ClipboardHistoryStore.adjacentItemId(in: visibleItems, currentId: active.id, movingDown: down)
             return true
         case .copyActive:
-            let active = viewState.selectedId.flatMap { id in visibleItems.first { $0.id == id } } ?? visibleItems[0]
+            guard let active = viewState.activeItem(in: visibleItems) else { return false }
             if service.copyItem(active), !service.isPinned {
                 close()
             }
             return true
         case .deleteActive:
-            let active = viewState.selectedId.flatMap { id in visibleItems.first { $0.id == id } } ?? visibleItems[0]
+            guard let active = viewState.activeItem(in: visibleItems) else { return false }
             let nextId = ClipboardHistoryStore.nextSelectedIdAfterRemoval(in: visibleItems, removingId: active.id)
             service.removeItem(id: active.id)
             viewState.selectedId = nextId
@@ -208,7 +208,7 @@ final class ClipboardHistoryController: NSObject, NSWindowDelegate {
 
     private func installHeaderDragBar(in window: NSWindow) {
         guard let content = window.contentView else { return }
-        let bar = ClipboardWindowDragBar()
+        let bar = FRWindowDragBar()
         bar.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(bar)
         NSLayoutConstraint.activate([

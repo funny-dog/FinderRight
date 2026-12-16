@@ -506,11 +506,19 @@ public enum QuickSearchActionCatalog {
         }
     }
 
+    /// FNV-1a 64 位哈希，供索引配置校验与 UI 稳定标识共用。
+    public static func fnv1a64(_ text: String) -> UInt64 {
+        var hash: UInt64 = 14695981039346656037
+        for byte in text.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 1099511628211
+        }
+        return hash
+    }
+
     /// 稳定短标识（FNV-1a）：不暴露原始路径，也不随排序、语言或筛选变化
     public static func stableHash(_ text: String) -> String {
-        var hash: UInt64 = 0xcbf29ce484222325
-        for byte in text.utf8 { hash = (hash ^ UInt64(byte)) &* 0x100000001b3 }
-        return String(hash, radix: 16)
+        String(fnv1a64(text), radix: 16)
     }
 }
 

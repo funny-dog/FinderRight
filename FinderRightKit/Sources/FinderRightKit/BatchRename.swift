@@ -335,14 +335,8 @@ public enum BatchRename {
                         switch rollback {
                         case .restoredOriginal:
                             break
-                        case .relocated(let restoredURL):
-                            let newPath = restoredURL.standardizedFileURL.path
-                            if oldPath != newPath {
-                                directoryRelocations[oldPath] = newPath
-                                failedDirectoryRelocations[oldPath] = newPath
-                            }
-                        case .failed(let tempURL, _):
-                            let newPath = tempURL.standardizedFileURL.path
+                        case .relocated(let newURL), .failed(let newURL, _):
+                            let newPath = newURL.standardizedFileURL.path
                             if oldPath != newPath {
                                 directoryRelocations[oldPath] = newPath
                                 failedDirectoryRelocations[oldPath] = newPath
@@ -552,7 +546,6 @@ public extension BatchRename {
                         }
                     }
                     swap(&prevRow, &currRow)
-                    for k in 0...newLen { currRow[k] = 0 }
                 }
 
                 guard bestLen > 0 else {

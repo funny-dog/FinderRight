@@ -200,11 +200,7 @@ final class QuickSearchViewModel: ObservableObject {
     }
 
     func abbreviatedPath(_ path: String) -> String {
-        if path == homePath { return "~" }
-        if path.hasPrefix(homePath + "/") {
-            return "~" + path.dropFirst(homePath.count)
-        }
-        return path
+        PathFormatter.abbreviatingHome(path, home: homePath)
     }
 
     func moveSelection(delta: Int) {
@@ -244,8 +240,7 @@ private enum QuickSearchIconCache {
         } else if item.isPackage {
             key = item.path as NSString
         } else {
-            let ext = (item.name as NSString).pathExtension.lowercased()
-            key = ext.isEmpty ? "__file_plain__" : ("ext:" + ext) as NSString
+            key = "__file_plain__"
         }
 
         if let cached = cache.object(forKey: key) {
@@ -1042,7 +1037,7 @@ private struct QuickSearchResultRow: View {
         }
         .padding(.horizontal, 12)
         .frame(height: QuickSearchController.rowHeight)
-        .background(rowBackground)
+        .background(quickSearchRowBackground(isSelected: isSelected, isHovering: isHovering, colorScheme: colorScheme))
         .contentShape(Rectangle())
         .overlay {
             QuickSearchResultDragOverlay(
@@ -1064,17 +1059,6 @@ private struct QuickSearchResultRow: View {
         .accessibilityValue(Text(verbatim: item.displayParentPath))
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : [.isButton])
         .accessibilityAction { onActivate() }
-    }
-
-    @ViewBuilder
-    private var rowBackground: some View {
-        if isSelected {
-            Rectangle().fill(FRTheme.selectionFill(for: colorScheme))
-        } else if isHovering {
-            FRTheme.hover
-        } else {
-            Color.clear
-        }
     }
 
     private var highlightedName: AttributedString {
@@ -1141,7 +1125,7 @@ private struct QuickSearchActionRow: View {
         }
         .padding(.horizontal, 12)
         .frame(height: QuickSearchController.rowHeight)
-        .background(rowBackground)
+        .background(quickSearchRowBackground(isSelected: isSelected, isHovering: isHovering, colorScheme: colorScheme))
         .opacity(isDisabled ? 0.55 : 1)
         .contentShape(Rectangle())
         .onHover { isHovering = $0 }
@@ -1157,17 +1141,6 @@ private struct QuickSearchActionRow: View {
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : [.isButton])
         .accessibilityAction {
             if !isDisabled { onActivate() }
-        }
-    }
-
-    @ViewBuilder
-    private var rowBackground: some View {
-        if isSelected {
-            Rectangle().fill(FRTheme.selectionFill(for: colorScheme))
-        } else if isHovering {
-            FRTheme.hover
-        } else {
-            Color.clear
         }
     }
 }
@@ -1217,7 +1190,7 @@ private struct QuickSearchOptionRow: View {
         }
         .padding(.horizontal, 12)
         .frame(height: QuickSearchController.rowHeight)
-        .background(rowBackground)
+        .background(quickSearchRowBackground(isSelected: isSelected, isHovering: isHovering && option.isEnabled, colorScheme: colorScheme))
         .opacity(option.isEnabled ? 1 : 0.65)
         .contentShape(Rectangle())
         .onHover { isHovering = $0 }
@@ -1235,16 +1208,16 @@ private struct QuickSearchOptionRow: View {
             if effectivelyEnabled { onActivate() }
         }
     }
+}
 
-    @ViewBuilder
-    private var rowBackground: some View {
-        if isSelected {
-            Rectangle().fill(FRTheme.selectionFill(for: colorScheme))
-        } else if isHovering && option.isEnabled {
-            FRTheme.hover
-        } else {
-            Color.clear
-        }
+@ViewBuilder
+private func quickSearchRowBackground(isSelected: Bool, isHovering: Bool, colorScheme: ColorScheme) -> some View {
+    if isSelected {
+        Rectangle().fill(FRTheme.selectionFill(for: colorScheme))
+    } else if isHovering {
+        FRTheme.hover
+    } else {
+        Color.clear
     }
 }
 

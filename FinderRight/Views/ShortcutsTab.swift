@@ -519,7 +519,7 @@ enum ServiceShortcutSync {
         }
         let showsMenu = (UserDefaults.standard.object(forKey: showsServicesMenuKey) as? Bool) ?? defaultShowsServicesMenu
         var gatedVisibility: [String: Bool] = [:]
-        for id in MenuFeatureCatalog.developerFeatureIds + [MenuFeatureCatalog.copyAdaptiveLink, MenuFeatureCatalog.print] {
+        for id in MenuFeatureCatalog.shortcutGatedFeatureIds {
             let enabled = SharedConfig.shared.isActionEnabled(id)
             if !enabled { shortcuts.removeValue(forKey: id.replacingOccurrences(of: "feature.", with: "shortcut.")) }
             for service in MenuFeatureCatalog.feature(forId: id)?.serviceDeclarations ?? [] {

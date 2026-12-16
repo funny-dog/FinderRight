@@ -554,7 +554,7 @@ public enum DiskUsage {
         var result: [String] = []
         guard let entries = try? BulkDirectoryAttributes.entries(atPath: path) else { return nil }
         for entry in entries where entry.isDirectory {
-            result.append(path + "/" + entry.name)
+            result.append(PathFormatter.joinPath(path, entry.name))
         }
         return result
     }
@@ -599,7 +599,7 @@ public enum DiskUsage {
             }
             for entry in entries {
                 if entry.isDirectory {
-                    if descend { stack.append(dir + "/" + entry.name) }
+                    if descend { stack.append(PathFormatter.joinPath(dir, entry.name)) }
                 } else if entry.isRegularFile {
                     if entry.linkCount > 1, let hardLinks,
                        !hardLinks.claim(device: entry.device, fileID: entry.fileID) {

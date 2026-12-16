@@ -572,8 +572,7 @@ final class FileSearchIndexService: ObservableObject {
     }
 
     private static func isRoot(_ rootPath: String, affectedByVolume volumePath: String, volumePrefix: String) -> Bool {
-        FileSearchIndexPolicy.isPath(rootPath, equalToOrUnder: volumePath, prefix: volumePrefix)
-            || FileSearchIndexPolicy.relativeSubstring(of: volumePath, underPrefix: FileSearchIndexPolicy.pathPrefix(for: rootPath)) != nil
+        FileSearchScopeResolver.isPath(rootPath, affectedByVolume: volumePath, volumePrefix: volumePrefix)
     }
 
     /// 即将卸载阶段：绝不重新打开或探测正在推出的磁盘，立即释放该卷的 FSEvents 监听并原地裁剪其节点，

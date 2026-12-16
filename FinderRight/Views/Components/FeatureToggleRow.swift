@@ -46,9 +46,7 @@ struct FeatureToggleRow<Trailing: View>: View {
 /// 常规菜单和开发者工具共用开关的持久化及快捷键同步行为。
 func setMenuFeatureEnabled(_ id: String, enabled: Bool) {
     SharedConfig.shared.setActionEnabled(id, enabled: enabled)
-    if MenuFeatureCatalog.developerFeatureIds.contains(id)
-        || id == MenuFeatureCatalog.copyAdaptiveLink
-        || id == MenuFeatureCatalog.print {
+    if MenuFeatureCatalog.shortcutGatedFeatureIds.contains(id) {
         if ServiceShortcutSync.run() { NSUpdateDynamicServices() }
         FinderShortcutInterceptor.shared.refresh()
     }

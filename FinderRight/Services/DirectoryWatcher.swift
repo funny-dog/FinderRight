@@ -79,11 +79,7 @@ final class DirectoryWatcher {
     /// 两边都用 realpath 规范化，取不到（已不存在）时退回原样。比对时再转小写：默认卷不区分大小写，
     /// 在区分大小写的卷上最多多核对一次，不会漏
     static func canonical(_ path: String) -> String {
-        var trimmed = path
-        while trimmed.count > 1, trimmed.hasSuffix("/") { trimmed.removeLast() }
-        guard let resolved = realpath(trimmed, nil) else { return trimmed }
-        defer { free(resolved) }
-        return String(cString: resolved)
+        DiskUsage.canonicalPath(forPath: path)
     }
 }
 

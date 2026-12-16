@@ -489,6 +489,15 @@ public enum FileSearchScopeResolver {
     }
 
     /// 判断一次卷挂载/卸载事件是否可能影响当前配置的索引根目录。
+    public static func isPath(_ path: String, affectedByVolume volumePath: String, volumePrefix: String) -> Bool {
+        if FileSearchIndexPolicy.isPath(path, equalToOrUnder: volumePath, prefix: volumePrefix) {
+            return true
+        }
+        // 若根路径本身是该挂载点的祖先（如极端情况下配置了 /Volumes），也需要重新评估
+        let rootPrefix = FileSearchIndexPolicy.pathPrefix(for: path)
+        return FileSearchIndexPolicy.relativeSubstring(of: volumePath, underPrefix: rootPrefix) != nil
+    }
+
     public static func isVolumeEventRelevant(
         volumePath: String,
         configuration: FileSearchIndexConfiguration,
@@ -497,16 +506,8 @@ public enum FileSearchScopeResolver {
         let normalizedVolume = FileSearchIndexPolicy.normalizePath(volumePath)
         guard !normalizedVolume.isEmpty else { return false }
         let volumePrefix = FileSearchIndexPolicy.pathPrefix(for: normalizedVolume)
-        for root in configuration.configuredRoots(home: home) {
-            if FileSearchIndexPolicy.isPath(root.path, equalToOrUnder: normalizedVolume, prefix: volumePrefix) {
-                return true
-            }
-            // 若根路径本身是该挂载点的祖先（如极端情况下配置了 /Volumes），也需要重新评估
-            let rootPrefix = FileSearchIndexPolicy.pathPrefix(for: root.path)
-            if FileSearchIndexPolicy.relativeSubstring(of: normalizedVolume, underPrefix: rootPrefix) != nil {
-                return true
-            }
+        return configuration.configuredRoots(home: home).contains {
+            isPath($0.path, affectedByVolume: normalizedVolume, volumePrefix: volumePrefix)
         }
-        return false
     }
 }

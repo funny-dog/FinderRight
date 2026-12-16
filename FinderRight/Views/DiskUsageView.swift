@@ -610,8 +610,23 @@ struct DiskUsageView: View {
     }
 
     private func finalItemList(_ items: [DiskUsageItem]) -> some View {
+        itemList(items: items, pending: [], showsPercentage: true)
+    }
+
+    private func streamingItemList(
+        completed: [DiskUsageItem],
+        pending: [DiskUsageProgress.PendingDirectory]
+    ) -> some View {
+        itemList(items: completed, pending: pending, showsPercentage: false)
+    }
+
+    private func itemList(
+        items: [DiskUsageItem],
+        pending: [DiskUsageProgress.PendingDirectory],
+        showsPercentage: Bool
+    ) -> some View {
         VStack(spacing: 0) {
-            listHeader(showsPercentageColumn: true)
+            listHeader(showsPercentageColumn: showsPercentage)
             FRDivider()
 
             ScrollView {
@@ -619,33 +634,7 @@ struct DiskUsageView: View {
                     ForEach(items) { item in
                         DiskUsageRow(
                             item: item,
-                            showsPercentage: true,
-                            onDrillDown: item.isDirectory ? {
-                                model.enterDirectory(URL(fileURLWithPath: item.path, isDirectory: true))
-                            } : nil
-                        )
-                        FRDivider().padding(.leading, 40)
-                    }
-                }
-            }
-            .accessibilityIdentifier("diskUsage.list")
-        }
-    }
-
-    private func streamingItemList(
-        completed: [DiskUsageItem],
-        pending: [DiskUsageProgress.PendingDirectory]
-    ) -> some View {
-        VStack(spacing: 0) {
-            listHeader(showsPercentageColumn: false)
-            FRDivider()
-
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    ForEach(completed) { item in
-                        DiskUsageRow(
-                            item: item,
-                            showsPercentage: false,
+                            showsPercentage: showsPercentage,
                             onDrillDown: item.isDirectory ? {
                                 model.enterDirectory(URL(fileURLWithPath: item.path, isDirectory: true))
                             } : nil

@@ -153,20 +153,14 @@ public enum AdaptiveLinkFormatter {
     }
 
     public static func escapeHTMLText(_ text: String) -> String {
-        var out = ""
-        out.reserveCapacity(text.count)
-        for ch in text {
-            switch ch {
-            case "&": out.append("&amp;")
-            case "<": out.append("&lt;")
-            case ">": out.append("&gt;")
-            default: out.append(ch)
-            }
-        }
-        return out
+        escapeHTML(text, escapeQuotes: false)
     }
 
     public static func escapeHTMLAttribute(_ text: String) -> String {
+        escapeHTML(text, escapeQuotes: true)
+    }
+
+    private static func escapeHTML(_ text: String, escapeQuotes: Bool) -> String {
         var out = ""
         out.reserveCapacity(text.count)
         for ch in text {
@@ -174,8 +168,8 @@ public enum AdaptiveLinkFormatter {
             case "&": out.append("&amp;")
             case "<": out.append("&lt;")
             case ">": out.append("&gt;")
-            case "\"": out.append("&quot;")
-            case "'": out.append("&#39;")
+            case "\"" where escapeQuotes: out.append("&quot;")
+            case "'" where escapeQuotes: out.append("&#39;")
             default: out.append(ch)
             }
         }
@@ -393,6 +387,23 @@ public final class AdaptiveLinkStore {
         }
 
         var workingRecords = records
+        var orderedRecords = workingRecords.values.sorted {
+            if $0.updatedAt != $1.updatedAt { return $0.updatedAt > $1.updatedAt }
+            return $0.id < $1.id
+        }
+        var byCanonicalPath: [String: AdaptiveLinkRecord] = [:]
+        var byIdentity: [FileIdentityKey: [AdaptiveLinkRecord]] = [:]
+        byCanonicalPath.reserveCapacity(orderedRecords.count)
+        for record in orderedRecords {
+            let key = Self.canonicalEntryPath(record.path)
+            if byCanonicalPath[key] == nil {
+                byCanonicalPath[key] = record
+            }
+            if let uuid = record.volumeUUID, let inode = record.inode {
+                byIdentity[FileIdentityKey(volumeUUID: uuid, inode: inode), default: []].append(record)
+            }
+        }
+
         var results: [AdaptiveLinkRecord] = []
         results.reserveCapacity(urls.count)
 
@@ -415,7 +426,13 @@ public final class AdaptiveLinkStore {
 
             let identity = Self.fileIdentity(for: targetURL)
             let title = AdaptiveLinkFormatter.displayTitle(for: targetURL)
-            let existing = findExistingRecord(in: workingRecords, for: targetURL, identity: identity)
+            let canonicalTarget = Self.canonicalEntryPath(targetURL.path)
+            let existing = findExistingRecord(
+                canonicalTargetPath: canonicalTarget,
+                identity: identity,
+                byCanonicalPath: byCanonicalPath,
+                byIdentity: byIdentity
+            )
             let id = existing?.id ?? generateUniqueId(in: workingRecords)
             let createdAt = existing?.createdAt ?? now
 
@@ -430,6 +447,14 @@ public final class AdaptiveLinkStore {
                 updatedAt: now
             )
             workingRecords[id] = record
+            byCanonicalPath[canonicalTarget] = record
+            if let uuid = identity.volumeUUID, let inode = identity.inode {
+                let idKey = FileIdentityKey(volumeUUID: uuid, inode: inode)
+                byIdentity[idKey, default: []].removeAll { $0.id == id }
+                byIdentity[idKey, default: []].insert(record, at: 0)
+            }
+            orderedRecords.removeAll { $0.id == id }
+            orderedRecords.insert(record, at: 0)
             results.append(record)
         }
 
@@ -463,14 +488,14 @@ public final class AdaptiveLinkStore {
             if fileManager.fileExists(atPath: standardized.path) {
                 if !originalWasInTrash && isInTrash(standardized) {
                     // 常见于编辑器原子保存：旧 inode 进废纸篓，原路径已写入新文件
-                    if fileManager.fileExists(atPath: record.path) {
-                        let fallbackURL = URL(fileURLWithPath: record.path).standardizedFileURL
-                        if !isInTrash(fallbackURL) {
-                            record = refreshedRecord(record, url: fallbackURL, now: now)
-                            records[id] = record
-                            try? saveLocked()
-                            return .resolved(url: fallbackURL, record: record)
-                        }
+                    if let recovered = resolveFallbackAtKnownPath(
+                        record: record,
+                        id: id,
+                        originalWasInTrash: originalWasInTrash,
+                        now: now,
+                        returnInTrashIfMatches: false
+                    ) {
+                        return recovered
                     }
                     return .inTrash(url: standardized, originalPath: record.path)
                 }
@@ -485,18 +510,35 @@ public final class AdaptiveLinkStore {
         }
 
         // 书签失效（例如原子替换导致旧 inode 消失）：尝试按上次已知路径恢复
-        if fileManager.fileExists(atPath: record.path) {
-            let fallbackURL = URL(fileURLWithPath: record.path).standardizedFileURL
-            if !originalWasInTrash && isInTrash(fallbackURL) {
-                return .inTrash(url: fallbackURL, originalPath: record.path)
-            }
-            record = refreshedRecord(record, url: fallbackURL, now: now)
-            records[id] = record
-            try? saveLocked()
-            return .resolved(url: fallbackURL, record: record)
+        if let fallback = resolveFallbackAtKnownPath(
+            record: record,
+            id: id,
+            originalWasInTrash: originalWasInTrash,
+            now: now,
+            returnInTrashIfMatches: true
+        ) {
+            return fallback
         }
 
         return .targetMissing(originalPath: record.path)
+    }
+
+    private func resolveFallbackAtKnownPath(
+        record: AdaptiveLinkRecord,
+        id: String,
+        originalWasInTrash: Bool,
+        now: Date,
+        returnInTrashIfMatches: Bool
+    ) -> AdaptiveLinkResolution? {
+        guard fileManager.fileExists(atPath: record.path) else { return nil }
+        let fallbackURL = URL(fileURLWithPath: record.path).standardizedFileURL
+        if !originalWasInTrash && isInTrash(fallbackURL) {
+            return returnInTrashIfMatches ? .inTrash(url: fallbackURL, originalPath: record.path) : nil
+        }
+        let updated = refreshedRecord(record, url: fallbackURL, now: now)
+        records[id] = updated
+        try? saveLocked()
+        return .resolved(url: fallbackURL, record: updated)
     }
 
     public func record(forId id: String) -> AdaptiveLinkRecord? {
@@ -581,28 +623,25 @@ public final class AdaptiveLinkStore {
         }
     }
 
+    private struct FileIdentityKey: Hashable {
+        let volumeUUID: String
+        let inode: UInt64
+    }
+
     private func findExistingRecord(
-        in storeRecords: [String: AdaptiveLinkRecord],
-        for targetURL: URL,
-        identity: (volumeUUID: String?, inode: UInt64?)
+        canonicalTargetPath: String,
+        identity: (volumeUUID: String?, inode: UInt64?),
+        byCanonicalPath: [String: AdaptiveLinkRecord],
+        byIdentity: [FileIdentityKey: [AdaptiveLinkRecord]]
     ) -> AdaptiveLinkRecord? {
-        let ordered = storeRecords.values.sorted {
-            if $0.updatedAt != $1.updatedAt { return $0.updatedAt > $1.updatedAt }
-            return $0.id < $1.id
-        }
         // 1. 优先精确路径匹配：避免已删除的同 inode 硬链接记录抢占当前路径的既有记录。
-        if let exact = ordered.first(where: { Self.pathsEquivalent($0.path, targetURL.path) }) {
+        if let exact = byCanonicalPath[canonicalTargetPath] {
             return exact
         }
         // 2. 其次按 (volumeUUID, inode) 匹配已移动/重命名的记录（跳过仍存在于其他路径的硬链接）。
-        if let volumeUUID = identity.volumeUUID, let inode = identity.inode {
-            if let moved = ordered.first(where: { record in
-                record.volumeUUID == volumeUUID
-                    && record.inode == inode
-                    && !fileManager.fileExists(atPath: record.path)
-            }) {
-                return moved
-            }
+        if let volumeUUID = identity.volumeUUID, let inode = identity.inode,
+           let candidates = byIdentity[FileIdentityKey(volumeUUID: volumeUUID, inode: inode)] {
+            return candidates.first { !fileManager.fileExists(atPath: $0.path) }
         }
         return nil
     }

@@ -13,16 +13,6 @@ final class PermissionGuidePanel: NSPanel {
     }
 }
 
-/// 浮窗顶部显式拖动条：只在空白标题栏区移动浮窗，避免干扰下方真实 App 图标的文件拖拽。
-final class PermissionGuideDragBar: NSView {
-    override var isOpaque: Bool { false }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    override func mouseDown(with event: NSEvent) {
-        window?.performDrag(with: event)
-    }
-}
-
 // MARK: - 权限引导控制器（全 App 唯一短期会话）
 
 /// 统一管理「完全磁盘访问」「辅助功能」与「访达扩展」的短期授权引导、小型非激活拖拽浮窗与串行后台实时检测。
@@ -61,10 +51,12 @@ final class PermissionGuideController: NSObject, ObservableObject, NSWindowDeleg
         self.appDragValidation = AppBundleDragTarget.validate(bundleURL: Bundle.main.bundleURL)
         self.grantedStates = [
             .finderExtension: FinderExtensionChecker.fastCheck,
-            .fullDiskAccess: FullDiskAccessChecker.check(),
-            .accessibility: AccessibilityChecker.check(),
+            .fullDiskAccess: false,
+            .accessibility: false,
         ]
         super.init()
+        refreshStatus(for: .fullDiskAccess)
+        refreshStatus(for: .accessibility)
 
         NotificationCenter.default.addObserver(
             self,
@@ -205,9 +197,7 @@ final class PermissionGuideController: NSObject, ObservableObject, NSWindowDeleg
         switch appDragValidation {
         case .ready(let url, _):
             NSWorkspace.shared.activateFileViewerSelecting([url])
-        case .translocated:
-            NSWorkspace.shared.open(URL(fileURLWithPath: "/Applications"))
-        case .invalid:
+        case .translocated, .invalid:
             NSWorkspace.shared.open(URL(fileURLWithPath: "/Applications"))
         }
     }
@@ -468,7 +458,7 @@ final class PermissionGuideController: NSObject, ObservableObject, NSWindowDeleg
             hosting.frame = container.bounds
             container.addSubview(hosting)
 
-            let dragBar = PermissionGuideDragBar()
+            let dragBar = FRWindowDragBar()
             dragBar.translatesAutoresizingMaskIntoConstraints = false
             container.addSubview(dragBar)
             NSLayoutConstraint.activate([

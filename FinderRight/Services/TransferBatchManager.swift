@@ -542,16 +542,21 @@ final class TransferBatchManager: ObservableObject {
             let removedIds = Set(self.tasks.filter { !$0.phase.isActive && $0.undoState != .undoing }.map(\.id))
             self.tasks.removeAll { removedIds.contains($0.id) }
             // 当前查看的批次被清理后直接清空选择，绝不悄悄把选择和 Esc 转移到另一个活动任务上
-            if let selected = self.selectedTaskId, !self.tasks.contains(where: { $0.id == selected }) {
-                self.selectedTaskId = nil
-            }
-            self.withStateLock {
-                for id in removedIds {
-                    if let recordId = self.entries[id]?.recordId {
-                        self.recordToBatchId.removeValue(forKey: recordId)
-                    }
-                    self.entries.removeValue(forKey: id)
+            self.cleanupRemovedTasks(removedIds)
+        }
+    }
+
+    private func cleanupRemovedTasks(_ removedIds: Set<UUID>) {
+        guard !removedIds.isEmpty else { return }
+        if let selected = selectedTaskId, !tasks.contains(where: { $0.id == selected }) {
+            selectedTaskId = nil
+        }
+        withStateLock {
+            for id in removedIds {
+                if let recordId = entries[id]?.recordId {
+                    recordToBatchId.removeValue(forKey: recordId)
                 }
+                entries.removeValue(forKey: id)
             }
         }
     }
@@ -653,93 +658,72 @@ final class TransferBatchManager: ObservableObject {
         }
 
         let terminalPhase: TransferBatchTask.Phase
-        var recordedId: UUID?
-        var panelErrorMessage: String?
+        let recordFailure: String?
+        let recordResults: [URL]
+        let recordCancelled: Bool
+        let recordNote: String?
+        let panelErrorMessage: String?
+        let logMessage: String
 
         if result.cancelled {
             terminalPhase = .cancelled
+            recordFailure = failureMessage
+            recordResults = result.done
+            recordCancelled = true
+            recordNote = note
             panelErrorMessage = failureMessage
-            let record = OperationRecord(
-                kind: kind,
-                subject: entry.subject,
-                failure: failureMessage,
-                results: result.done,
-                cancelled: true,
-                location: entry.destination,
-                note: note
-            )
-            recordedId = record.id
-            setRecordId(batchId: batchId, recordId: record.id)
-            logHandler("transferItems(\(entry.mode.rawValue)) cancelled: done=\(result.done.count) failed=\(result.failed) skipped=\(result.alreadyInDestination) notStarted=\(result.notStarted)")
-            recentOperations.record(record)
+            logMessage = "transferItems(\(entry.mode.rawValue)) cancelled: done=\(result.done.count) failed=\(result.failed) skipped=\(result.alreadyInDestination) notStarted=\(result.notStarted)"
         } else if result.allSourcesMissing(totalCount: entry.sourcePaths.count) {
             terminalPhase = .failed
             let missingText = L("选中的文件均不存在")
+            recordFailure = missingText
+            recordResults = []
+            recordCancelled = false
+            recordNote = nil
             panelErrorMessage = missingText
-            let record = OperationRecord(
-                kind: kind,
-                subject: entry.subject,
-                failure: missingText,
-                results: [],
-                cancelled: false,
-                location: entry.destination,
-                note: nil
-            )
-            recordedId = record.id
-            setRecordId(batchId: batchId, recordId: record.id)
-            logHandler("transferItems(\(entry.mode.rawValue)) failed: all \(entry.sourcePaths.count) source(s) missing")
-            recentOperations.record(record)
+            logMessage = "transferItems(\(entry.mode.rawValue)) failed: all \(entry.sourcePaths.count) source(s) missing"
         } else if let failureMessage {
             terminalPhase = result.done.isEmpty ? .failed : .partialFailure
+            recordFailure = failureMessage
+            recordResults = result.done
+            recordCancelled = false
+            recordNote = note
             panelErrorMessage = failureMessage
-            let record = OperationRecord(
-                kind: kind,
-                subject: entry.subject,
-                failure: failureMessage,
-                results: result.done,
-                cancelled: false,
-                location: entry.destination,
-                note: note
-            )
-            recordedId = record.id
-            setRecordId(batchId: batchId, recordId: record.id)
-            logHandler("transferItems(\(entry.mode.rawValue)) completed with \(result.failed) failure(s): \(result.firstError ?? "")")
-            recentOperations.record(record)
+            logMessage = "transferItems(\(entry.mode.rawValue)) completed with \(result.failed) failure(s): \(result.firstError ?? "")"
         } else if !result.done.isEmpty {
             terminalPhase = .completed
-            let record = OperationRecord(
-                kind: kind,
-                subject: entry.subject,
-                failure: nil,
-                results: result.done,
-                cancelled: false,
-                location: entry.destination,
-                note: note
-            )
-            recordedId = record.id
-            setRecordId(batchId: batchId, recordId: record.id)
-            logHandler("transferItems(\(entry.mode.rawValue)) succeeded: \(result.done.count) item(s)")
-            recentOperations.record(record)
+            recordFailure = nil
+            recordResults = result.done
+            recordCancelled = false
+            recordNote = note
+            panelErrorMessage = nil
+            logMessage = "transferItems(\(entry.mode.rawValue)) succeeded: \(result.done.count) item(s)"
         } else {
             // 全部已在目标目录跳过（或空输入）：记一条带明确跳过说明的最终历史，绝不误报成功移动文件，不覆盖旧撤销
             let allSkipped = result.alreadyInDestination > 0
             terminalPhase = allSkipped ? .completed : .failed
             let notice = allSkipped ? L("所选项目已在目标文件夹中") : L("选中的文件均不存在")
+            recordFailure = allSkipped ? nil : notice
+            recordResults = []
+            recordCancelled = false
+            recordNote = allSkipped ? notice : nil
             panelErrorMessage = notice
-            let record = OperationRecord(
-                kind: kind,
-                subject: entry.subject,
-                failure: allSkipped ? nil : notice,
-                results: [],
-                cancelled: false,
-                location: entry.destination,
-                note: allSkipped ? notice : nil
-            )
-            recordedId = record.id
-            setRecordId(batchId: batchId, recordId: record.id)
-            logHandler("transferItems(\(entry.mode.rawValue)) finished with 0 transferred: skipped=\(result.alreadyInDestination)")
-            recentOperations.record(record)
+            logMessage = "transferItems(\(entry.mode.rawValue)) finished with 0 transferred: skipped=\(result.alreadyInDestination)"
         }
+
+        let record = OperationRecord(
+            kind: kind,
+            subject: entry.subject,
+            failure: recordFailure,
+            results: recordResults,
+            cancelled: recordCancelled,
+            location: entry.destination,
+            note: recordNote
+        )
+        let recordedId: UUID? = record.id
+        setRecordId(batchId: batchId, recordId: record.id)
+        logHandler(logMessage)
+        recentOperations.record(record)
 
         dispatchToMain { [weak self] in
             self?.applyTerminalState(
@@ -926,17 +910,7 @@ final class TransferBatchManager: ObservableObject {
             removedIds.append(tasks[idx].id)
             tasks.remove(at: idx)
         }
-        if let selected = selectedTaskId, !tasks.contains(where: { $0.id == selected }) {
-            selectedTaskId = nil
-        }
-        withStateLock {
-            for id in removedIds {
-                if let recordId = entries[id]?.recordId {
-                    recordToBatchId.removeValue(forKey: recordId)
-                }
-                entries.removeValue(forKey: id)
-            }
-        }
+        cleanupRemovedTasks(Set(removedIds))
     }
 
     private func ensureTaskInsertedOnMain(_ initialTask: TransferBatchTask) {

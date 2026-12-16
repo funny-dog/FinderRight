@@ -2181,12 +2181,7 @@ public final class FileSearchIndex {
         if !volumeFingerprints.isEmpty {
             joined += "\0vols:" + volumeFingerprints.sorted().joined(separator: "\0")
         }
-        var hash: UInt64 = 14695981039346656037
-        for byte in joined.utf8 {
-            hash ^= UInt64(byte)
-            hash = hash &* 1099511628211
-        }
-        return hash
+        return QuickSearchActionCatalog.fnv1a64(joined)
     }
 
     /// 序列化当前索引与最近 `lastEventId` 为紧凑二进制快照（单次分配 `Data` 直接写入，消除中间数组二次拷贝）。
