@@ -79,9 +79,12 @@ final class ScreenshotService: ObservableObject {
 
     func refresh() {
         config.reload()
-        isEnabled = config.screenshotEnabled
-        mode = config.screenshotMode
-        hasScreenCaptureAccess = SnapshotCaptureController.hasScreenCaptureAccess()
+        let nextEnabled = config.screenshotEnabled
+        let nextMode = config.screenshotMode
+        let nextAccess = SnapshotCaptureController.hasScreenCaptureAccess()
+        if isEnabled != nextEnabled { isEnabled = nextEnabled }
+        if mode != nextMode { mode = nextMode }
+        if hasScreenCaptureAccess != nextAccess { hasScreenCaptureAccess = nextAccess }
         hotKey.refresh()
     }
 

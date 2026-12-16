@@ -20,6 +20,9 @@ struct FinderRightKitTestsRunner {
         BatchRenameTests.run()
         DeveloperTests.run()
         QuickSearchTests.run()
+        QuickSearchActionTests.run()
+        PermissionGuideTests.run()
+        TransferTests.run()
         ScrollScreenshotTests.run()
         RegressionTests.run()
 

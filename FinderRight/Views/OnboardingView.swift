@@ -6,6 +6,7 @@ struct OnboardingView: View {
     let onClose: () -> Void
     @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
     @FRState private var currentStep: Int
+    @ObservedObject private var guide = PermissionGuideController.shared
     @AppStorage(FRThemeID.storageKey) private var themeRaw = FRThemeID.midnight.rawValue
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
@@ -14,6 +15,18 @@ struct OnboardingView: View {
 
     /// 「启用 Finder 扩展」所在步骤：菜单栏检测到扩展未启用时直接从这一步打开
     static let extensionStep = 1
+
+    private var currentStepAccessibilitySummary: String {
+        let name: String
+        switch currentStep {
+        case 0: name = NSLocalizedString("欢迎使用 FinderRight", comment: "")
+        case Self.extensionStep: name = NSLocalizedString("启用 Finder 扩展", comment: "")
+        case 2: name = NSLocalizedString("授予完全磁盘访问（推荐）", comment: "")
+        case 3: name = NSLocalizedString("授予辅助功能（可选）", comment: "")
+        default: name = NSLocalizedString("完成设置", comment: "")
+        }
+        return String(format: NSLocalizedString("第 %d / %d 步：%@", comment: ""), currentStep + 1, totalSteps, name)
+    }
 
     init(initialStep: Int = 0, onClose: @escaping () -> Void = {}) {
         self.onClose = onClose
@@ -49,7 +62,7 @@ struct OnboardingView: View {
                             title: "启用 Finder 扩展",
                             subtitle: "右键菜单由访达扩展提供，需先启用。"
                         ) {
-                            FRCard { FinderExtensionView() }
+                            FRCard { FinderExtensionView(source: .onboarding(step: Self.extensionStep)) }
                         }
                     case 2:
                         PermissionStep(
@@ -57,7 +70,7 @@ struct OnboardingView: View {
                             title: "授予完全磁盘访问（推荐）",
                             subtitle: "用于受保护目录，可先跳过，稍后在设置中授权。"
                         ) {
-                            FRCard { FullDiskAccessView() }
+                            FRCard { FullDiskAccessView(source: .onboarding(step: 2)) }
                         }
                     case 3:
                         PermissionStep(
@@ -65,7 +78,7 @@ struct OnboardingView: View {
                             title: "授予辅助功能（可选）",
                             subtitle: "用于免重启切换隐藏文件与快捷键，可先跳过。"
                         ) {
-                            FRCard { AccessibilityView() }
+                            FRCard { AccessibilityView(source: .onboarding(step: 3)) }
                         }
                     default:
                         CompletionStep()
@@ -80,52 +93,84 @@ struct OnboardingView: View {
                     Text(verbatim: "\(currentStep + 1) / \(totalSteps)")
                         .font(.system(size: 12, design: .monospaced))
                         .foregroundColor(FRTheme.mute)
+                        .accessibilityIdentifier("onboarding.step")
+                        .accessibilityLabel(Text("当前引导步骤"))
+                        .accessibilityValue(Text(verbatim: currentStepAccessibilitySummary))
 
                     Spacer()
 
                     HStack(spacing: 10) {
                         if currentStep > 0 {
                             Button("上一步") {
-                                if reduceMotion {
-                                    currentStep -= 1
-                                } else {
-                                    withAnimation(.easeInOut(duration: 0.25)) {
-                                        currentStep -= 1
-                                    }
-                                }
+                                stepTo(currentStep - 1)
                             }
                             .buttonStyle(.frSecondary)
+                            .accessibilityIdentifier("onboarding.previous")
                         }
 
                         if currentStep < totalSteps - 1 {
                             Button("下一步") {
-                                if reduceMotion {
-                                    currentStep += 1
-                                } else {
-                                    withAnimation(.easeInOut(duration: 0.25)) {
-                                        currentStep += 1
-                                    }
-                                }
+                                stepTo(currentStep + 1)
                             }
                             .keyboardShortcut(.defaultAction)
                             .buttonStyle(.frPrimary)
+                            .accessibilityIdentifier("onboarding.next")
                         } else {
                             Button("开始使用") {
                                 hasCompletedOnboarding = true
+                                guide.cancelIfSourceIsOnboarding()
                                 onClose()
                             }
                             .keyboardShortcut(.defaultAction)
                             .buttonStyle(.frPrimary)
+                            .accessibilityIdentifier("onboarding.finish")
                         }
                     }
                 }
                 .padding(.horizontal, 40)
                 .padding(.bottom, 28)
             }
+
+            if guide.activeSession?.showsFloatingCard == true {
+                Button("") {
+                    guide.dismissGuide()
+                }
+                .keyboardShortcut(.cancelAction)
+                .frame(width: 0, height: 0)
+                .opacity(0)
+                .accessibilityHidden(true)
+            }
         }
         // 设置窗口里切换主题色时同步重绘（步骤状态在本视图上，不受重建影响）
         .id(themeRaw)
         .frame(width: 600, height: 500)
+        .onAppear {
+            guide.attachOnboarding(currentStep: currentStep)
+        }
+        .onChange(of: currentStep) { newStep in
+            guide.onboardingStepDidChange(to: newStep)
+        }
+        .onReceive(guide.$onboardingAdvanceRequest) { request in
+            guard let request else { return }
+            guide.consumeOnboardingAdvanceRequest(token: request.token)
+            guard currentStep == request.fromStep, currentStep < totalSteps - 1 else { return }
+            stepTo(currentStep + 1)
+        }
+        .onDisappear {
+            guide.cancelIfSourceIsOnboarding()
+        }
+    }
+
+    private func stepTo(_ nextStep: Int) {
+        let clamped = max(0, min(totalSteps - 1, nextStep))
+        guard clamped != currentStep else { return }
+        if reduceMotion {
+            currentStep = clamped
+        } else {
+            withAnimation(.easeInOut(duration: 0.25)) {
+                currentStep = clamped
+            }
+        }
     }
 }
 

@@ -23,7 +23,7 @@ extension FinderRightService {
                                    String(format: L("路径越界：安全策略拒绝访问 %@"), entry.source.path)))
                 }
             }
-            var result = BatchRename.apply(allowed)
+            var result = BatchRename.apply(allowed, localize: L)
             result.failures += denied
             self?.finishBatchRename(result, total: ready.count)
             DispatchQueue.main.async { completion(result) }
@@ -36,7 +36,7 @@ extension FinderRightService {
 
     private func finishBatchRename(_ result: BatchRenameResult, total: Int) {
         if !result.renamed.isEmpty {
-            registerUndo(.rename, name: "", items: result.renamed.map { ($0.to, $0.from) }, displayCount: result.renamed.count)
+            registerUndo(.rename, name: "", items: result.renamed.map { ($0.to, $0.undoOriginal) }, displayCount: result.renamed.count)
         }
         let details = result.failures.map { "\($0.name)：\($0.reason)" }.joined(separator: "\n")
         RecentOperations.shared.record(OperationRecord(

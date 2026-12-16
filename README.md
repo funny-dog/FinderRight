@@ -31,12 +31,12 @@
 - ✂️ **剪切 / 粘贴** —— 补齐 Finder 缺失的 ⌘X / ⌘V 剪切功能，粘贴时才移动文件，并支持查看和移除待剪切项。
 - 💻 **打开终端 / 编辑器** —— 在当前目录快速打开自定义终端或代码编辑器。
 - 📋 **复制路径 / 文件名 / 文件内容** —— 支持多种路径格式与可选扩展名，也能直接复制文件内容。
-- 💾 **查看磁盘占用** —— 在右键菜单顶部实时显示文件或文件夹大小，点击可查看子项占用排行，支持逐级进入子目录查看。
-- 🔍 **快速搜索** —— 默认按 ⇧⌘G 替代系统「前往文件夹」，支持本机文件名实时搜索、路径直达与 Tab 补全，支持固定窗口与全局唤起。
-- 📁 **移动到 / 复制到** —— 一键将选中项送到常用目录，并支持按最近使用排序。
+- 💾 **查看磁盘占用** —— 在右键菜单顶部实时显示文件或文件夹大小，点击可查看子项占用排行，大目录扫描时逐批即时展示已统计项与扫描中目录，并支持逐级进入子目录查看。
+- 🔍 **快速搜索** —— 默认按 ⇧⌘G 替代系统「前往文件夹」，支持本机文件名实时搜索、路径直达与 Tab 补全、固定窗口与全局唤起；可在设置中自定义索引目录（含工作区与外置磁盘，断开后保留配置并在重连时自动恢复）及按路径或目录名排除无需索引的文件夹；通过方向键或鼠标选中结果后按空格即可调用系统 Quick Look 预览（按 Esc 或空格关闭预览并保留查询），并可直接将搜索结果拖入访达、浏览器或编辑器；在浮窗开头输入 `>` 可对当前访达目标执行动作，对搜索结果按 ⌘K 或右键「更多动作…」也可进入动作列表，按 Esc 或空输入按 ⌫ 逐级返回（无辅助功能或未获访达目标时仍可使用全局动作，云盘选区视系统服务提供而定）。
+- 📁 **移动到 / 复制到** —— 一键将选中项送到常用目录，支持按最近使用排序；耗时批量传输自动展示按项目数更新的轻量进度面板，支持排队取消、在当前项完成后安全停止后续项目，并查看各项目结果与撤销本批已完成项。
 - 🛠 **开发者工具**（默认关闭）—— 集成复制哈希、符号链接、项目相对路径、目录树、文件比较、本地 Git 状态和自定义命令，可单独开关与排序。
 - 🖼️ **图片快速转换 / 缩放** —— 选中图片时可批量转换格式（PNG / JPEG / HEIC）或按常用尺寸等比缩放，并支持撤销。
-- ✏️ **批量重命名**（默认关闭）—— 多选后按查找替换、前后缀、序号、日期或大小写批量改名，先预览再执行，并支持撤销。
+- ✏️ **批量重命名**（默认关闭）—— 多选后按查找替换、前后缀、序号、日期或大小写批量改名，预览提供字符级增删差异高亮并可展开核对完整长文件名，确认后执行并支持撤销。
 - 📦 **压缩 / 解压**（默认关闭）—— 快速打包含 UTF-8 文件名的 ZIP 压缩包，或直接解压常见归档文件。
 - 👀 **扩展空格预览** —— 增强系统快速查看，按空格即可预览文件夹、压缩包、源码配置和渲染后的 Markdown。
 - 👁 **切换隐藏文件** —— 一键显示或隐藏隐藏文件，即时生效无需重启 Finder。
@@ -116,7 +116,7 @@ xattr -dr com.apple.quarantine /Applications/FinderRight.app
 
 #### 首次启动
 
-按引导完成：启用访达扩展、授予完全磁盘访问、授予辅助功能。
+按引导完成：启用访达扩展、授予完全磁盘访问、授予辅助功能。打开完全磁盘访问或辅助功能设置页时，旁边会显示可拖拽的 FinderRight.app 引导卡（也可在列表点「+」手动添加或在访达中定位应用），授权生效后会自动刷新状态；部分系统版本需先在「隐私与安全」进入对应列表，或按系统提示重新打开应用使完全磁盘访问生效。
 
 ### 🔄 升级
 
@@ -194,7 +194,7 @@ iCloud Drive、Google Drive、OneDrive、Dropbox 等云盘是 macOS 的 File Pro
 <summary>其他已知行为</summary>
 
 - **加密 / 分卷压缩包**：加密 ZIP 会弹密码框；加密的 7z / RAR 和分卷包无法解压，会提示失败并自动清理临时文件。
-- **撤销**：只支持单级撤销，与访达自己的撤销按先后顺序共存；文件被改过或原位置有同名项时跳过，删除一律进废纸篓。
+- **撤销**：只支持单级撤销，与访达自己的撤销按先后顺序共存；文件被改过或原位置有同名项时跳过，删除一律进废纸篓。批量移动／复制取消发生在项目之间，不中断当前正在写入的单个文件／文件夹；若本批已完成且未被后续操作覆盖，可在进度面板中直接撤销本批可安全恢复的项目。
 - **新建文件**：桌面新建不弹出访达窗口，其他目录仍自动选中新文件。
 - **轻量剪贴板**：默认跳过「密码」等系统密码应用及带有敏感或临时标记的剪贴板内容，可在「设置 → 功能 → 剪贴板」中开启「记录密码等敏感内容」以允许存储。
 - **剪贴板新建**：文件名默认 `untitled`，可修改；文本类型从下拉框选择，最后一项「自定义」可填写后缀；图片可选 PNG、JPEG 或 HEIC，JPEG 的透明区域会铺白底。文本和图片分别记住上次成功创建时的格式，包括自定义文本后缀；取消或创建失败不更新记忆。
@@ -249,12 +249,12 @@ bash scripts/build.sh          # 产出 .app 与 DMG / ZIP
 - ✂️ **Cut / Paste** — Bring ⌘X / ⌘V cut-and-paste to Finder, moving files only on paste with a queue viewer to inspect or remove items.
 - 💻 **Open in Terminal / Editor** — Open the current location directly in your preferred terminal or code editor.
 - 📋 **Copy Path / File Name / File Content** — Copy paths in multiple formats, file names with or without extensions, or file contents directly.
-- 💾 **Disk Usage** — View file or folder sizes right at the top of Finder’s right-click menu, with a drill-down breakdown of subfolders and direct children.
-- 🔍 **Quick Search** — Replace Go to Folder (⇧⌘G by default) to search local files instantly by name, jump directly to paths with Tab completion, pin the window, or invoke it globally.
-- 📁 **Move To / Copy To** — Send selected items to favorite folders in one click, optionally sorted by recent use.
+- 💾 **Disk Usage** — View file or folder sizes right at the top of Finder’s right-click menu, with a drill-down breakdown that streams scanned items incrementally for large folders while showing pending subfolders.
+- 🔍 **Quick Search** — Replace Go to Folder (⇧⌘G by default) to search local files by name, jump to paths with Tab completion, pin the window, or invoke it globally. Customize indexed folders (including workspaces and external drives, keeping config across disconnects) and add custom path or folder-name exclusions in Settings. Select a result with arrow keys or the mouse and press Space for native Quick Look (press Space or Esc to close while keeping your query), or drag results directly into Finder, browsers, or editors. Type `>` at the start to run actions on the current Finder target, or press ⌘K / right-click "More Actions…" on any result; press Esc or Backspace on empty input to step back (global actions remain usable without Accessibility or a Finder target; cloud selection depends on macOS Services).
+- 📁 **Move To / Copy To** — Send selected items to favorite folders in one click with optional recent-first sorting. Longer batches open a lightweight item-count progress panel where you can cancel queued or remaining items cleanly, inspect per-item outcomes, and undo the completed items of that batch.
 - 🛠 **Developer Tools** (off by default) — Copy hashes, create symlinks, copy relative paths or directory trees, compare files, manage local Git status, and run custom commands, each toggleable and reorderable.
 - 🖼️ **Image Convert / Scale** — Batch convert selected images (PNG / JPEG / HEIC) or resize them proportionally to preset dimensions, with undo support.
-- ✏️ **Batch Rename** (off by default) — Rename multiple selected items by find & replace, prefix/suffix, numbering, date, or letter case, with preview and undo.
+- ✏️ **Batch Rename** (off by default) — Rename multiple selected items by find & replace, prefix/suffix, numbering, date, or letter case, with character-level diff highlights in preview, expandable full names, and undo.
 - 📦 **Compress / Extract** (off by default) — Create UTF-8 ZIP archives or extract common archive formats directly from the menu.
 - 👀 **Extended Quick Look Previews** — Enhance Space-bar Quick Look to inspect folders, archives, source/config files, and rendered Markdown.
 - 👁 **Toggle Hidden Files** — Show or hide hidden files instantly without restarting Finder.
@@ -336,7 +336,7 @@ If the main site is slow or unreachable, try the [standalone mirror](https://fin
 
 #### First launch
 
-Follow the onboarding: enable the Finder extension, grant Full Disk Access, and grant Accessibility.
+Follow the onboarding to enable the Finder extension and grant Full Disk Access and Accessibility. Opening Full Disk Access or Accessibility shows a side guide card with a draggable FinderRight.app icon (you can also use the "+" button or reveal the app in Finder) and updates status automatically once granted; some macOS versions open the top-level Privacy & Security pane first or require reopening the app for Full Disk Access to take effect.
 
 ### 🔄 Upgrading
 
@@ -414,7 +414,7 @@ In these places FinderRight's actions are available under **right-click → Serv
 <summary>Other known behavior</summary>
 
 - **Encrypted / multi-volume archives**: encrypted ZIPs prompt for a password; encrypted 7z / RAR and split archives fail with a message, and temporary files are cleaned up.
-- **Undo**: single-level only, interleaved with Finder's own undo; items that changed or whose original location is taken are skipped, and deletions always go to the Trash.
+- **Undo**: single-level only, interleaved with Finder's own undo; items that changed or whose original location is taken are skipped, and deletions always go to the Trash. Batch move/copy cancellation takes effect between items without interrupting an in-flight item; completed items from the latest batch can be undone directly from the transfer panel until replaced by a newer action.
 - **New File**: creating a file on the desktop does not open a Finder window; other folders still select the new file automatically.
 - **Lightweight clipboard**: items from built-in password apps (such as Passwords) or marked as sensitive or transient are skipped by default; enable "Save Passwords & Sensitive Items" in Settings → Features → Clipboard to allow storing them.
 - **Create from Clipboard**: the file name defaults to `untitled` and can be changed. Select a text file type from the dropdown, or use its final Custom option to enter an extension. Images can be saved as PNG, JPEG or HEIC; transparent areas are filled white for JPEG. Text and images separately remember the last successfully used format, including custom text extensions; cancelling or a failed creation keeps the previous choice.

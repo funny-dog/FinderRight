@@ -25,9 +25,7 @@ final class SnapshotCaptureController {
 
     static func requestScreenCaptureAccess() {
         _ = CGRequestScreenCaptureAccess()
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
-            NSWorkspace.shared.open(url)
-        }
+        NSWorkspace.shared.open(PrivacySettingsURL.screenCapture)
     }
 
     static func hasAccessibilityAccess() -> Bool {
@@ -37,9 +35,7 @@ final class SnapshotCaptureController {
     static func requestAccessibilityAccess() {
         let promptKey = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
         _ = AXIsProcessTrustedWithOptions([promptKey: true] as CFDictionary)
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-            NSWorkspace.shared.open(url)
-        }
+        NSWorkspace.shared.open(PrivacySettingsURL.accessibility)
     }
 
     func beginCapture() {

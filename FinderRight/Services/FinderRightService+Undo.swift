@@ -37,32 +37,73 @@ extension FinderRightService {
             return IPCResponse(id: req.id, success: false, message: L("没有可撤销的操作"))
         }
         guard Self.runGuarded(on: Self.transferQueue, work: { [weak self] in
+            // 只清「撤销中」标记：撤销期间别的队列登记的新记录照常保留；用 defer 防止任意路径遗漏清理
+            defer { UndoCenter.shared.endUndo() }
             self?.performUndo(record)
-            // 只清「撤销中」标记：撤销期间别的队列登记的新记录照常保留
-            UndoCenter.shared.endUndo()
         }) else {
+            UndoCenter.shared.abortUndoStart(restoring: record)
             return Self.exitInProgressResponse(req)
         }
         return IPCResponse(id: req.id, success: true, message: "已受理撤销，正在后台处理")
     }
 
     private func performUndo(_ record: UndoRecord) {
-        let outcome: UndoOutcome
         if record.kind == .cut {
-            outcome = restoreCutQueue(record.cutQueueBefore ?? [])
-        } else {
-            // 撤销粘贴只把文件移回原处，不放回剪切队列：与 ⌘V 交给访达移动后由访达撤销的结果一致
-            outcome = UndoExecutor.run(record, trash: { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) })
+            let outcome = restoreCutQueue(record.cutQueueBefore ?? [])
+            Self.recordUndoOutcome(record: record, outcome: outcome, recentOperations: .shared,
+                                   onToast: { ClipboardToast.show(message: $0, style: $1) },
+                                   logHandler: { self.serviceLog($0) })
+            return
         }
+        _ = Self.executeUndoRecord(
+            record,
+            fileManager: .default,
+            recentOperations: .shared,
+            trash: { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) },
+            onToast: { ClipboardToast.show(message: $0, style: $1) },
+            logHandler: { self.serviceLog($0) }
+        )
+    }
 
+    /// 执行非剪切类撤销记录的共用逻辑（供 `undoLast` 与批量传输的「撤销本批」复用，统一指纹校验、历史与提示）。
+    @discardableResult
+    static func executeUndoRecord(
+        _ record: UndoRecord,
+        fileManager: FileManager = .default,
+        recentOperations: RecentOperations = .shared,
+        trash: (URL) throws -> Void,
+        onToast: (String, ClipboardToast.Style) -> Void,
+        logHandler: (String) -> Void
+    ) -> UndoOutcome {
+        let outcome = UndoExecutor.run(record, fileManager: fileManager, trash: trash)
+        recordUndoOutcome(
+            record: record,
+            outcome: outcome,
+            recentOperations: recentOperations,
+            onToast: onToast,
+            logHandler: logHandler
+        )
+        return outcome
+    }
+
+    private static func recordUndoOutcome(
+        record: UndoRecord,
+        outcome: UndoOutcome,
+        recentOperations: RecentOperations,
+        onToast: (String, ClipboardToast.Style) -> Void,
+        logHandler: (String) -> Void
+    ) {
         let action = UndoText.actionDescription(kind: record.kind, count: record.count, name: record.name, localize: L)
         let message = UndoText.feedback(for: record, outcome: outcome, localize: L)
-        ClipboardToast.show(message: message, style: Self.toastStyle(outcome.status))
-        RecentOperations.shared.record(OperationRecord(
+        let details = UndoText.failureDetails(for: record, outcome: outcome, localize: L)
+        let location = outcome.primaryRecoveryLocation ?? record.items.first?.current.deletingLastPathComponent()
+        onToast(message, Self.toastStyle(outcome.status))
+        recentOperations.record(OperationRecord(
             kind: .undo, subject: action,
-            failure: outcome.skipped.isEmpty ? nil : message,
-            results: outcome.undone))
-        serviceLog("undo \(record.kind.rawValue): undone=\(outcome.undone.count) skipped=\(outcome.skipped.count)")
+            failure: details,
+            results: outcome.undone,
+            location: location))
+        logHandler("undo \(record.kind.rawValue): undone=\(outcome.undone.count) skipped=\(outcome.skipped.count)")
     }
 
     /// 撤销剪切：把剪切队列原样写回这次剪切之前的内容

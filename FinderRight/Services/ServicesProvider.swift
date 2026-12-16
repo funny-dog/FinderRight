@@ -32,12 +32,12 @@ final class ServicesProvider: NSObject {
     private let workQueue = DispatchQueue(label: "com.finderright.app.services", qos: .userInitiated)
     private var isConfirmingCutPaste = false
     private var isShowingFileActionPrompt = false
-    private let showDirectoryPrompt: () -> Void
+    private let showDirectoryPrompt: ([URL], String?) -> Void
 
     /// 最近一个非本 App 的前台应用：快捷键触发服务时系统会先激活本 App，需据此还原真实调用方
     private var previousFrontmostBundleId: String?
 
-    private init(showDirectoryPrompt: @escaping () -> Void) {
+    private init(showDirectoryPrompt: @escaping ([URL], String?) -> Void) {
         self.showDirectoryPrompt = showDirectoryPrompt
         super.init()
     }
@@ -47,7 +47,7 @@ final class ServicesProvider: NSObject {
 
     /// 注册为应用的 Services 提供器，并刷新系统 Services 缓存。
     /// 在 `applicationDidFinishLaunching` 中调用一次。
-    static func register(showDirectoryPrompt: @escaping () -> Void) {
+    static func register(showDirectoryPrompt: @escaping ([URL], String?) -> Void) {
         let provider = ServicesProvider(showDirectoryPrompt: showDirectoryPrompt)
         NSApp.servicesProvider = provider
         sharedInstance = provider
@@ -252,12 +252,18 @@ final class ServicesProvider: NSObject {
     @objc func goToDirectory(_ pboard: NSPasteboard,
                              userData: String?,
                              error: AutoreleasingUnsafeMutablePointer<NSString?>?) {
+        // Service 传入的 pasteboard 只在本次回调返回前有效，必须同步读取完整 URL 列表
+        let items = fileURLs(from: pboard)
+        let caller = invokingBundleId()
         SharedConfig.shared.reload()
         guard SharedConfig.shared.isActionEnabled(MenuFeatureCatalog.goToDirectory) else {
             showAlert(NSLocalizedString("快速搜索功能已关闭，请在设置中启用", comment: "service"))
             return
         }
-        DispatchQueue.main.async(execute: showDirectoryPrompt)
+        Self.trace("service goToDirectory: items=\(items.count) caller=\(caller ?? "nil")")
+        DispatchQueue.main.async { [showDirectoryPrompt] in
+            showDirectoryPrompt(items, caller)
+        }
     }
 
     @objc func newFile(_ pboard: NSPasteboard,

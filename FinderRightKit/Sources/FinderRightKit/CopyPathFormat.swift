@@ -37,6 +37,18 @@ public enum PathFormatter {
         return items.joined(separator: format == .shellEscaped ? " " : "\n")
     }
 
+    /// 拼接父目录路径与子项名，正确处理根目录 `"/"`。
+    @inline(__always)
+    public static func joinPath(_ parent: String, _ name: String) -> String {
+        parent == "/" ? "/\(name)" : "\(parent)/\(name)"
+    }
+
+    /// 返回用于子路径前缀匹配的目录前缀（根目录保持 `"/"`，其余追加 `"/"`）。
+    @inline(__always)
+    public static func pathPrefix(for directory: String) -> String {
+        directory == "/" ? "/" : directory + "/"
+    }
+
     /// 剥离路径末尾多余的 `/`，保留根路径 `"/"` 与空串。
     public static func trimmingTrailingSlashes(_ path: String) -> String {
         guard path.count > 1 else { return path }
@@ -45,6 +57,38 @@ public enum PathFormatter {
             result.removeLast()
         }
         return result
+    }
+
+    /// 从内到外遍历规范化路径的所有严格祖先目录路径（例如 `/a/b/c` -> `/a/b`、`/a`、`/`）。
+    /// `visit` 返回 `true` 时提前停止遍历。
+    public static func enumerateStrictAncestors(of path: String, _ visit: (String) -> Bool) {
+        var end = path.endIndex
+        while end > path.startIndex {
+            guard let slash = path[..<end].lastIndex(of: "/") else { return }
+            let ancestor: String
+            if slash == path.startIndex {
+                ancestor = "/"
+                _ = visit(ancestor)
+                return
+            } else {
+                ancestor = String(path[..<slash])
+            }
+            if visit(ancestor) { return }
+            end = slash
+        }
+    }
+
+    /// 若 `path` 的某个严格祖先目录在 `renames`（旧目录路径 -> 新目录路径）中，替换该祖先前缀（至多一次）。
+    public static func rewriteAncestorPrefix(of path: String, using renames: [String: String]) -> String {
+        guard !renames.isEmpty else { return path }
+        var rewritten = path
+        enumerateStrictAncestors(of: path) { ancestor in
+            guard let newBase = renames[ancestor] else { return false }
+            let suffix = path[ancestor.endIndex...]
+            rewritten = newBase == "/" ? String(suffix) : newBase + suffix
+            return true
+        }
+        return rewritten
     }
 
     /// 将处于用户主目录下的路径缩写为 `~` 开头；传入的 `home` 会先去除末尾斜杠。

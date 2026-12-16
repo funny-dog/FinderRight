@@ -57,12 +57,13 @@ final class FinderShortcutInterceptor {
         self.showDirectoryPrompt = showDirectoryPrompt
         let center = NSWorkspace.shared.notificationCenter
         center.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.refresh()
+            self?.refreshFrontmostApplication()
         }
         // 切换输入法 / 键盘布局后，同一字符可能落在别的键上，要重新换算键码
         DistributedNotificationCenter.default().addObserver(
             forName: NSNotification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String),
             object: nil, queue: .main) { [weak self] _ in
+            Self.invalidateKeyCodeCache()
             self?.refresh()
         }
         // 从系统设置授权后切回本 App
@@ -154,6 +155,28 @@ final class FinderShortcutInterceptor {
         if let tap {
             CGEvent.tapEnable(tap: tap, enable: want)
             ServicesProvider.trace("takeover: refresh want=\(want) front=\(front?.bundleIdentifier ?? "nil")")
+        }
+    }
+
+    /// 仅在前台应用切换时更新访达前台状态与事件拦截开关，避免重复做全局热键校验与键盘布局换算。
+    private func refreshFrontmostApplication() {
+        let front = NSWorkspace.shared.frontmostApplication
+        let finderFront = front?.bundleIdentifier == Self.finderBundleId
+        let hasChords = locked { !chords.isEmpty }
+        let want = finderFront && hasChords && AXIsProcessTrusted()
+        if want, let front {
+            updateFinder(pid: front.processIdentifier)
+            if tap == nil { createTap() }
+        }
+        let prevEnabled = locked { () -> Bool in
+            let previous = tapShouldBeEnabled
+            finderIsFrontmost = finderFront
+            tapShouldBeEnabled = want && tap != nil
+            return previous
+        }
+        if let tap, prevEnabled != want {
+            CGEvent.tapEnable(tap: tap, enable: want)
+            ServicesProvider.trace("takeover: frontmost want=\(want) front=\(front?.bundleIdentifier ?? "nil")")
         }
     }
 
@@ -428,15 +451,38 @@ final class FinderShortcutInterceptor {
         return FinderKeyTakeover.KeyChord(keyCode: keyCode, modifiers: shortcut.modifiers)
     }
 
+    /// 当前键盘布局下的字符 → 键码缓存（仅在主线程访问，键盘布局切换时失效重建）。
+    private static var cachedLayoutSourceId: String?
+    private static var cachedKeyCodeMap: [String: Int] = [:]
+
+    static func invalidateKeyCodeCache() {
+        cachedLayoutSourceId = nil
+        cachedKeyCodeMap.removeAll()
+    }
+
     /// 逐个键码翻译，找出产生该字符的键。与录制时 charactersIgnoringModifiers 的结果对应：
     /// 它保留 ⇧ 的效果，⇧⌘. 录到的是「>」，所以先按不带修饰键翻译，找不到再按带 ⇧ 翻译。
     /// 用键盘布局而不是当前输入法：中文输入法下取到的是其底层的 ABC 等布局。
     private static func keyCode(for character: String) -> Int? {
-        guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
-              let raw = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return nil }
+        guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue() else { return nil }
+        let sourceId: String?
+        if let rawId = TISGetInputSourceProperty(source, kTISPropertyInputSourceID) {
+            sourceId = Unmanaged<CFString>.fromOpaque(rawId).takeUnretainedValue() as String
+        } else {
+            sourceId = nil
+        }
+
+        if let sourceId, sourceId == cachedLayoutSourceId, !cachedKeyCodeMap.isEmpty {
+            return cachedKeyCodeMap[character]
+        }
+
+        guard let raw = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return nil }
         let layoutData = Unmanaged<CFData>.fromOpaque(raw).takeUnretainedValue() as Data
-        return layoutData.withUnsafeBytes { buffer -> Int? in
-            guard let layout = buffer.bindMemory(to: UCKeyboardLayout.self).baseAddress else { return nil }
+        var map: [String: Int] = [:]
+        map.reserveCapacity(128)
+        let kbdType = UInt32(LMGetKbdType())
+        layoutData.withUnsafeBytes { buffer in
+            guard let layout = buffer.bindMemory(to: UCKeyboardLayout.self).baseAddress else { return }
             let shiftState = UInt32((shiftKey >> 8) & 0xFF)
             for modifierState in [0, shiftState] {
                 for code in 0..<128 {
@@ -444,16 +490,20 @@ final class FinderShortcutInterceptor {
                     var chars = [UniChar](repeating: 0, count: 4)
                     var length = 0
                     let status = UCKeyTranslate(layout, UInt16(code), UInt16(kUCKeyActionDisplay), modifierState,
-                                                UInt32(LMGetKbdType()), OptionBits(kUCKeyTranslateNoDeadKeysBit),
+                                                kbdType, OptionBits(kUCKeyTranslateNoDeadKeysBit),
                                                 &deadKeyState, chars.count, &length, &chars)
-                    if status == noErr, length > 0,
-                       String(utf16CodeUnits: chars, count: length).lowercased() == character {
-                        return code
+                    if status == noErr, length > 0 {
+                        let translated = String(utf16CodeUnits: chars, count: length).lowercased()
+                        if map[translated] == nil {
+                            map[translated] = code
+                        }
                     }
                 }
             }
-            return nil
         }
+        cachedLayoutSourceId = sourceId
+        cachedKeyCodeMap = map
+        return map[character]
     }
 
     // MARK: - 访达菜单
@@ -473,11 +523,83 @@ final class FinderShortcutInterceptor {
         return result
     }()
 
+    /// 快速搜索服务在访达「服务」子菜单里可能显示的本地化标题，供快捷呼出优先获取选区时复用。
+    /// 单独保存而不放进 serviceTitles：找不到服务时不能把快捷键交还访达，仍要打开快速搜索。
+    private static let goToDirectoryServiceTitles: Set<String> = {
+        let translations = Bundle.main.paths(forResourcesOfType: "lproj", inDirectory: nil).compactMap { lproj in
+            NSDictionary(contentsOfFile: (lproj as NSString).appendingPathComponent("ServicesMenu.strings")) as? [String: String]
+        }
+        guard let binding = ServiceShortcuts.bindings.first(where: { $0.actionId == FinderKeyTakeover.goToDirectoryActionId }) else {
+            return []
+        }
+        return FinderKeyTakeover.serviceMenuTitles(menuTitle: binding.menuTitle, translations: translations)
+    }()
+
+    /// 检查辅助功能权限但不弹出系统授权提示
+    static func isAccessibilityTrustedSilently() -> Bool {
+        AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": false] as CFDictionary)
+    }
+
+    /// 取得当前运行中访达的 AXUIElement（带通信超时，避免访达卡顿时阻塞）。
+    /// 不依赖事件拦截已启动：启用全局热键时拦截器未为快速搜索建 tap，仍可按需复用。
+    private func activeFinderAXApp() -> AXUIElement? {
+        guard Self.isAccessibilityTrustedSilently(),
+              let finder = NSRunningApplication.runningApplications(withBundleIdentifier: Self.finderBundleId).first else {
+            return nil
+        }
+        updateFinder(pid: finder.processIdentifier)
+        return locked { finderApp }
+    }
+
+    /// 优先通过访达「服务」子菜单触发「快速搜索」服务以拿到完整选中项（包括云盘目录）。
+    /// 仅在已有辅助功能权限时尝试，不弹权限请求；找不到或按下失败返回 false。
+    func pressGoToDirectoryService() -> Bool {
+        guard !Self.goToDirectoryServiceTitles.isEmpty,
+              let app = activeFinderAXApp(),
+              let item = findFinderServiceItem(in: app, titles: Self.goToDirectoryServiceTitles) else {
+            return false
+        }
+        let ok = AXUIElementPerformAction(item, kAXPressAction as CFString) == .success
+        ServicesProvider.trace("quickSearch: 点访达服务菜单 success=\(ok)")
+        return ok
+    }
+
+    /// 仅在已有辅助功能权限时读取访达最前有效窗口的当前目录（AXDocument）。
+    /// 虚拟位置（最近项目等）、无窗口、读取超时或无效目录返回 nil，绝不猜测其他目录。
+    func readFrontFinderDirectory() -> URL? {
+        guard let app = activeFinderAXApp() else { return nil }
+        var candidates: [AXUIElement] = []
+        if let focused = AXUIElement.from(app.copyAttribute(kAXFocusedWindowAttribute)) {
+            candidates.append(focused)
+        }
+        if let main = AXUIElement.from(app.copyAttribute(kAXMainWindowAttribute)) {
+            candidates.append(main)
+        }
+        if let windows = app.copyAttribute(kAXWindowsAttribute) as? [AnyObject] {
+            for raw in windows {
+                if let win = AXUIElement.from(raw) {
+                    candidates.append(win)
+                }
+            }
+        }
+        for window in candidates {
+            if let document = window.copyAttribute(kAXDocumentAttribute) as? String,
+               let dir = QuickSearchContextParser.directory(fromDocument: document) {
+                return dir
+            }
+        }
+        return nil
+    }
+
     /// 找访达「访达」菜单 →「服务」子菜单里标题匹配且可用的项。子菜单不展开也能枚举（实测 2–9ms）。
     /// 无选中项时 FinderRight 的服务不出现，返回 nil。
     private func findFinderServiceItem(titles: Set<String>) -> AXUIElement? {
-        guard let app = locked({ finderApp }),
-              let bar = AXUIElement.from(app.copyAttribute(kAXMenuBarAttribute)) else { return nil }
+        guard let app = locked({ finderApp }) else { return nil }
+        return findFinderServiceItem(in: app, titles: titles)
+    }
+
+    private func findFinderServiceItem(in app: AXUIElement, titles: Set<String>) -> AXUIElement? {
+        guard let bar = AXUIElement.from(app.copyAttribute(kAXMenuBarAttribute)) else { return nil }
         // 菜单栏第 2 项是「访达」菜单，其中只有「服务」带子菜单；标题本地化，按子菜单内容找
         let tops = bar.children
         guard tops.count > 1, let appMenu = tops[1].children.first else { return nil }

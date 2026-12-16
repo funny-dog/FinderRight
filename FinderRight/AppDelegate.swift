@@ -10,6 +10,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var settingsWindow: NSWindow?
     var receivedLaunchURL = false
     var quickSearchController: QuickSearchController?
+    lazy var quickSearchContextCoordinator: QuickSearchContextCoordinator = QuickSearchContextCoordinator(
+        onPresent: { [weak self] round, context in
+            self?.openGoToDirectory(finderContext: context, launchRound: round)
+        },
+        onUpdateContext: { [weak self] round, context in
+            self?.quickSearchController?.updateFinderContext(context, forRound: round)
+        }
+    )
     /// 菜单打开期间随更新状态刷新标题（检查中 / 下载进度 / 安装中）
     weak var updateMenuItem: NSMenuItem?
 
@@ -49,6 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         SharedConfig.shared.appTheme = FRThemeID.current
 
         RecentOperations.shared.setCapacity(UserDefaults.standard.object(forKey: RecentOperations.capacityKey) as? Int ?? 100)
+        TransferProgressController.shared.install()
         ChangelogBadgeStore.shared.evaluateOnLaunch(
             hasCompletedOnboarding: UserDefaults.standard.bool(forKey: "hasCompletedOnboarding")
         )
@@ -59,15 +68,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 先补上默认快捷键（每行只补一次、只填空位，不覆盖用户设置），
         // 再把设置里的快捷键同步成系统服务快捷键（覆盖升级前的旧状态），register 内会刷新服务缓存
         FinderShortcutInterceptor.applyDefaultShortcutsIfNeeded()
-        GlobalDirectoryShortcut.shared.start { [weak self] in self?.openGoToDirectory() }
+        GlobalDirectoryShortcut.shared.start { [weak self] in
+            self?.quickSearchContextCoordinator.invokeFromShortcut()
+        }
         FileSearchIndexService.shared.start()
         ClipboardHistoryService.shared.start()
         GlobalClipboardShortcut.shared.start { ClipboardHistoryController.shared.toggleFromShortcut() }
         ScreenshotService.shared.start()
         ServiceShortcutSync.run()
-        ServicesProvider.register { [weak self] in self?.openGoToDirectory() }
+        ServicesProvider.register { [weak self] urls, caller in
+            self?.quickSearchContextCoordinator.deliverService(urls: urls, callerBundleId: caller)
+        }
         // 授权「辅助功能」后快捷键由按键拦截处理，访达在前台时生效
-        FinderShortcutInterceptor.shared.start { [weak self] in self?.openGoToDirectory() }
+        FinderShortcutInterceptor.shared.start { [weak self] in
+            self?.quickSearchContextCoordinator.invokeFromShortcut()
+        }
 
         // 自动注册并启用自身包含的 FinderSync 扩展
         registerFinderSyncPlugin()

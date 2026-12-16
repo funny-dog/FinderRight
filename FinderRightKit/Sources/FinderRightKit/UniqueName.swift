@@ -1,4 +1,5 @@
 import Foundation
+import UniformTypeIdentifiers
 
 /// 在目录中为新文件挑选不冲突的名字：`base.ext`，已存在则依次尝试 `base 1.ext`、`base 2.ext`…
 /// 新建文件与粘贴时的同名处理共用这一规则。
@@ -19,16 +20,39 @@ public enum UniqueName {
         return lstat(path, &statBuf) == 0
     }
 
+    /// 判断指定路径是否为真实目录（不跟随符号链接）。
+    public static func isRealDirectory(_ url: URL, fileManager: FileManager = .default) -> Bool {
+        if fileManager === FileManager.default {
+            var st = stat()
+            return lstat(url.path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR
+        }
+        let attrs = try? fileManager.attributesOfItem(atPath: url.path)
+        return (attrs?[.type] as? FileAttributeType) == .typeDirectory
+    }
+
     /// 拆分冲突重命名与归档命名所用的基名和扩展名：
     /// 普通文件与包目录（如 `.app`）按扩展名拆分；非包普通目录保留完整目录名（避免 `v1.0` 被拆成 `v1 1.0`）。
     public static func splitName(for url: URL, fileManager: FileManager = .default) -> (baseName: String, ext: String) {
-        let attrs = try? fileManager.attributesOfItem(atPath: url.path)
-        let isRealDirectory = (attrs?[.type] as? FileAttributeType) == .typeDirectory
-        let isPackage = (try? url.resourceValues(forKeys: [.isPackageKey]).isPackage) ?? false
-        if isRealDirectory && !isPackage {
-            return (url.lastPathComponent, "")
+        if isRealDirectory(url, fileManager: fileManager) {
+            let isPackage = (try? url.resourceValues(forKeys: [.isPackageKey]).isPackage) ?? false
+            if !isPackage {
+                return (url.lastPathComponent, "")
+            }
         }
         return (url.deletingPathExtension().lastPathComponent, url.pathExtension)
+    }
+
+    /// 按目标名称与目录属性拆分基名和扩展名（用于暂存文件已改名、无法直接读原路径包属性的冲突命名场景）。
+    public static func splitName(_ name: String, isDirectory: Bool) -> (baseName: String, ext: String) {
+        let ns = name as NSString
+        let ext = ns.pathExtension
+        if isDirectory {
+            let isPackage = !ext.isEmpty && (UTType(filenameExtension: ext)?.conforms(to: .package) == true)
+            if !isPackage {
+                return (name, "")
+            }
+        }
+        return (ns.deletingPathExtension, ext)
     }
 
     public static func fileURL(baseName: String, ext: String, in directory: URL,

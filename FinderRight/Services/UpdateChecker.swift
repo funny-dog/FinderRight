@@ -86,9 +86,11 @@ public final class UpdateChecker: NSObject {
             return
         }
         guard automaticUpdateTimer == nil else { return }
-        automaticUpdateTimer = Timer.scheduledTimer(withTimeInterval: 6 * 60 * 60, repeats: true) { [weak self] _ in
+        let timer = Timer.scheduledTimer(withTimeInterval: 6 * 60 * 60, repeats: true) { [weak self] _ in
             self?.checkAutomatically()
         }
+        timer.tolerance = 15 * 60
+        automaticUpdateTimer = timer
         // 避免在 UserDefaults 的同步通知中重入更新检查。
         DispatchQueue.main.async { [weak self] in self?.checkAutomatically() }
     }

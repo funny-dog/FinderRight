@@ -80,18 +80,50 @@ public struct ClipboardHistoryStore: Equatable {
 
     /// 记录新内容：忽略空内容，若已存在相同内容则移至顶部，超出上限时淘汰最旧条目
     public mutating func record(_ kind: ClipboardItem.Kind, id: UUID = UUID(), now: Date = Date()) {
-        switch kind {
-        case .text(let string):
-            guard !string.isEmpty else { return }
-        case .image(let data, let width, let height):
-            guard !data.isEmpty, width > 0, height > 0 else { return }
-        case .files(let urls):
-            guard !urls.isEmpty else { return }
-        }
+        guard Self.isValid(kind) else { return }
 
         items.removeAll { $0.kind == kind }
         items.insert(ClipboardItem(id: id, kind: kind, copiedAt: now), at: 0)
         trimToLimit()
+    }
+
+    /// 按捕获序号回填记录（供后台异步图片编码完成后归位）：
+    /// - 若已存在相同内容且既有记录更新（序号更大或相等），则忽略本次较旧记录；
+    /// - 否则移除较旧的重复项，按捕获序号降序插入正确位置并按 limit 淘汰最旧项，不淘汰更新的记录；
+    /// - 返回是否对历史列表产生了实际变更。
+    @discardableResult
+    public mutating func recordOrdered(
+        _ kind: ClipboardItem.Kind,
+        id: UUID = UUID(),
+        copiedAt: Date = Date(),
+        sequence: UInt64,
+        sequenceOf: (ClipboardItem) -> UInt64
+    ) -> Bool {
+        guard Self.isValid(kind) else { return false }
+
+        if let existingIndex = items.firstIndex(where: { $0.kind == kind }) {
+            if sequenceOf(items[existingIndex]) >= sequence {
+                return false
+            }
+            items.remove(at: existingIndex)
+        }
+
+        let insertIndex = items.firstIndex(where: { sequenceOf($0) < sequence }) ?? items.endIndex
+        guard insertIndex < limit else { return false }
+        items.insert(ClipboardItem(id: id, kind: kind, copiedAt: copiedAt), at: insertIndex)
+        trimToLimit()
+        return true
+    }
+
+    private static func isValid(_ kind: ClipboardItem.Kind) -> Bool {
+        switch kind {
+        case .text(let string):
+            return !string.isEmpty
+        case .image(let data, let width, let height):
+            return !data.isEmpty && width > 0 && height > 0
+        case .files(let urls):
+            return !urls.isEmpty
+        }
     }
 
     public mutating func setLimit(_ newLimit: Int) {
@@ -288,11 +320,14 @@ public struct ClipboardHistoryPersistence {
 
         let fm = FileManager.default
         do {
+            let directoryExisted = fm.fileExists(atPath: directoryURL.path)
             try PrivateStorage.ensurePrivateDirectory(directoryURL)
-            var dirURL = directoryURL
-            var resourceValues = URLResourceValues()
-            resourceValues.isExcludedFromBackup = true
-            try? dirURL.setResourceValues(resourceValues)
+            if !directoryExisted {
+                var dirURL = directoryURL
+                var resourceValues = URLResourceValues()
+                resourceValues.isExcludedFromBackup = true
+                try? dirURL.setResourceValues(resourceValues)
+            }
 
             var records: [Record] = []
             records.reserveCapacity(validItems.count)
@@ -332,8 +367,8 @@ public struct ClipboardHistoryPersistence {
                     }
                     if !fm.fileExists(atPath: imageURL.path) {
                         try data.write(to: imageURL, options: .atomic)
+                        PrivateStorage.restrictFile(imageURL)
                     }
-                    PrivateStorage.restrictFile(imageURL)
                     referencedFiles.insert(fileName)
                     records.append(Record(
                         id: item.id,
@@ -441,7 +476,9 @@ public struct ClipboardHistoryPersistence {
     }
 
     private func isSymbolicLink(_ url: URL) -> Bool {
-        (try? FileManager.default.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType) == .typeSymbolicLink
+        var st = stat()
+        guard lstat(url.path, &st) == 0 else { return false }
+        return (st.st_mode & S_IFMT) == S_IFLNK
     }
 
     private enum KindType: String, Codable {

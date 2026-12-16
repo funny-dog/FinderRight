@@ -277,13 +277,24 @@ public enum QuickSearchEngine {
 
     // MARK: - 高亮与路径格式化
 
-    /// 返回文件名中应高亮的合并后非重叠区间（不区分大小写）。
-    public static func highlightRanges(in name: String, forQuery rawQuery: String) -> [Range<String.Index>] {
+    /// 提取查询词中用于文件名高亮的词项（供视图层按查询缓存，避免每行重复解析）。
+    public static func highlightTerms(forQuery rawQuery: String) -> [String] {
         let parsed = ParsedFileQuery.parse(rawQuery)
         var terms = parsed.nameTokens
+        terms.reserveCapacity(parsed.nameTokens.count + parsed.requiredExtensions.count)
         for ext in parsed.requiredExtensions {
             terms.append(".\(ext)")
         }
+        return terms
+    }
+
+    /// 返回文件名中应高亮的合并后非重叠区间（不区分大小写）。
+    public static func highlightRanges(in name: String, forQuery rawQuery: String) -> [Range<String.Index>] {
+        highlightRanges(in: name, terms: highlightTerms(forQuery: rawQuery))
+    }
+
+    /// 使用预解析词项计算文件名高亮区间，供列表多行复用。
+    public static func highlightRanges(in name: String, terms: [String]) -> [Range<String.Index>] {
         guard !terms.isEmpty, !name.isEmpty else { return [] }
 
         var rawRanges: [Range<String.Index>] = []

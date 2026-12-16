@@ -19,6 +19,7 @@ final class GlobalActionHotKey {
     private var registeredChord: FinderKeyTakeover.KeyChord?
     private var isRecording = false
     private var onTrigger: (() -> Void)?
+    private var lastReportedState: (registered: Bool, error: String?)?
 
     init(
         hotKeyID: EventHotKeyID,
@@ -57,12 +58,12 @@ final class GlobalActionHotKey {
         config.reload()
         guard isFeatureEnabled(config) else {
             unregister()
-            onStateChange(false, nil)
+            reportState(registered: false, error: nil)
             return
         }
         guard let shortcut = config.shortcut(forActionId: actionId) else {
             unregister()
-            onStateChange(false, nil)
+            reportState(registered: false, error: nil)
             return
         }
         guard !isRecording else {
@@ -87,7 +88,7 @@ final class GlobalActionHotKey {
             if allowsNativeSystemShortcut(shortcut) {
                 // 系统原生热键已启用且与默认组合一致时，直接交由系统响应，不抢占也不报错
                 unregister()
-                onStateChange(false, nil)
+                reportState(registered: false, error: nil)
                 return
             }
             fail(systemConflictMessage(shortcut)
@@ -96,7 +97,7 @@ final class GlobalActionHotKey {
         }
 
         if registeredChord == chord {
-            onStateChange(true, nil)
+            reportState(registered: true, error: nil)
             return
         }
         unregister()
@@ -125,7 +126,7 @@ final class GlobalActionHotKey {
                                         GetApplicationEventTarget(), OptionBits(kEventHotKeyExclusive), &hotKey)
         guard status == noErr else { registrationFailed(status); return }
         registeredChord = chord
-        onStateChange(true, nil)
+        reportState(registered: true, error: nil)
     }
 
     private func unregister() {
@@ -142,7 +143,15 @@ final class GlobalActionHotKey {
 
     private func fail(_ message: String) {
         unregister()
-        onStateChange(false, message)
+        reportState(registered: false, error: message)
+    }
+
+    private func reportState(registered: Bool, error: String?) {
+        if let last = lastReportedState, last.registered == registered && last.error == error {
+            return
+        }
+        lastReportedState = (registered, error)
+        onStateChange(registered, error)
     }
 
     private static func hasSystemSymbolicConflict(keyCode: Int, carbonModifiers: UInt32) -> Bool {

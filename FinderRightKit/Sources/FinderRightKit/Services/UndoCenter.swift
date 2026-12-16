@@ -41,6 +41,23 @@ public final class UndoCenter {
 
     public static let shared = UndoCenter(stateDirectory: IPCBridge.rootDirectory)
 
+    /// 撤销记录或「撤销中」状态变化时发出（锁外在主线程异步通知），供界面实时刷新按钮可用性。
+    public static let didChangeNotification = Notification.Name("com.finderright.undoCenterDidChange")
+
+    /// 指定批次在当前单级撤销中心中的可用性。
+    public enum BatchUndoAvailability: Equatable {
+        case available(count: Int)
+        case undoing
+        case unavailable
+    }
+
+    /// 按批次身份原子领取撤销记录的结果。
+    public enum BeginBatchUndoResult: Equatable {
+        case claimed(UndoRecord)
+        case alreadyUndoing
+        case unavailable
+    }
+
     private let stateURL: URL
     private let lock = NSLock()
     private var record: UndoRecord?
@@ -58,34 +75,91 @@ public final class UndoCenter {
             self.record = record
             writeState(UndoMenuState(kind: record.kind, count: record.count, name: record.name))
         }
+        notifyChange()
     }
 
     public var current: UndoRecord? {
         locked { record }
     }
 
+    /// 在锁内检查指定批次是否仍是当前唯一可撤销记录。
+    public func batchUndoAvailability(for batchId: UUID) -> BatchUndoAvailability {
+        locked {
+            if undoing { return .undoing }
+            guard let record, record.batchId == batchId else { return .unavailable }
+            return .available(count: record.count)
+        }
+    }
+
     /// 取走记录准备撤销；没有记录或已在撤销中时返回 nil
     public func beginUndo() -> UndoRecord? {
-        locked {
+        let taken: UndoRecord? = locked {
             guard !undoing, let taken = record else { return nil }
             undoing = true
             record = nil
             removeState()
             return taken
         }
+        if taken != nil {
+            notifyChange()
+        }
+        return taken
+    }
+
+    /// 在同一把锁内原子核对批次身份并取走记录；与 `beginUndo()`（⌘Z / 菜单）并发时最多只有一个调用方能领取成功。
+    /// 若当前记录已属于其他批次或为空，绝不触碰当前记录。
+    public func beginUndo(matchingBatchId batchId: UUID) -> BeginBatchUndoResult {
+        let result: BeginBatchUndoResult = locked {
+            if undoing { return .alreadyUndoing }
+            guard let current = record, current.batchId == batchId else {
+                return .unavailable
+            }
+            undoing = true
+            record = nil
+            removeState()
+            return .claimed(current)
+        }
+        if case .claimed = result {
+            notifyChange()
+        }
+        return result
+    }
+
+    /// 领取撤销记录后但未能提交到后台队列（例如应用正在退出）时调用：
+    /// 清除「撤销中」标记，且仅在期间没有新记录登记时还原被取走的记录，避免状态卡死或覆盖新记录。
+    public func abortUndoStart(restoring taken: UndoRecord) {
+        locked {
+            undoing = false
+            if record == nil {
+                record = taken
+                writeState(UndoMenuState(kind: taken.kind, count: taken.count, name: taken.name))
+            }
+        }
+        notifyChange()
     }
 
     /// 撤销结束：只清除「撤销中」标记，撤销期间登记的新记录保留
     public func endUndo() {
-        locked { undoing = false }
+        let changed: Bool = locked {
+            guard undoing else { return false }
+            undoing = false
+            return true
+        }
+        if changed {
+            notifyChange()
+        }
     }
 
     /// 当前记录是该类型时作废（如用户主动取消剪切后，剪切记录就不该再被撤销）
     public func invalidate(kind: UndoRecord.Kind) {
-        locked {
-            guard record?.kind == kind else { return }
+        let changed: Bool = locked {
+            guard record?.kind == kind else { return false }
             record = nil
             removeState()
+            return true
+        }
+        if changed {
+            notifyChange()
         }
     }
 
@@ -93,7 +167,7 @@ public final class UndoCenter {
     /// 修订与登记新记录互斥，不会把刚登记的新记录覆盖成旧记录的修订版。返回记录是否有变化
     @discardableResult
     public func revalidate(_ transform: (UndoRecord) -> UndoRecord?) -> Bool {
-        locked {
+        let changed: Bool = locked {
             guard let old = record else { return false }
             let new = transform(old)
             guard new != old else { return false }
@@ -105,13 +179,22 @@ public final class UndoCenter {
             }
             return true
         }
+        if changed {
+            notifyChange()
+        }
+        return changed
     }
 
     /// 清空记录与状态文件。App 启动与退出时调用，避免崩溃后残留的状态文件让扩展显示无效菜单项
     public func clear() {
-        locked {
+        let hadRecord: Bool = locked {
+            let had = record != nil
             record = nil
             removeState()
+            return had
+        }
+        if hadRecord {
+            notifyChange()
         }
     }
 
@@ -142,5 +225,11 @@ public final class UndoCenter {
 
     private func removeState() {
         try? FileManager.default.removeItem(at: stateURL)
+    }
+
+    private func notifyChange() {
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
+        }
     }
 }
