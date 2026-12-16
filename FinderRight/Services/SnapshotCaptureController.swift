@@ -79,6 +79,12 @@ final class SnapshotCaptureController {
 
     static func restorePreviousApplication(_ app: NSRunningApplication?) {
         guard let app, !app.isTerminated else { return }
+        if NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier {
+            return
+        }
+        if #available(macOS 14.0, *) {
+            NSApp.yieldActivation(to: app)
+        }
         app.activate(options: [.activateIgnoringOtherApps])
     }
 
@@ -189,7 +195,6 @@ final class SnapshotCaptureController {
                 self.scrollSession = nil
             }
 
-            NSApp.activate(ignoringOtherApps: true)
             window.restoreFromScrollCapture(image: freshImage)
             window.orderFrontRegardless()
             window.makeKeyAndOrderFront(nil)
@@ -232,7 +237,8 @@ final class SnapshotCaptureController {
             }
         )
         overlayWindow = window
-        NSApp.activate(ignoringOtherApps: true)
+        // 不调用 NSApp.activate：SnapshotOverlayWindow 是 .nonactivatingPanel，直接成为 key window 接收键盘与鼠标事件，
+        // 同时保持原前台应用（尤其是台前调度下的目标窗口）原位不动，防止切进滚动长截图时露出背后桌面。
         window.orderFrontRegardless()
         window.makeKeyAndOrderFront(nil)
         if let contentView = window.contentView {
@@ -240,10 +246,10 @@ final class SnapshotCaptureController {
             window.invalidateCursorRects(for: contentView)
         }
         NSCursor.crosshair.set()
-        // 首次从状态栏菜单或后台 accessory 切入时，系统菜单收尾会延迟交接焦点，下一轮 RunLoop 再补一次激活与准星
+        // 首次从状态栏菜单切入时，系统菜单收尾会延迟交接键盘焦点，下一轮 RunLoop 再补一次 key 与准星（仍不激活整个 App）
         DispatchQueue.main.async { [weak self, weak window] in
             guard let self, let window, self.overlayWindow === window else { return }
-            NSApp.activate(ignoringOtherApps: true)
+            window.orderFrontRegardless()
             window.makeKeyAndOrderFront(nil)
             if let contentView = window.contentView {
                 window.makeFirstResponder(contentView)

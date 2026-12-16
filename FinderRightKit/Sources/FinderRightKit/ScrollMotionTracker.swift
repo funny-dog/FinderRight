@@ -178,6 +178,86 @@ final class ScrollFrameMatcher {
         return (Float(inliers) / Float(total)) >= minInlierRatio
     }
 
+    /// 双向未检出垂直滚动且列掩码已缩窄时的全幅静止复核：
+    /// 1. 优先检查全幅行级 `dy == 0` 内点比例；
+    /// 2. 若高对比局部动效拉高了部分行的整行均值，但变化列本身只占少数（<= 45%）且全幅二维采样点绝大部分（>= 78%）未变化、
+    ///    静止列上有足够真实纹理内容保持静止，仍判定为主文档静止（局部原地动效）而非整页脱节。
+    private func isLocalizedStaticAtZero(prev: ScrollFrameFeatures,
+                                         curr: ScrollFrameFeatures,
+                                         movingCols: [Int],
+                                         minZeroInliers: Int) -> Bool {
+        let sw = curr.sampleWidth
+        let h = curr.height
+        let fullCols = Array(0..<sw)
+        let fullStep = h <= 900 ? 1 : 2
+        if let fullEval0 = evaluateFineShift(
+            dy: 0,
+            prev: prev,
+            curr: curr,
+            prevInfo: prev.isInformative,
+            currInfo: curr.isInformative,
+            columns: fullCols,
+            yRange: 0..<h,
+            rowStep: fullStep,
+            allowUniformFallback: true
+        ),
+           fullEval0.trimmedMAD <= 2.5,
+           fullEval0.inlierRatio >= 0.78,
+           fullEval0.inlierCount >= minZeroInliers,
+           isTexturedStationaryAtZero(
+               prev: prev,
+               curr: curr,
+               columns: fullCols,
+               yRange: 0..<h,
+               rowStep: fullStep,
+               minInlierRatio: 0.78
+           ) {
+            return true
+        }
+
+        // 仅当变化列占少数（<= 45%，即至少 55% 宽度列完全静止）时，才按二维像素静止占比判定为局部原地动效，
+        // 避免把「窄固定侧边栏 + 宽主内容区大跳脱节」误判为静止。
+        guard Float(movingCols.count) / Float(max(1, sw)) <= 0.45 else { return false }
+
+        var movingMask = [Bool](repeating: false, count: sw)
+        for col in movingCols where col >= 0 && col < sw {
+            movingMask[col] = true
+        }
+        let staticCols = (0..<sw).filter { !movingMask[$0] }
+        guard !staticCols.isEmpty else { return false }
+
+        let rowStep = max(1, h / 180)
+        var totalSamples = 0
+        var staticSamples = 0
+        prev.luma.withUnsafeBufferPointer { prevPtr in
+            curr.luma.withUnsafeBufferPointer { currPtr in
+                guard let pBase = prevPtr.baseAddress, let cBase = currPtr.baseAddress else { return }
+                var y = 0
+                while y < h {
+                    let off = y * sw
+                    for s in 0..<sw {
+                        totalSamples += 1
+                        if abs(pBase[off + s] - cBase[off + s]) < 8.0 {
+                            staticSamples += 1
+                        }
+                    }
+                    y += rowStep
+                }
+            }
+        }
+        guard totalSamples > 0, Float(staticSamples) / Float(totalSamples) >= 0.78 else {
+            return false
+        }
+        return isTexturedStationaryAtZero(
+            prev: prev,
+            curr: curr,
+            columns: staticCols,
+            yRange: 0..<h,
+            rowStep: fullStep,
+            minInlierRatio: 0.88
+        )
+    }
+
     private func hasBetterMicroShift(zeroEval: MatchEvaluation,
                                      prev: ScrollFrameFeatures,
                                      curr: ScrollFrameFeatures,
@@ -262,6 +342,13 @@ final class ScrollFrameMatcher {
                    eval0.trimmedMAD <= 2.5,
                    eval0.inlierRatio >= 0.75,
                    eval0.inlierCount >= minZeroInliers {
+                    let notableLocalChange = pair.changedRowCount >= max(12, pair.activeH / 16)
+                    return .unchanged(hasLocalChange: notableLocalChange)
+                }
+                // 当列掩码仅框住局部动画列（例如闪烁光标、加载动画、局部状态条、悬停卡片），
+                // 双向均未检出有效垂直滚动时，复核全幅零位移静止度，避免把局部原地动效误判为整页脱节。
+                if pair.movingCols.count < curr.sampleWidth,
+                   isLocalizedStaticAtZero(prev: prev, curr: curr, movingCols: pair.movingCols, minZeroInliers: minZeroInliers) {
                     let notableLocalChange = pair.changedRowCount >= max(12, pair.activeH / 16)
                     return .unchanged(hasLocalChange: notableLocalChange)
                 }
@@ -2182,7 +2269,7 @@ public final class ScrollMotionTracker {
 
         var confirmedNewGap = false
         let newState: ScrollTrackingState
-        if consecutiveMismatchFrames >= gapConfirmFrames || elapsedSeconds >= gapConfirmSeconds {
+        if consecutiveMismatchFrames >= gapConfirmFrames && elapsedSeconds >= gapConfirmSeconds {
             let recoveryDir = inferRecoveryDirection(motionHint: motionHint)
             let estDist = estimateGapDistance()
             newState = .gapConfirmed(recoveryDirection: recoveryDir, estimatedDistance: estDist)

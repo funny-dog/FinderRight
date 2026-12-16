@@ -12,20 +12,21 @@ final class SnapshotOverlayWindow: NSPanel {
          onStartScrollCapture: @escaping (NSRect, CGImage?) -> Void) {
         super.init(
             contentRect: screen.frame,
-            styleMask: [.borderless],
+            styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )
         setFrame(screen.frame, display: true)
-        isFloatingPanel = false
-        // 高于菜单栏与状态栏（24/25）以全屏定格，同时低于 NSMenu（101）避免遮挡常用目录下拉框
+        isFloatingPanel = true
+        // 高于菜单栏与状态栏（24/25）以全屏定格，同时低于 NSMenu（101）避免遮挡常用目录下拉框；
+        // 使用 .nonactivatingPanel 保持原前台应用不变，避免开启台前调度（Stage Manager）时切走目标窗口露出桌面。
         level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue - 1)
         isOpaque = true
         hasShadow = false
         backgroundColor = .black
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
         acceptsMouseMovedEvents = true
 
         let view = SnapshotOverlayView(

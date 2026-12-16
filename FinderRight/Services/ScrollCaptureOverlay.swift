@@ -32,7 +32,7 @@ final class ScrollDimMaskWindow: NSPanel {
         ignoresMouseEvents = true
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
     }
 
     override var canBecomeKey: Bool { false }
@@ -65,7 +65,7 @@ final class ScrollFrameBorderWindow: NSPanel {
         ignoresMouseEvents = true
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
 
         let view = ScrollFrameBorderView(frame: NSRect(origin: .zero, size: frame.size))
         contentView = view
@@ -247,7 +247,7 @@ final class ScrollSizeBadgeWindow: NSPanel {
         ignoresMouseEvents = true
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
 
         contentView = badgeView
         updateStatus(
@@ -381,7 +381,7 @@ final class ScrollFloatingBarPanel: NSPanel {
         hasShadow = true
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
 
         // 改由窗口级阴影绘制，避免圆角胶囊内部阴影被窗口边界裁切
         contentView.shadow = nil
@@ -430,7 +430,7 @@ final class ScrollPreviewPanel: NSPanel {
         ignoresMouseEvents = true
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
 
         let view = ScrollPreviewContentView(frame: NSRect(origin: .zero, size: frame.size))
         contentView = view

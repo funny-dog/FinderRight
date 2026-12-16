@@ -2512,6 +2512,77 @@ enum ScrollScreenshotTests {
             }
             try assertTrue(recoveredOnLockedAnchor, "懒加载恢复后手动重试必须成功复测原锁定锚点 0 并续滚")
         }
+
+        runTest("滚动长截图防误脱节：宽矮静态窗内局部持续动效（跨列掩码）绝不误报已脱节且随后可正常拼接") {
+            let width = 1000
+            let viewHeight = 360
+            let docHeight = 1400
+            let doc = makeRichDocumentPixels(width: width, height: docHeight)
+
+            let makeFrame: (Int, Int?) -> ScrollFramePixels = { y, animPhase in
+                var slice = cropDocumentData(doc, width: width, yRange: y..<(y + viewHeight))
+                if let animPhase {
+                    // 在右侧空白/边缘列（宽度占 ~15%，跨越 >8 采样列，会触发 detectMovingColumns 收缩列掩码）
+                    // 持续绘制高频变化动效（模拟加载指示器/呼吸动画/悬停卡片）
+                    let shade = UInt8(30 + (animPhase * 43) % 200)
+                    paintSolidBox(
+                        into: &slice,
+                        width: width,
+                        rect: CGRect(x: 780, y: 120, width: 150, height: 120),
+                        r: shade,
+                        g: UInt8(255 - shade),
+                        b: UInt8((shade &+ 80) % 255)
+                    )
+                }
+                return slice.withUnsafeBytes { raw in
+                    ScrollFramePixels(baseAddress: raw.baseAddress!, width: width, height: viewHeight, bytesPerRow: width * 4)!
+                }
+            }
+
+            let stitcher = ScrollScreenshotStitcher(minCommitDeltaY: 4)
+            try assertEqual(stitcher.ingest(makeFrame(0, 0), timestamp: 1.00), .initialized(totalHeight: viewHeight))
+
+            // 连续 15 帧（持续 1.5s）画面未滚动，仅局部动效逐帧大幅变化
+            for i in 1...15 {
+                let res = stitcher.ingest(makeFrame(0, i), timestamp: 1.00 + Double(i) * 0.10)
+                try assertEqual(res, .unchanged, "局部原地动效不应误判为失配或脱节（第 \(i) 帧）")
+            }
+            try assertEqual(stitcher.diagnostics.confirmedGapCount, 0)
+            if case .gapConfirmed = stitcher.trackingState {
+                try assertTrue(false, "静止页面局部动效不应进入 gapConfirmed 状态")
+            }
+
+            // 随后正常向下滚动仍应无缝拼接
+            try assertEqual(stitcher.ingest(makeFrame(120, nil), timestamp: 2.60), .appended(deltaY: 120, totalHeight: viewHeight + 120))
+            try assertEqual(stitcher.ingest(makeFrame(240, nil), timestamp: 2.70), .appended(deltaY: 120, totalHeight: viewHeight + 240))
+        }
+
+        runTest("滚动长截图防误脱节：高帧率下短于确认时长的连续失配不提前触发脱节") {
+            let width = 440
+            let viewHeight = 360
+            let docHeight = 2000
+            let doc = makeRichDocumentPixels(width: width, height: docHeight)
+
+            let makeFrame: (Int) -> ScrollFramePixels = { y in
+                let slice = cropDocumentData(doc, width: width, yRange: y..<(y + viewHeight))
+                return slice.withUnsafeBytes { raw in
+                    ScrollFramePixels(baseAddress: raw.baseAddress!, width: width, height: viewHeight, bytesPerRow: width * 4)!
+                }
+            }
+
+            let stitcher = ScrollScreenshotStitcher(minCommitDeltaY: 4)
+            try assertEqual(stitcher.ingest(makeFrame(0), timestamp: 1.00), .initialized(totalHeight: viewHeight))
+
+            // 60fps 下 10 帧仅 150ms（远短于 550ms 确认时长）：即使连续失配也不应提前误报 gapConfirmed
+            for i in 0..<10 {
+                let res = stitcher.ingest(makeFrame(600 + i * 70), timestamp: 1.02 + Double(i) * 0.016)
+                try assertEqual(res, .unmatched)
+            }
+            try assertEqual(stitcher.diagnostics.confirmedGapCount, 0, "短于 0.55s 的高频帧失配不应过早确认脱节")
+            if case .gapConfirmed = stitcher.trackingState {
+                try assertTrue(false, "150ms 内不应提前进入 gapConfirmed 状态")
+            }
+        }
     }
 
     // MARK: - 合成测试图像辅助

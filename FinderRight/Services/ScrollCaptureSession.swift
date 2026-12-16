@@ -166,11 +166,17 @@ final class ScrollCaptureSession: NSObject, SCStreamOutput, SCStreamDelegate, @u
         }
         // 先亮出滚动四周遮罩与原位工具条，再隐藏静态定格窗，避免切换瞬间闪烁
         afterShowingOverlays()
-        // 交还焦点给原应用，同时立即异步拉取可共享窗口清单（与 120ms 激活重绘窗口并行，避免首帧额外等待）
+        // 若原前台应用仍在前台（正常非激活定格路径），无需切换应用与等待重绘；
+        // 仅当本应用此前曾被激活（例如从设置窗触发）时才通过 yieldActivation 交还焦点并留足台前调度切换动画时间。
         let activationDelay: TimeInterval
         if let previousApplication, !previousApplication.isTerminated {
-            previousApplication.activate(options: [.activateIgnoringOtherApps])
-            activationDelay = 0.12
+            let alreadyFrontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier == previousApplication.processIdentifier
+            if alreadyFrontmost {
+                activationDelay = 0
+            } else {
+                SnapshotCaptureController.restorePreviousApplication(previousApplication)
+                activationDelay = 0.35
+            }
         } else {
             activationDelay = 0
         }
