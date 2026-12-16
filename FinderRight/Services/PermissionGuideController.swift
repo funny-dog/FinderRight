@@ -204,10 +204,6 @@ final class PermissionGuideController: NSObject, ObservableObject, NSWindowDeleg
 
     // MARK: - 取消与关闭
 
-    var hasVisiblePanel: Bool {
-        panel?.isVisible == true
-    }
-
     func dismissGuide() {
         stopPollingAndDelayedTasks()
         _ = stateMachine.cancel()
@@ -250,8 +246,6 @@ final class PermissionGuideController: NSObject, ObservableObject, NSWindowDeleg
             return nil
         }
         switch session.phase {
-        case .idle:
-            return nil
         case .awaitingAuthorization:
             if kind == .finderExtension {
                 return (NSLocalizedString("正在后台检测访达扩展状态，启用后会自动更新", comment: ""), .accent)

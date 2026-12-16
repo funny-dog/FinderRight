@@ -611,7 +611,7 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
             if viewModel.statusBanner?.kind == .resolving {
                 viewModel.statusBanner = nil
             }
-            loadActions(for: context, preservingFilter: viewModel.actionQuery, preservingSelection: viewModel.selectedActionId)
+            loadActions(for: context, preservingSelection: viewModel.selectedActionId)
         }
     }
 
@@ -1397,7 +1397,7 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
             updatePanelHeight(anchorTop: true)
         } else {
             viewModel.statusBanner = nil
-            loadActions(for: finderContext, preservingFilter: initialFilter, preservingSelection: nil)
+            loadActions(for: finderContext, preservingSelection: nil)
         }
         viewModel.focusToken += 1
     }
@@ -1452,7 +1452,6 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
 
     private func loadActions(
         for context: QuickSearchActionContext,
-        preservingFilter filter: String,
         preservingSelection selectedId: String?
     ) {
         actionSessionToken &+= 1

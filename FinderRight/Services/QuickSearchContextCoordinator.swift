@@ -94,7 +94,8 @@ final class QuickSearchContextCoordinator {
 
     /// 菜单栏或显式代码呼出：不尝试触发访达服务，仅在已有 AX 信任时尝试读取访达当前窗口目录。
     func invokeFromMenuBar() {
-        invokeWithoutService(axTrusted: isAccessibilityTrusted())
+        let round = coordinator.beginLaunch(wantsService: false, now: now()).round
+        presentDirectoryFallback(round: round, axTrusted: isAccessibilityTrusted())
     }
 
     /// ServicesProvider.goToDirectory 在返回前同步读取 pasteboard 后立即投递到这里。
@@ -167,16 +168,7 @@ final class QuickSearchContextCoordinator {
         }
     }
 
-    var currentRound: UInt64 {
-        coordinator.currentRound
-    }
-
     // MARK: - 内部回退与派发
-
-    private func invokeWithoutService(axTrusted: Bool) {
-        let round = coordinator.beginLaunch(wantsService: false, now: now()).round
-        presentDirectoryFallback(round: round, axTrusted: axTrusted)
-    }
 
     private func handleFallback(round: UInt64, serviceMayStillFire: Bool) {
         guard coordinator.fallback(round: round, serviceMayStillFire: serviceMayStillFire, now: now()) else {

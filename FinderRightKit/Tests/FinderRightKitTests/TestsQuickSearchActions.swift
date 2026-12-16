@@ -272,24 +272,38 @@ enum QuickSearchActionTests {
             let coordinator = QuickSearchLaunchCoordinator(lateWindow: 3)
             let t0 = Date()
             // 正常：服务及时回调
-            let r1 = coordinator.begin(expectsService: true)
+            guard case .waitForService(let r1) = coordinator.beginLaunch(wantsService: true, now: t0) else {
+                throw TestFailure(message: "预期进入 waitForService")
+            }
+            _ = coordinator.claimServiceTrigger(round: r1)
             try assertEqual(coordinator.deliverService(now: t0), .present(round: r1))
             try assertEqual(coordinator.deliverService(now: t0), .present(round: coordinator.currentRound), "没有等待轮次时是直接服务调用，开新一轮")
             // 超时回退后回调迟到
-            let r2 = coordinator.begin(expectsService: true)
+            guard case .waitForService(let r2) = coordinator.beginLaunch(wantsService: true, now: t0) else {
+                throw TestFailure(message: "预期进入 waitForService")
+            }
+            _ = coordinator.claimServiceTrigger(round: r2)
             try assertTrue(coordinator.fallback(round: r2, serviceMayStillFire: true, now: t0))
             try assertTrue(!coordinator.fallback(round: r2, serviceMayStillFire: true, now: t0), "同一轮只回退一次")
             try assertEqual(coordinator.deliverService(now: t0.addingTimeInterval(1)), .ignoreLate)
             // 回调已处理后，回退不再展示
-            let r3 = coordinator.begin(expectsService: true)
+            guard case .waitForService(let r3) = coordinator.beginLaunch(wantsService: true, now: t0) else {
+                throw TestFailure(message: "预期进入 waitForService")
+            }
+            _ = coordinator.claimServiceTrigger(round: r3)
             try assertEqual(coordinator.deliverService(now: t0), .present(round: r3))
             try assertTrue(!coordinator.fallback(round: r3, serviceMayStillFire: true, now: t0))
             // 新一轮清除旧的迟到窗口；按下失败不开迟到窗口
-            let r4 = coordinator.begin(expectsService: true)
+            guard case .waitForService(let r4) = coordinator.beginLaunch(wantsService: true, now: t0) else {
+                throw TestFailure(message: "预期进入 waitForService")
+            }
             _ = coordinator.fallback(round: r4, serviceMayStillFire: false, now: t0)
             if case .present = coordinator.deliverService(now: t0.addingTimeInterval(0.5)) {} else { throw TestFailure(message: "按下失败后的直接服务调用应受理") }
             // 过期的迟到窗口不再吞回调
-            let r5 = coordinator.begin(expectsService: true)
+            guard case .waitForService(let r5) = coordinator.beginLaunch(wantsService: true, now: t0) else {
+                throw TestFailure(message: "预期进入 waitForService")
+            }
+            _ = coordinator.claimServiceTrigger(round: r5)
             _ = coordinator.fallback(round: r5, serviceMayStillFire: true, now: t0)
             if case .present = coordinator.deliverService(now: t0.addingTimeInterval(10)) {} else { throw TestFailure(message: "过期后应受理") }
         }
@@ -297,27 +311,10 @@ enum QuickSearchActionTests {
         runTest("快速搜索动作：跨轮次服务迟到与并发歧义绝不把旧选区绑给新一轮") {
             let t0 = Date()
 
-            // 1. A 超时回退后立刻开启 B：A 0.1s 到达、B 若触发 0.2s 到达，均不得把旧回调错归给 B 或二次开窗
+            // 上一轮尚未超时时，新一轮在途请求先到，旧等待轮次立即失效但保留其已触发服务的迟到吸收窗口
             do {
                 let c = QuickSearchLaunchCoordinator(lateWindow: 3)
-                let rA = c.begin(expectsService: true, now: t0)
-                try assertTrue(c.fallback(round: rA, serviceMayStillFire: true, now: t0.addingTimeInterval(0.3)))
-                let rB = c.begin(expectsService: true, now: t0.addingTimeInterval(0.31))
-                try assertEqual(rB, 2)
-                try assertEqual(c.deliverService(now: t0.addingTimeInterval(0.41)), .ignoreLate,
-                                "A 迟到回调绝不可被误判为 present(round: 2)")
-                try assertEqual(c.deliverService(now: t0.addingTimeInterval(0.51)), .ignoreLate,
-                                "不可区分的并发服务回调绝不可产生二次开窗或错绑选区")
-                try assertEqual(c.currentRound, rB)
-                // 两笔在途服务都结清后，后续直接系统服务呼出可正常恢复
-                try assertEqual(c.deliverService(now: t0.addingTimeInterval(0.6)), .present(round: 3))
-            }
-
-            // 2. 使用 beginLaunch 主动避免并发服务请求：A 超时或尚未超时再呼出 B 时，B 直接回退且不触发第二次服务
-            do {
-                let c = QuickSearchLaunchCoordinator(lateWindow: 3)
-                let launchA = c.beginLaunch(wantsService: true, now: t0)
-                try assertEqual(launchA, .waitForService(round: 1))
+                try assertEqual(c.beginLaunch(wantsService: true, now: t0), .waitForService(round: 1))
                 try assertTrue(c.claimServiceTrigger(round: 1))
                 try assertTrue(c.fallback(round: 1, serviceMayStillFire: true, now: t0.addingTimeInterval(0.3)))
 

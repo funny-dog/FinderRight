@@ -61,7 +61,7 @@ struct PermissionGuidePanelView: View {
                 "clock.badge.exclamationmark",
                 FRTheme.warnText
             )
-        case .awaitingAuthorization, .idle, .none:
+        case .awaitingAuthorization, .none:
             return (
                 NSLocalizedString("正在后台检测授权状态，完成后自动更新", comment: ""),
                 "dot.radiowaves.left.and.right",

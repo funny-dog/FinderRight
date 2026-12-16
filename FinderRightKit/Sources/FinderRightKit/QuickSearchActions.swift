@@ -362,10 +362,6 @@ public enum QuickSearchActionCatalog {
             MenuFeatureCatalog.cut, completion: .done, handsOff: true),
     ]
 
-    public static func definition(forId id: String) -> QuickSearchActionDefinition? {
-        definitions.first { $0.id == id }
-    }
-
     /// 当前上下文与配置下可用的动作（未过滤），按设置里的功能顺序排序。
     public static func available(context: QuickSearchActionContext,
                                  snapshot: QuickSearchActionSnapshot) -> [QuickSearchAvailableAction] {
@@ -710,26 +706,6 @@ public final class QuickSearchLaunchCoordinator {
         guard pending == target, !pendingServiceTriggered else { return false }
         pendingServiceTriggered = true
         return true
-    }
-
-    /// 兼容入口：假设调用方传 `expectsService: true` 时会立刻触发一次服务。
-    /// 不清空上一轮未结清的在途迟到窗口；若已存在在途旧服务，则不将新轮绑定到 `pending`，
-    /// 并将新请求一并纳入歧义吸收队列，防止旧回调错绑给新轮或产生二次开窗。
-    public func begin(expectsService: Bool, now: Date = Date()) -> UInt64 {
-        lock.lock()
-        defer { lock.unlock() }
-        pruneExpiredLocked(now: now)
-        retirePendingIfNeededLocked(now: now)
-        round &+= 1
-        if expectsService {
-            if inFlightStaleDeadlines.isEmpty {
-                pending = round
-                pendingServiceTriggered = true
-            } else {
-                inFlightStaleDeadlines.append(now.addingTimeInterval(lateWindow))
-            }
-        }
-        return round
     }
 
     /// 服务回调到达：仅当存在唯一且无歧义的等待轮次时归给它；

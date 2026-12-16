@@ -1209,11 +1209,6 @@ public final class FileSearchIndex {
         return nil
     }
 
-    /// 查找指定路径或其最近已索引的祖先目录路径（用于中间目录漏事件时向上补扫）。
-    public func nearestIndexedPath(forPath path: String) -> String? {
-        nearestIndexedNode(forPath: path)?.path
-    }
-
     /// 在锁外执行单目录与子树的磁盘读取，生成待应用快照。
     /// - Parameter matcher: 可选预构造的 `PathMatcher`，复用后避免在每次增量事件中重复规范化与折叠排除规则。
     /// - Parameter recursive: 为 `true` 时（例如 `MustScanSubDirs`）同时重扫已有子目录；超过目录预算时返回 `.needsFullRebuild`。

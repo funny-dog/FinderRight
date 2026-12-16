@@ -180,7 +180,7 @@ public final class SharedConfig {
         }
     }
 
-    /// 剪贴板历史最大记录条数（默认 5 条，支持 5 / 10 / 15 / 20）
+    /// 剪贴板历史最大记录条数（默认 5 条，支持 5 / 10 / 20 / 50 / 100）
     public var clipboardHistoryLimit: Int {
         get {
             lock.lock()

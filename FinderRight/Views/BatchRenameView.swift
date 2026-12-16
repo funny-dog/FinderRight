@@ -573,15 +573,13 @@ private struct BatchRenamePreviewRow: View {
         for segment in segments {
             var part = AttributedString(segment.text)
             switch segment.kind {
-            case .unchanged:
+            case .unchanged, .added:
                 part.foregroundColor = FRTheme.mute
             case .removed:
                 part.foregroundColor = FRTheme.danger
                 part.backgroundColor = FRTheme.danger.opacity(0.14)
                 part.strikethroughStyle = .single
                 part.font = .system(size: 12.5, weight: .medium)
-            case .added:
-                part.foregroundColor = FRTheme.mute
             }
             result.append(part)
         }
@@ -593,15 +591,13 @@ private struct BatchRenamePreviewRow: View {
         for segment in segments {
             var part = AttributedString(segment.text)
             switch segment.kind {
-            case .unchanged:
+            case .unchanged, .removed:
                 part.foregroundColor = hasProblem ? FRTheme.warnText.opacity(0.8) : FRTheme.text
             case .added:
                 part.foregroundColor = hasProblem ? FRTheme.warnText : FRTheme.okText
                 part.backgroundColor = hasProblem ? FRTheme.warnBackground : FRTheme.okBackground
                 part.underlineStyle = .single
                 part.font = .system(size: 12.5, weight: .semibold)
-            case .removed:
-                part.foregroundColor = FRTheme.mute
             }
             result.append(part)
         }

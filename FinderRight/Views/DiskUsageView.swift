@@ -351,7 +351,6 @@ final class DiskUsageModel: ObservableObject {
 
 struct DiskUsageView: View {
     @ObservedObject var model: DiskUsageModel
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage(FRThemeID.storageKey) private var themeRaw = FRThemeID.midnight.rawValue
 

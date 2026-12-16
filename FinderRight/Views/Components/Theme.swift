@@ -717,7 +717,7 @@ struct MenuIconStyleRow: View {
     var body: some View {
         FRRow(title: Text("右键菜单图标")) {
             HStack(spacing: 8) {
-                MenuIconPreview(style: style, maxCount: compact ? 1 : 3)
+                MenuIconPreview(style: style, count: compact ? 1 : 3)
                 FRPicker(label: "右键菜单图标", titleKey: style.titleKey, selection: $style) {
                     ForEach(MenuIconStyle.allCases) { item in
                         Text(LocalizedStringKey(item.titleKey)).tag(item)
@@ -732,33 +732,21 @@ struct MenuIconStyleRow: View {
 /// 右键菜单图标风格实时预览（展示具有代表性的功能图标样式）
 struct MenuIconPreview: View {
     let style: MenuIconStyle
-    var maxCount: Int? = nil
+    let count: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var sampleFeatures: [MenuFeature] {
         let sampleIds = [
             MenuFeatureCatalog.newFile,
             MenuFeatureCatalog.copyPath,
             MenuFeatureCatalog.openTerminal,
-            MenuFeatureCatalog.openEditor,
-            MenuFeatureCatalog.cut,
         ]
-        let list = sampleIds.compactMap { MenuFeatureCatalog.feature(forId: $0) }
-        if let maxCount {
-            return Array(list.prefix(maxCount))
-        }
-        return list
+        return Array(sampleIds.prefix(count).compactMap { MenuFeatureCatalog.feature(forId: $0) })
     }
 
     var body: some View {
         HStack(spacing: 6) {
-            if style == .none {
-                if maxCount == nil {
-                    Text(LocalizedStringKey("无图标"))
-                        .font(.system(size: 12))
-                        .foregroundColor(FRTheme.mute)
-                        .padding(.horizontal, 4)
-                }
-            } else {
+            if style != .none {
                 ForEach(sampleFeatures) { feature in
                     MenuFeatureIcon(feature: feature, style: style)
                         .help(Text(LocalizedStringKey(feature.nameKey)))
@@ -768,7 +756,7 @@ struct MenuIconPreview: View {
         .frame(minHeight: 20)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text(LocalizedStringKey("右键菜单预览")))
-        .animation(.easeInOut(duration: 0.18), value: style)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: style)
     }
 }
 

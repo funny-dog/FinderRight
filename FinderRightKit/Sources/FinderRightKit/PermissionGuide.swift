@@ -46,7 +46,6 @@ public enum PermissionGuideSource: Equatable, Hashable {
 // MARK: - 引导会话与纯状态机
 
 public enum PermissionGuidePhase: Equatable {
-    case idle
     case awaitingAuthorization
     case openSettingsFailed
     case timedOut

@@ -78,11 +78,6 @@ final class QuickSearchActionExecutor {
         }
     }
 
-    /// 同步获取当前快照（仅供后台队列或测试使用）。
-    func currentSnapshot() -> QuickSearchActionSnapshot {
-        snapshotProvider()
-    }
-
     /// 执行前在后台队列重新校验磁盘目标、最新配置与选项有效性，再逐条提交真实 `IPCRequest`。
     func execute(
         actionId: String,

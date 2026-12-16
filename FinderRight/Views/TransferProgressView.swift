@@ -755,6 +755,7 @@ final class TransferProgressController: NSObject, NSWindowDelegate {
     static let shared = TransferProgressController()
 
     private var panel: TransferProgressPanel?
+    private var manager: TransferBatchManager = .shared
     private static let defaultSize = CGSize(width: 560, height: 420)
     private static let minimumSize = CGSize(width: 500, height: 340)
 
@@ -764,6 +765,7 @@ final class TransferProgressController: NSObject, NSWindowDelegate {
 
     /// 在应用启动时挂接 `TransferBatchManager`，使延迟弹出与防重复 Toast 协调生效。
     func install(manager: TransferBatchManager = .shared) {
+        self.manager = manager
         manager.onAutoReveal = { [weak self] batchId in
             self?.show(selecting: batchId, focusPanel: false)
         }
@@ -774,7 +776,7 @@ final class TransferProgressController: NSObject, NSWindowDelegate {
     ///   - `false`（自动延迟弹出）：若面板已可见且用户已有有效选择，严格保留原选择、筛选与键盘焦点；
     ///   - `true`（用户主动点击菜单栏或「查看详情」）：按显式目标定位并聚焦面板。
     func show(selecting batchId: UUID? = nil, focusPanel: Bool = true) {
-        let manager = TransferBatchManager.shared
+        let manager = self.manager
         if focusPanel {
             manager.applySelectionForUserOpen(selecting: batchId)
         } else if let batchId {
@@ -816,12 +818,12 @@ final class TransferProgressController: NSObject, NSWindowDelegate {
 
     /// 仅隐藏/关闭窗口，绝不取消任何正在进行的后台传输任务。
     func hide() {
-        TransferBatchManager.shared.setPanelVisible(false)
+        manager.setPanelVisible(false)
         panel?.close()
     }
 
     private func handleEscape() {
-        if TransferBatchManager.shared.cancelSelectedTaskOnEscape() {
+        if manager.cancelSelectedTaskOnEscape() {
             return
         }
         hide()
@@ -832,7 +834,7 @@ final class TransferProgressController: NSObject, NSWindowDelegate {
             closing.saveFrame(usingName: closing.frameAutosaveName)
             closing.setFrameAutosaveName("")
         }
-        TransferBatchManager.shared.setPanelVisible(false)
+        manager.setPanelVisible(false)
         panel = nil
     }
 }

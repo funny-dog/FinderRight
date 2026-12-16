@@ -1687,7 +1687,6 @@
 "复制追踪移动与改名的文件链接" = "Copy file links that stay valid after moving or renaming";
 "需先在「右键菜单」中开启" = "Enable it in Context Menu first";
 "适应性链接功能已关闭，请在设置中启用" = "Adaptive Link is disabled; please enable it in Settings";
-"打开设置" = "Open Settings";
 "适应性链接数据损坏，无法保存" = "Adaptive link data is corrupted and could not be saved";
 "创建适应性链接失败" = "Failed to create adaptive link";
 "已复制适应性链接" = "Adaptive link copied";
@@ -1794,3 +1793,4 @@
 "仅预览常规菜单，使用示例模板、终端、编辑器和常用目录。无待粘贴或可撤销的操作。" = "Regular items only, with sample templates, terminal, editor and favorite folder. Nothing to paste or undo.";
 "打印命令响应超时" = "Print command timed out";
 "默认应用响应超时" = "Default app timed out";
+"无法读取文本内容" = "Unable to read text content";
