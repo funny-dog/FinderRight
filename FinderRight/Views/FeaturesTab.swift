@@ -11,6 +11,7 @@ struct FeaturesTab: View {
     @FRState private var copyFileContentMaxSizeKB: Int = SharedConfig.shared.copyFileContentMaxSizeKB
     @FRState private var featureOrder: [MenuFeature] = MenuFeatureCatalog.ordered(by: SharedConfig.shared.menuOrder).filter { !MenuFeatureCatalog.developerFeatureIds.contains($0.id) }
     @FRState private var dropTargetId: String?
+    @FRState private var showIndexScopeSheet = false
     @ObservedObject private var globalShortcut = GlobalDirectoryShortcut.shared
     @ObservedObject private var indexService = FileSearchIndexService.shared
     @ObservedObject private var clipboardService = ClipboardHistoryService.shared
@@ -62,10 +63,15 @@ struct FeaturesTab: View {
             featureOrder = MenuFeatureCatalog.ordered(by: SharedConfig.shared.menuOrder).filter { !MenuFeatureCatalog.developerFeatureIds.contains($0.id) }
             screenshotService.refreshPermission()
             indexService.refreshPermissionStatus()
+            indexService.refreshRootStatuses()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             screenshotService.refreshPermission()
             indexService.refreshPermissionStatus()
+            indexService.refreshRootStatuses()
+        }
+        .sheet(isPresented: $showIndexScopeSheet) {
+            FileSearchScopeSheet(isPresented: $showIndexScopeSheet)
         }
     }
 
@@ -77,6 +83,30 @@ struct FeaturesTab: View {
             DiskUsage.formatted(indexService.snapshotByteCount),
             DiskUsage.formatted(indexService.estimatedMemoryBytes)
         )
+    }
+
+    private var indexScopeSummary: String {
+        let rootsCount = indexService.configuredRoots.count
+        let excludeCount = indexService.indexConfig.excludeRules.count
+        let unavailableCount = indexService.unavailableRootCount
+
+        let scopePart: String
+        if indexService.indexConfig.isUsingDefaultRoots {
+            scopePart = String(format: NSLocalizedString("默认范围（%d 个目录）", comment: ""), rootsCount)
+        } else if rootsCount == 0 {
+            scopePart = NSLocalizedString("已清空索引范围", comment: "")
+        } else {
+            scopePart = String(format: NSLocalizedString("已选 %d 个目录", comment: ""), rootsCount)
+        }
+
+        var parts = [scopePart]
+        if excludeCount > 0 {
+            parts.append(String(format: NSLocalizedString("%d 条排除规则", comment: ""), excludeCount))
+        }
+        if unavailableCount > 0 {
+            parts.append(String(format: NSLocalizedString("%d 个暂不可用", comment: ""), unavailableCount))
+        }
+        return parts.joined(separator: " · ")
     }
 
     private var quickSearchSection: some View {
@@ -129,6 +159,19 @@ struct FeaturesTab: View {
                 }
 
                 if indexService.isEnabled {
+                    FRDivider()
+                    FRRow(
+                        title: Text("索引范围与排除规则"),
+                        subtitle: Text(verbatim: indexScopeSummary)
+                            .foregroundColor(indexService.unavailableRootCount > 0 || indexService.isScopeEmpty ? FRTheme.warnText : FRTheme.mute)
+                    ) {
+                        Button("管理…") {
+                            showIndexScopeSheet = true
+                        }
+                        .buttonStyle(.frSecondary)
+                        .controlSize(.small)
+                    }
+
                     FRDivider()
                     FRRow(title: Text("包含隐藏目录内容"),
                           subtitle: Text("默认开启并自动跳过常见缓存目录，关闭可进一步减小索引体积")) {

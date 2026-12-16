@@ -85,6 +85,8 @@ public final class SharedConfig {
         static let screenshotEnabled = "screenshotEnabled"
         static let screenshotMode = "screenshotMode"
         static let fileSearchIncludeHiddenDirs = "fileSearchIncludeHiddenDirs"
+        static let fileSearchCustomRoots = "fileSearchCustomRoots"
+        static let fileSearchExcludeRules = "fileSearchExcludeRules"
         /// 一次性迁移标记：图标风格默认值已按「老用户保持单色线条」处理过
         static let iconStyleDefaultMigrated = "iconStyleDefaultMigrated"
     }
@@ -300,6 +302,65 @@ public final class SharedConfig {
             store[Keys.fileSearchIncludeHiddenDirs] = newValue
             save()
         }
+    }
+
+    /// 自定义索引范围与排除规则配置。
+    /// `customRoots == nil` 时移除 plist 键，与用户主动清空（`customRoots == []`）严格区分。
+    public var fileSearchIndexConfig: FileSearchIndexConfiguration {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            let customRoots = Self.decodeCustomRoots(store[Keys.fileSearchCustomRoots])
+            let excludeRules = Self.decodeExcludeRules(store[Keys.fileSearchExcludeRules])
+            return FileSearchIndexConfiguration(customRoots: customRoots, excludeRules: excludeRules)
+        }
+        set {
+            lock.lock()
+            defer { lock.unlock() }
+            let clean = FileSearchIndexConfiguration(
+                customRoots: newValue.customRoots,
+                excludeRules: newValue.excludeRules
+            )
+            if let roots = clean.customRoots, let data = try? JSONEncoder().encode(roots) {
+                store[Keys.fileSearchCustomRoots] = data
+            } else {
+                store.removeValue(forKey: Keys.fileSearchCustomRoots)
+            }
+            if !clean.excludeRules.isEmpty, let data = try? JSONEncoder().encode(clean.excludeRules) {
+                store[Keys.fileSearchExcludeRules] = data
+            } else {
+                store.removeValue(forKey: Keys.fileSearchExcludeRules)
+            }
+            save()
+        }
+    }
+
+    private static func decodeCustomRoots(_ raw: Any?) -> [FileSearchIndexRoot]? {
+        if let data = raw as? Data {
+            return try? JSONDecoder().decode([FileSearchIndexRoot].self, from: data)
+        }
+        if let dicts = raw as? [[String: Any]] {
+            return dicts.compactMap { dict in
+                guard let path = dict["path"] as? String else { return nil }
+                return FileSearchIndexRoot(path: path, volumeUUID: dict["volumeUUID"] as? String)
+            }
+        }
+        return nil
+    }
+
+    private static func decodeExcludeRules(_ raw: Any?) -> [FileSearchExcludeRule] {
+        if let data = raw as? Data {
+            return (try? JSONDecoder().decode([FileSearchExcludeRule].self, from: data)) ?? []
+        }
+        if let dicts = raw as? [[String: Any]] {
+            return dicts.compactMap { dict in
+                guard let kindRaw = dict["kind"] as? String,
+                      let kind = FileSearchExcludeKind(rawValue: kindRaw),
+                      let value = dict["value"] as? String else { return nil }
+                return FileSearchExcludeRule(kind: kind, value: value)
+            }
+        }
+        return []
     }
 
     // MARK: - Reset

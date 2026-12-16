@@ -266,21 +266,42 @@ enum QuickSearchTests {
             try assertEqual(index.search(query: "deep-added").map(\.name), ["deep-added.swift"])
             try assertTrue(!index.updateDirectory(atPath: parent.path, recursive: true), "同步完毕后再递归扫描应返回 false")
 
-            // 超出目录预算时应返回 .needsFullRebuild 避免漏更新
-            let overBudget = FileSearchIndex.scanDirectoryUpdate(
-                atPath: parent.path,
-                roots: [home.path],
-                rootDevices: index.rootDevices,
-                home: home.path,
-                includeHiddenDirectories: false,
-                existingChildDirNames: [],
-                recursive: true,
-                maxVisitedDirs: 1
-            )
-            if case .needsFullRebuild = overBudget {
-                // 符合预期
-            } else {
-                throw TestFailure(message: "超出目录预算的递归扫描应返回 .needsFullRebuild")
+            // 新增目录的普通增量更新和递归重扫都不能提交半棵子树。
+            for recursive in [false, true] {
+                let overBudget = FileSearchIndex.scanDirectoryUpdate(
+                    atPath: parent.path,
+                    roots: [home.path],
+                    rootDevices: index.rootDevices,
+                    home: home.path,
+                    includeHiddenDirectories: false,
+                    existingChildDirNames: [],
+                    recursive: recursive,
+                    maxVisitedDirs: 1
+                )
+                guard case .needsFullRebuild = overBudget else {
+                    throw TestFailure(message: "超出目录预算的扫描应返回 .needsFullRebuild")
+                }
+            }
+        }
+
+        runTest("快速搜索：区分增量扫描失败、目录移除与策略跳过") {
+            let home = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: home) }
+            let loop = home.appendingPathComponent("loop")
+            try FileManager.default.createSymbolicLink(at: loop, withDestinationURL: loop)
+
+            func scan(_ path: String, device: dev_t = 0) -> DirectoryUpdateSnapshot? {
+                FileSearchIndex.scanDirectoryUpdate(
+                    atPath: path, roots: [home.path], rootDevices: [device], home: home.path,
+                    includeHiddenDirectories: false, existingChildDirNames: [],
+                    customExcludedDirectoryNames: ["ignored"]
+                )
+            }
+            guard case .needsFullRebuild = scan(loop.appendingPathComponent("child").path),
+                  case .needsFullRebuild = scan(home.path, device: -1),
+                  case .removed = scan(home.appendingPathComponent("gone").path),
+                  case nil = scan(home.appendingPathComponent("ignored").path) else {
+                throw TestFailure(message: "读失败或根设备变更必须请求重建，已删除与排除路径不应请求重建")
             }
         }
 
@@ -560,6 +581,965 @@ enum QuickSearchTests {
                 FileSearchIndexPolicy.relativeSubstring(of: "\(nfdRoot)/mynode_modules", underPrefix: "\(nfcRoot)/").map(String.init),
                 "mynode_modules"
             )
+        }
+
+        runTest("快速搜索：自定义索引范围配置、清空与未配置区分、持久化与父子目录重叠折叠") {
+            let dir = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let home = dir.appendingPathComponent("Home", isDirectory: true)
+            let work = home.appendingPathComponent("Work", isDirectory: true)
+            let subWork = work.appendingPathComponent("Sub", isDirectory: true)
+            let external = dir.appendingPathComponent("ExtDisk", isDirectory: true)
+            for d in [subWork, external] {
+                try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+            }
+
+            let configURL = dir.appendingPathComponent("settings.plist")
+            let config = SharedConfig(fileURL: configURL)
+
+            // 1. 首次升级/未配置状态应保持默认范围
+            let initial = config.fileSearchIndexConfig
+            try assertTrue(initial.isUsingDefaultRoots, "未配置时应为默认范围")
+            try assertEqual(
+                initial.configuredRoots(home: home.path).map(\.path),
+                [home.path, "/Applications", "/System/Applications"]
+            )
+
+            // 2. 自定义添加、移除主目录（不强制保留）、重复路径与尾部斜杠规范化
+            var custom = initial
+            custom.addRoots([
+                FileSearchIndexRoot(path: work.path + "///"),
+                FileSearchIndexRoot(path: work.path),
+                FileSearchIndexRoot(path: external.path, volumeUUID: "VOL-EXT-001"),
+            ], home: home.path)
+            custom.removeRoot(path: home.path + "/", home: home.path)
+            custom.removeRoot(path: "/Applications", home: home.path)
+            custom.removeRoot(path: "/System/Applications", home: home.path)
+            try assertTrue(!custom.isUsingDefaultRoots)
+            try assertEqual(custom.configuredRoots(home: home.path).map(\.path), [work.path, external.path])
+            try assertEqual(custom.configuredRoots(home: home.path).last?.volumeUUID, "VOL-EXT-001")
+
+            config.fileSearchIndexConfig = custom
+            let reloaded = SharedConfig(fileURL: configURL).fileSearchIndexConfig
+            try assertEqual(reloaded, custom, "自定义索引范围与卷 UUID 应持久化并重启恢复")
+
+            // 3. 主动清空与未配置严格区分
+            var cleared = reloaded
+            cleared.clearRoots()
+            config.fileSearchIndexConfig = cleared
+            let reloadedCleared = SharedConfig(fileURL: configURL).fileSearchIndexConfig
+            try assertTrue(!reloadedCleared.isUsingDefaultRoots, "主动清空后不得退回默认范围")
+            try assertTrue(reloadedCleared.configuredRoots(home: home.path).isEmpty, "主动清空后配置目录列表应为空")
+
+            // 4. 恢复默认保留排除规则
+            var withExcludes = reloadedCleared
+            withExcludes.addExcludeRule(FileSearchExcludeRule(kind: .directoryName, value: "dist")!)
+            withExcludes.restoreDefaultRoots()
+            config.fileSearchIndexConfig = withExcludes
+            let reloadedDefault = SharedConfig(fileURL: configURL).fileSearchIndexConfig
+            try assertTrue(reloadedDefault.isUsingDefaultRoots, "恢复默认后 customRoots 应为 nil")
+            try assertEqual(reloadedDefault.customExcludedDirectoryNames, ["dist"], "恢复默认不应误删自定义排除规则")
+
+            // 5. 同设备父子目录重叠折叠 vs 跨设备独立挂载点保留
+            let overlapConfig = FileSearchIndexConfiguration(
+                customRoots: [
+                    FileSearchIndexRoot(path: work.path),
+                    FileSearchIndexRoot(path: subWork.path),
+                    FileSearchIndexRoot(path: external.path, volumeUUID: "VOL-EXT-001"),
+                ]
+            )
+            let resolvedSameDev = FileSearchScopeResolver.resolve(
+                configuration: overlapConfig,
+                home: home.path,
+                probe: { path in
+                    if path == external.path {
+                        return FileSearchVolumeProbe(access: .directory(device: 20), volumeUUID: "VOL-EXT-001", isRootVolume: false)
+                    }
+                    return FileSearchVolumeProbe(access: .directory(device: 10), volumeUUID: "VOL-MAIN", isRootVolume: true)
+                }
+            )
+            try assertEqual(resolvedSameDev.activeRoots, [work.path, external.path], "同设备父子重叠目录应折叠，保留独立外置卷")
+
+            let nestedMount = work.appendingPathComponent("MountedVol", isDirectory: true)
+            let crossDevConfig = FileSearchIndexConfiguration(
+                customRoots: [
+                    FileSearchIndexRoot(path: work.path),
+                    FileSearchIndexRoot(path: nestedMount.path, volumeUUID: "VOL-NESTED"),
+                ]
+            )
+            let resolvedCrossDev = FileSearchScopeResolver.resolve(
+                configuration: crossDevConfig,
+                home: home.path,
+                probe: { path in
+                    if path == nestedMount.path {
+                        return FileSearchVolumeProbe(access: .directory(device: 99), volumeUUID: "VOL-NESTED", isRootVolume: false)
+                    }
+                    return FileSearchVolumeProbe(access: .directory(device: 10), volumeUUID: "VOL-MAIN", isRootVolume: true)
+                }
+            )
+            try assertEqual(resolvedCrossDev.activeRoots, [work.path, nestedMount.path], "位于父目录下的独立设备挂载点不得被误折叠")
+        }
+
+        runTest("快速搜索：自定义排除规则（路径/目录名/目录边界/增量更新/重命名与内置规则兼容）") {
+            let root = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let fm = FileManager.default
+
+            let testDir = root.appendingPathComponent("Projects/test", isDirectory: true)
+            let testingDir = root.appendingPathComponent("Projects/testing", isDirectory: true)
+            let buildDir = root.appendingPathComponent("Projects/app/build", isDirectory: true)
+            let srcDir = root.appendingPathComponent("Projects/app/src", isDirectory: true)
+            let gitDir = root.appendingPathComponent("Projects/app/.git", isDirectory: true)
+            for d in [testDir, testingDir, buildDir, srcDir, gitDir] {
+                try fm.createDirectory(at: d, withIntermediateDirectories: true)
+            }
+            try Data("ex".utf8).write(to: testDir.appendingPathComponent("excluded-file.txt"))
+            try Data("keep".utf8).write(to: testingDir.appendingPathComponent("testing-file.txt"))
+            try Data("b".utf8).write(to: buildDir.appendingPathComponent("bundle-out.js"))
+            try Data("s".utf8).write(to: srcDir.appendingPathComponent("main-entry.swift"))
+            try Data("g".utf8).write(to: gitDir.appendingPathComponent("config"))
+
+            let excludedPaths = [testDir.path + "/"]
+            let excludedNames: Set<String> = ["build", "dist"]
+
+            guard let index = FileSearchIndex.build(
+                roots: [root.path],
+                home: root.path,
+                includeHiddenDirectories: true,
+                customExcludedPaths: excludedPaths,
+                customExcludedDirectoryNames: excludedNames,
+                concurrency: 2
+            ) else {
+                throw TestFailure(message: "带自定义排除规则建索引失败")
+            }
+
+            try assertTrue(index.search(query: "excluded-file").isEmpty, "按路径排除的目录后代不应被索引")
+            try assertTrue(index.search(query: "test dir:").filter { $0.path == testDir.path }.isEmpty, "按路径排除的目录本身不应出现在结果中")
+            try assertEqual(index.search(query: "testing-file").map(\.name), ["testing-file.txt"], "排除 /Projects/test 不得误伤 /Projects/testing")
+            try assertTrue(index.search(query: "bundle-out").isEmpty, "按目录名排除的 build 后代不应被索引")
+            try assertTrue(index.search(query: "build dir:").isEmpty, "按目录名排除的 build 目录本身不应出现")
+            try assertEqual(index.search(query: "main-entry").map(\.name), ["main-entry.swift"], "正常目录文件应可搜到")
+            try assertTrue(index.search(query: "config").isEmpty, "内置 .git 排除规则仍应生效")
+
+            // 自定义排除优先于包含范围：直接把排除目录作为 root 传入时也应被排除
+            guard let excludedRootIndex = FileSearchIndex.build(
+                roots: [testDir.path, buildDir.path],
+                home: root.path,
+                includeHiddenDirectories: false,
+                customExcludedPaths: excludedPaths,
+                customExcludedDirectoryNames: excludedNames,
+                concurrency: 2
+            ) else {
+                throw TestFailure(message: "排除根构建不应返回 nil")
+            }
+            try assertEqual(excludedRootIndex.activeCount, 0, "自定义排除规则必须优先于索引包含范围")
+
+            // 增量事件不得把已排除目录重新加入
+            try Data("late".utf8).write(to: testDir.appendingPathComponent("late-added.txt"))
+            try Data("late".utf8).write(to: buildDir.appendingPathComponent("late-build.js"))
+            try assertTrue(!index.updateDirectory(atPath: testDir.path, recursive: true), "已排除路径的增量事件必须被拒绝")
+            try assertTrue(!index.updateDirectory(atPath: buildDir.path, recursive: true), "已排除目录名的增量事件必须被拒绝")
+            try assertTrue(index.search(query: "late-added").isEmpty)
+            try assertTrue(index.search(query: "late-build").isEmpty)
+
+            // 重命名普通目录 -> 被排除目录名 dist：父目录增量更新后应级联移除原内容且不收录 dist
+            let appDir = root.appendingPathComponent("Projects/app", isDirectory: true)
+            let distDir = appDir.appendingPathComponent("dist", isDirectory: true)
+            try fm.moveItem(at: srcDir, to: distDir)
+            let updatedRenameOut = index.updateDirectory(atPath: appDir.path)
+            try assertTrue(updatedRenameOut, "重命名为排除目录后父目录更新应生效")
+            try assertTrue(index.search(query: "main-entry").isEmpty, "移入排除目录名 dist 后原文件必须移除")
+
+            // 再从 dist 改名回 src2：应重新扫描收录
+            let src2Dir = appDir.appendingPathComponent("src2", isDirectory: true)
+            try fm.moveItem(at: distDir, to: src2Dir)
+            let updatedRenameIn = index.updateDirectory(atPath: appDir.path)
+            try assertTrue(updatedRenameIn)
+            try assertEqual(index.search(query: "main-entry").map(\.name), ["main-entry.swift"], "移出排除目录名后应重新收录")
+
+            // 快照校验：排除规则或外置卷指纹变更后旧快照必须拒绝恢复
+            let snapshotData = index.serialize(lastEventId: 42)
+            try assertNil(
+                FileSearchIndex.deserialize(
+                    data: snapshotData,
+                    expectedRoots: [root.path],
+                    home: root.path,
+                    includeHiddenDirectories: true,
+                    customExcludedPaths: excludedPaths,
+                    customExcludedDirectoryNames: ["build"] // 少了 dist
+                ),
+                "自定义排除目录名变化后必须拒绝旧快照"
+            )
+            try assertNil(
+                FileSearchIndex.deserialize(
+                    data: snapshotData,
+                    expectedRoots: [root.path],
+                    home: root.path,
+                    includeHiddenDirectories: true,
+                    customExcludedPaths: [],
+                    customExcludedDirectoryNames: excludedNames
+                ),
+                "自定义排除路径变化后必须拒绝旧快照"
+            )
+            try assertNil(
+                FileSearchIndex.deserialize(
+                    data: snapshotData,
+                    expectedRoots: [root.path],
+                    home: root.path,
+                    includeHiddenDirectories: true,
+                    customExcludedPaths: excludedPaths,
+                    customExcludedDirectoryNames: excludedNames,
+                    volumeFingerprints: ["\(root.path)=OTHER-UUID"]
+                ),
+                "外置卷指纹变化后必须拒绝旧快照"
+            )
+        }
+
+        runTest("快速搜索：外置卷离线、换盘识别、单卷降级与卷事件相关性") {
+            let cfg = FileSearchIndexConfiguration(
+                customRoots: [
+                    FileSearchIndexRoot(path: "/Users/me/Work"),
+                    FileSearchIndexRoot(path: "/Volumes/WorkSSD/Repo", volumeUUID: "UUID-REAL-SSD"),
+                    FileSearchIndexRoot(path: "/Volumes/LockedDisk/Data", volumeUUID: "UUID-LOCKED"),
+                ]
+            )
+
+            // 1. 同路径挂载了另一块不同 UUID 的磁盘：不得误认为原磁盘，且不影响 /Users/me/Work
+            let swappedResolved = FileSearchScopeResolver.resolve(
+                configuration: cfg,
+                home: "/Users/me",
+                probe: { path in
+                    switch path {
+                    case "/Users/me/Work":
+                        return FileSearchVolumeProbe(access: .directory(device: 1), volumeUUID: "UUID-SYS", isRootVolume: true)
+                    case "/Volumes/WorkSSD/Repo":
+                        return FileSearchVolumeProbe(access: .directory(device: 2), volumeUUID: "UUID-OTHER-USB", isRootVolume: false)
+                    case "/Volumes/LockedDisk/Data":
+                        return FileSearchVolumeProbe(access: .inaccessible, volumeUUID: "UUID-LOCKED", isRootVolume: false)
+                    default:
+                        return FileSearchVolumeProbe(access: .missing)
+                    }
+                }
+            )
+            try assertEqual(swappedResolved.activeRoots, ["/Users/me/Work"], "换盘与无权限卷应隔离降级，保留可用目录")
+            try assertEqual(swappedResolved.statuses["/Volumes/WorkSSD/Repo"], .unmounted, "同路径不同 UUID 必须判定为未挂载")
+            try assertEqual(swappedResolved.statuses["/Volumes/LockedDisk/Data"], .inaccessible)
+
+            // 2. 原盘重新挂载（UUID 匹配）：自动恢复为可用并记录卷指纹
+            let remounted = FileSearchScopeResolver.resolve(
+                configuration: cfg,
+                home: "/Users/me",
+                probe: { path in
+                    switch path {
+                    case "/Users/me/Work":
+                        return FileSearchVolumeProbe(access: .directory(device: 1), volumeUUID: "UUID-SYS", isRootVolume: true)
+                    case "/Volumes/WorkSSD/Repo":
+                        return FileSearchVolumeProbe(access: .directory(device: 3), volumeUUID: "UUID-REAL-SSD", isRootVolume: false)
+                    default:
+                        return FileSearchVolumeProbe(access: .missing)
+                    }
+                }
+            )
+            try assertEqual(remounted.activeRoots, ["/Users/me/Work", "/Volumes/WorkSSD/Repo"])
+            try assertEqual(remounted.volumeFingerprints, ["/Volumes/WorkSSD/Repo=UUID-REAL-SSD"])
+
+            // 3. 卷事件相关性：无关外置盘不触发扫描，相关卷才触发
+            try assertTrue(FileSearchScopeResolver.isVolumeEventRelevant(volumePath: "/Volumes/WorkSSD", configuration: cfg, home: "/Users/me"))
+            try assertTrue(!FileSearchScopeResolver.isVolumeEventRelevant(volumePath: "/Volumes/UnrelatedUSB", configuration: cfg, home: "/Users/me"))
+            try assertTrue(!FileSearchScopeResolver.isVolumeEventRelevant(volumePath: "/Volumes/AnyDisk", configuration: .default, home: "/Users/me"))
+        }
+
+        runTest("快速搜索：Quick Look 空格/Esc 交互状态机与文件拖放目标校验") {
+            var state = QuickSearchPreviewInteraction()
+
+            // 1. 初始编辑态：即使自动选中了第一项，空格仍必须放行用于多关键词输入
+            state.didApplyAutomaticSelection(hasResults: true)
+            try assertEqual(state.focusMode, .editing)
+            try assertEqual(
+                state.spaceKeyAction(isSearchLayer: true, hasMarkedText: false, hasModifiers: false, hasPreviewableItem: true),
+                .passToTextField,
+                "仅自动选中第一项时不得拦截空格输入"
+            )
+
+            // 2. 主动方向键或鼠标导航后，空格打开预览
+            state.didExplicitlySelectResult(inSearchLayer: true, hasResults: true)
+            try assertEqual(state.focusMode, .navigating)
+            try assertEqual(
+                state.spaceKeyAction(isSearchLayer: true, hasMarkedText: false, hasModifiers: false, hasPreviewableItem: true),
+                .openPreview
+            )
+
+            // 3. 中文 IME 组合态、修饰键、动作层、无结果时绝不误触预览
+            try assertEqual(
+                state.spaceKeyAction(isSearchLayer: true, hasMarkedText: true, hasModifiers: false, hasPreviewableItem: true),
+                .passToTextField,
+                "中文输入法组词期间不得触发预览"
+            )
+            try assertEqual(
+                state.spaceKeyAction(isSearchLayer: true, hasMarkedText: false, hasModifiers: true, hasPreviewableItem: true),
+                .passToTextField
+            )
+            try assertEqual(
+                state.spaceKeyAction(isSearchLayer: false, hasMarkedText: false, hasModifiers: false, hasPreviewableItem: true),
+                .passToTextField,
+                "动作层或选项层不得触发文件预览"
+            )
+            try assertEqual(
+                state.spaceKeyAction(isSearchLayer: true, hasMarkedText: false, hasModifiers: false, hasPreviewableItem: false),
+                .passToTextField
+            )
+
+            // 4. 预览已打开：再按空格关闭，Esc 优先关闭预览而非关闭搜索面板
+            state.setPreviewVisible(true)
+            try assertEqual(
+                state.spaceKeyAction(isSearchLayer: true, hasMarkedText: false, hasModifiers: false, hasPreviewableItem: true),
+                .closePreview
+            )
+            try assertEqual(state.escapeKeyAction(isSearchLayer: true), .closePreview, "预览打开时 Esc 应优先关闭预览")
+
+            // 5. 关闭预览后 Esc 关闭搜索面板；重新编辑字符后恢复编辑态
+            state.setPreviewVisible(false)
+            try assertEqual(state.escapeKeyAction(isSearchLayer: true), .closePanel)
+            try assertEqual(state.escapeKeyAction(isSearchLayer: false), .navigateBack)
+            state.didEditInput()
+            try assertEqual(state.focusMode, .editing)
+            try assertEqual(
+                state.spaceKeyAction(isSearchLayer: true, hasMarkedText: false, hasModifiers: false, hasPreviewableItem: true),
+                .passToTextField,
+                "重新输入字符后应恢复正常空格输入"
+            )
+
+            // 6. 预览与拖放目标文件 URL 校验
+            let tempDir = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: tempDir) }
+            let fileURL = tempDir.appendingPathComponent("demo.md")
+            let subDir = tempDir.appendingPathComponent("Folder", isDirectory: true)
+            try FileManager.default.createDirectory(at: subDir, withIntermediateDirectories: true)
+            try Data("# hi".utf8).write(to: fileURL)
+
+            let fileItem = QuickSearchResultItem(path: fileURL.path, name: "demo.md", displayParentPath: tempDir.path, isDirectory: false, kind: .indexedMatch)
+            let dirItem = QuickSearchResultItem(path: subDir.path, name: "Folder", displayParentPath: tempDir.path, isDirectory: true, kind: .indexedMatch)
+            let missingItem = QuickSearchResultItem(path: tempDir.appendingPathComponent("missing.txt").path, name: "missing.txt", displayParentPath: tempDir.path, isDirectory: false, kind: .indexedMatch)
+            let relativeItem = QuickSearchResultItem(path: "relative/file.txt", name: "file.txt", displayParentPath: "relative", isDirectory: false, kind: .indexedMatch)
+
+            let resolvedFile = QuickSearchFileTarget.draggableURL(for: fileItem)
+            try assertEqual(resolvedFile?.isFileURL, true)
+            try assertEqual(resolvedFile?.path, fileURL.path)
+            try assertEqual(resolvedFile?.hasDirectoryPath, false)
+
+            let resolvedDir = QuickSearchFileTarget.draggableURL(for: dirItem)
+            try assertEqual(resolvedDir?.isFileURL, true)
+            try assertEqual(resolvedDir?.path, subDir.path)
+            try assertEqual(resolvedDir?.hasDirectoryPath, true)
+
+            try assertNil(QuickSearchFileTarget.draggableURL(for: missingItem), "不存在的文件不可拖放")
+            try assertNil(QuickSearchFileTarget.previewURL(for: missingItem), "不存在的文件不可预览")
+            try assertNil(QuickSearchFileTarget.draggableURL(for: relativeItem), "非绝对路径不可拖放")
+            try assertNil(QuickSearchFileTarget.draggableURL(for: nil))
+
+            // 7. 按键自动重复：导航态与预览态吞掉重复空格避免反复开关，编辑态仍放行输入空格
+            var repeatState = QuickSearchPreviewInteraction()
+            try assertEqual(
+                repeatState.spaceKeyAction(isSearchLayer: true, hasMarkedText: false, hasModifiers: false, hasPreviewableItem: true, isRepeat: true),
+                .passToTextField,
+                "编辑态长按空格应放行文本输入"
+            )
+            repeatState.didExplicitlySelectResult(inSearchLayer: true, hasResults: true)
+            try assertEqual(
+                repeatState.spaceKeyAction(isSearchLayer: true, hasMarkedText: false, hasModifiers: false, hasPreviewableItem: true, isRepeat: true),
+                .ignoreRepeat,
+                "导航态空格自动重复不得反复开关预览"
+            )
+            repeatState.setPreviewVisible(true)
+            try assertEqual(
+                repeatState.spaceKeyAction(isSearchLayer: true, hasMarkedText: false, hasModifiers: false, hasPreviewableItem: true, isRepeat: true),
+                .ignoreRepeat,
+                "预览态空格自动重复不得反复开关预览"
+            )
+        }
+
+        runTest("快速搜索：父子目录折叠遵守剪枝策略（Library 白名单/隐藏目录/内置排除/包目录/深度限制）") {
+            let root = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let fm = FileManager.default
+
+            let home = root.appendingPathComponent("Home", isDirectory: true)
+            let libWorkspace = home.appendingPathComponent("Library/Workspace", isDirectory: true)
+            let libCloud = home.appendingPathComponent("Library/Mobile Documents/iCloudDoc", isDirectory: true)
+            let hiddenWork = home.appendingPathComponent(".config/nvim", isDirectory: true)
+            let nodePkg = home.appendingPathComponent("project/node_modules/my-pkg", isDirectory: true)
+            let goPkg = home.appendingPathComponent("go/pkg/mod", isDirectory: true)
+            let appContents = home.appendingPathComponent("Sample.app/Contents", isDirectory: true)
+            let normalWork = home.appendingPathComponent("Work/Sub", isDirectory: true)
+            for d in [libWorkspace, libCloud, hiddenWork, nodePkg, goPkg, appContents, normalWork] {
+                try fm.createDirectory(at: d, withIntermediateDirectories: true)
+            }
+
+            let needle = libWorkspace.appendingPathComponent("needle.txt")
+            let cloudFile = libCloud.appendingPathComponent("cloud-note.md")
+            let hiddenFile = hiddenWork.appendingPathComponent("init.lua")
+            let nodeFile = nodePkg.appendingPathComponent("pkg-index.js")
+            let goFile = goPkg.appendingPathComponent("go-mod.txt")
+            let appFile = appContents.appendingPathComponent("Info.plist")
+            let normalFile = normalWork.appendingPathComponent("normal.swift")
+            for f in [needle, cloudFile, hiddenFile, nodeFile, goFile, appFile, normalFile] {
+                try Data("data".utf8).write(to: f)
+            }
+
+            // 1. 复现场景：Home + Home/Library/Workspace 同时配置，needle.txt 必须可搜且不重复
+            guard let onlyWorkspace = FileSearchIndex.build(
+                roots: [libWorkspace.path],
+                home: home.path,
+                includeHiddenDirectories: false,
+                concurrency: 2
+            ), let homeAndWorkspace = FileSearchIndex.build(
+                roots: [home.path, libWorkspace.path],
+                home: home.path,
+                includeHiddenDirectories: false,
+                concurrency: 2
+            ) else {
+                throw TestFailure(message: "构建 Library/Workspace 索引失败")
+            }
+            try assertEqual(onlyWorkspace.search(query: "needle.txt").map(\.path), [needle.path])
+            try assertEqual(homeAndWorkspace.roots, [home.path, libWorkspace.path], "受 Library 白名单剪枝阻断的子目录不得被父目录折叠")
+            try assertEqual(homeAndWorkspace.search(query: "needle.txt").map(\.path), [needle.path], "同时索引 Home 与 Home/Library/Workspace 必须命中 needle.txt 且不重复")
+
+            // 增量更新 Home/Library/Workspace 必须命中独立子根并收录新文件
+            let addedInWorkspace = libWorkspace.appendingPathComponent("added-in-workspace.txt")
+            try Data("new".utf8).write(to: addedInWorkspace)
+            try assertTrue(homeAndWorkspace.updateDirectory(atPath: libWorkspace.path), "Library/Workspace 的增量更新应被正确匹配处理")
+            try assertEqual(homeAndWorkspace.search(query: "added-in-workspace.txt").map(\.path), [addedInWorkspace.path])
+
+            // 自定义排除规则仍优先于显式包含
+            guard let excludedWorkspaceIndex = FileSearchIndex.build(
+                roots: [home.path, libWorkspace.path],
+                home: home.path,
+                includeHiddenDirectories: false,
+                customExcludedPaths: [libWorkspace.path],
+                concurrency: 2
+            ) else {
+                throw TestFailure(message: "构建排除后的索引失败")
+            }
+            try assertEqual(excludedWorkspaceIndex.roots, [home.path])
+            try assertTrue(excludedWorkspaceIndex.search(query: "needle.txt").isEmpty, "自定义排除必须优先于显式添加的工作区")
+
+            // 2. 其他剪枝组合：隐藏目录开关、Library 白名单内/外、内置剪枝、go/pkg、包目录、普通子目录与超深度目录
+            let allRoots = [
+                FileSearchIndexRoot(path: home.path),
+                FileSearchIndexRoot(path: libWorkspace.path),
+                FileSearchIndexRoot(path: libCloud.path),
+                FileSearchIndexRoot(path: hiddenWork.path),
+                FileSearchIndexRoot(path: nodePkg.path),
+                FileSearchIndexRoot(path: goPkg.path),
+                FileSearchIndexRoot(path: appContents.path),
+                FileSearchIndexRoot(path: normalWork.path),
+            ]
+            let cfg = FileSearchIndexConfiguration(customRoots: allRoots)
+            let sameDevProbe: FileSearchScopeResolver.ProbeHandler = { _ in
+                FileSearchVolumeProbe(access: .directory(device: 42), volumeUUID: "VOL-SYS", isRootVolume: true)
+            }
+
+            let resolvedNoHidden = FileSearchScopeResolver.resolve(
+                configuration: cfg,
+                home: home.path,
+                includeHiddenDirectories: false,
+                probe: sameDevProbe
+            )
+            try assertEqual(
+                resolvedNoHidden.activeRoots,
+                [home.path, libWorkspace.path, hiddenWork.path, nodePkg.path, goPkg.path, appContents.path],
+                "关闭隐藏目录时：白名单云盘与普通目录应折叠，非白名单 Library/隐藏目录/node_modules/go/pkg/.app 内工作区应保留"
+            )
+
+            let resolvedWithHidden = FileSearchScopeResolver.resolve(
+                configuration: cfg,
+                home: home.path,
+                includeHiddenDirectories: true,
+                probe: sameDevProbe
+            )
+            try assertEqual(
+                resolvedWithHidden.activeRoots,
+                [home.path, libWorkspace.path, nodePkg.path, goPkg.path, appContents.path],
+                "开启隐藏目录后：.config/nvim 可被 Home 完整扫描覆盖，应自动折叠避免重复扫描"
+            )
+
+            // 实际冷扫验证无重复结果且所有显式工作区文件均命中
+            guard let builtNoHidden = FileSearchIndex.build(
+                roots: resolvedNoHidden.activeRoots,
+                home: home.path,
+                includeHiddenDirectories: false,
+                concurrency: 2
+            ), let builtWithHidden = FileSearchIndex.build(
+                roots: resolvedWithHidden.activeRoots,
+                home: home.path,
+                includeHiddenDirectories: true,
+                concurrency: 2
+            ) else {
+                throw TestFailure(message: "构建混合剪枝索引失败")
+            }
+            for target in [needle, cloudFile, hiddenFile, nodeFile, goFile, appFile, normalFile] {
+                try assertEqual(
+                    builtNoHidden.search(query: target.lastPathComponent).map(\.path),
+                    [target.path],
+                    "关闭隐藏目录时应准确且唯一命中 \(target.lastPathComponent)"
+                )
+                try assertEqual(
+                    builtWithHidden.search(query: target.lastPathComponent).map(\.path),
+                    [target.path],
+                    "开启隐藏目录时应准确且唯一命中 \(target.lastPathComponent)"
+                )
+            }
+
+            // 深度达到 maxDepth 的子目录无法被父目录扫到，不得折叠
+            let deepPath = home.path + "/" + Array(repeating: "d", count: FileSearchIndexPolicy.maxDepth).joined(separator: "/")
+            let deepCfg = FileSearchIndexConfiguration(customRoots: [
+                FileSearchIndexRoot(path: home.path),
+                FileSearchIndexRoot(path: deepPath),
+            ])
+            let resolvedDeep = FileSearchScopeResolver.resolve(
+                configuration: deepCfg,
+                home: home.path,
+                includeHiddenDirectories: true,
+                probe: sameDevProbe
+            )
+            try assertEqual(resolvedDeep.activeRoots, [home.path, deepPath], "超出最大扫描深度的显式子目录不得被折叠")
+
+            // 中间路径含符号链接的同设备子目录：父目录扫描会跳过符号链接，因此绝不得折叠该显式子目录
+            let symlinkTargetBase = root.appendingPathComponent("SymlinkTargetBase", isDirectory: true)
+            let symlinkTargetSub = symlinkTargetBase.appendingPathComponent("LinkedWork", isDirectory: true)
+            try fm.createDirectory(at: symlinkTargetSub, withIntermediateDirectories: true)
+            let linkedNeedle = symlinkTargetSub.appendingPathComponent("symlink-bridge-needle.txt")
+            try Data("link".utf8).write(to: linkedNeedle)
+            let linkInHome = home.appendingPathComponent("LinkBridge")
+            try fm.createSymbolicLink(atPath: linkInHome.path, withDestinationPath: symlinkTargetBase.path)
+            let linkedWorkspacePath = linkInHome.appendingPathComponent("LinkedWork").path
+
+            let symlinkCfg = FileSearchIndexConfiguration(customRoots: [
+                FileSearchIndexRoot(path: home.path),
+                FileSearchIndexRoot(path: linkedWorkspacePath),
+            ])
+            let resolvedSymlink = FileSearchScopeResolver.resolve(
+                configuration: symlinkCfg,
+                home: home.path,
+                includeHiddenDirectories: true
+            )
+            try assertEqual(
+                resolvedSymlink.activeRoots,
+                [home.path, linkedWorkspacePath],
+                "中间路径包含符号链接的子目录无法被父目录扫描到达，不得被折叠"
+            )
+            guard let builtSymlink = FileSearchIndex.build(
+                roots: [home.path, linkedWorkspacePath],
+                home: home.path,
+                includeHiddenDirectories: true,
+                concurrency: 2
+            ) else {
+                throw TestFailure(message: "构建中间符号链接显式子目录索引失败")
+            }
+            try assertEqual(builtSymlink.roots, [home.path, linkedWorkspacePath])
+            try assertEqual(
+                builtSymlink.search(query: "symlink-bridge-needle.txt").map(\.name),
+                ["symlink-bridge-needle.txt"],
+                "中间路径为符号链接的显式工作区文件必须可搜到"
+            )
+        }
+
+        runTest("快速搜索：排除路径保留合法尾部空格、持久化一致且不误排相似目录") {
+            let root = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let fm = FileManager.default
+
+            let demo = root.appendingPathComponent("Demo", isDirectory: true)
+            let demoSpace = root.appendingPathComponent("Demo ", isDirectory: true)
+            try fm.createDirectory(at: demo, withIntermediateDirectories: true)
+            try fm.createDirectory(at: demoSpace, withIntermediateDirectories: true)
+            let demoFile = demo.appendingPathComponent("demo-keep.txt")
+            let spaceFile = demoSpace.appendingPathComponent("space-excluded.txt")
+            try Data("keep".utf8).write(to: demoFile)
+            try Data("drop".utf8).write(to: spaceFile)
+
+            guard let spaceRule = FileSearchExcludeRule(kind: .path, value: demoSpace.path),
+                  let spaceRuleWithSlash = FileSearchExcludeRule(kind: .path, value: demoSpace.path + "/") else {
+                throw TestFailure(message: "带合法尾部空格的路径规则构造失败")
+            }
+            try assertEqual(spaceRule.value, demoSpace.path, "路径排除规则不得裁剪合法尾部空格")
+            try assertEqual(spaceRuleWithSlash.value, demoSpace.path, "仅应规范化尾部斜杠，保留目录名尾部空格")
+
+            // 配置写入与持久化读取全链路保持尾部空格不丢失
+            let configURL = root.appendingPathComponent("space-settings.plist")
+            let config = SharedConfig(fileURL: configURL)
+            var scopeCfg = FileSearchIndexConfiguration(
+                customRoots: [FileSearchIndexRoot(path: root.path)],
+                excludeRules: [spaceRule]
+            )
+            config.fileSearchIndexConfig = scopeCfg
+            let reloaded = SharedConfig(fileURL: configURL).fileSearchIndexConfig
+            try assertEqual(reloaded.customExcludedPaths, [demoSpace.path], "持久化读回后尾部空格必须完整保留")
+            try assertTrue(!reloaded.isPathExcludedByCustomRules(demo.path), "排除 'Demo ' 绝不得误排 'Demo'")
+            try assertTrue(reloaded.isPathExcludedByCustomRules(demoSpace.path), "'Demo ' 必须被排除")
+
+            // 快照哈希必须区分 Demo 与 Demo<space>
+            let hashDemo = FileSearchIndex.stableConfigHash(roots: [root.path], includeHiddenDirectories: false, customExcludedPaths: [demo.path])
+            let hashSpace = FileSearchIndex.stableConfigHash(roots: [root.path], includeHiddenDirectories: false, customExcludedPaths: [demoSpace.path])
+            try assertTrue(hashDemo != hashSpace, "不同尾部空格的排除路径必须生成不同快照哈希")
+
+            // 真实冷扫 + 增量更新验证
+            guard let index = FileSearchIndex.build(
+                roots: [root.path],
+                home: root.path,
+                includeHiddenDirectories: false,
+                customExcludedPaths: reloaded.customExcludedPaths,
+                concurrency: 2
+            ) else {
+                throw TestFailure(message: "构建尾部空格测试索引失败")
+            }
+            try assertEqual(index.search(query: "demo-keep.txt").map(\.path), [demoFile.path], "'Demo' 内文件必须保留在索引中")
+            try assertTrue(index.search(query: "space-excluded.txt").isEmpty, "'Demo ' 内文件必须被排除")
+
+            let newInDemo = demo.appendingPathComponent("demo-inc.txt")
+            let newInSpace = demoSpace.appendingPathComponent("space-inc.txt")
+            try Data("1".utf8).write(to: newInDemo)
+            try Data("2".utf8).write(to: newInSpace)
+            try assertTrue(index.updateDirectory(atPath: demo.path), "'Demo' 的增量更新必须正常生效")
+            try assertTrue(!index.updateDirectory(atPath: demoSpace.path), "'Demo ' 的增量更新必须被拒绝")
+            try assertEqual(index.search(query: "demo-inc.txt").map(\.path), [newInDemo.path])
+            try assertTrue(index.search(query: "space-inc.txt").isEmpty)
+
+            // 根目录本身带尾部空格也应保留原字符
+            scopeCfg.addRoots([FileSearchIndexRoot(path: demoSpace.path + "/")], home: root.path)
+            try assertTrue(scopeCfg.configuredRoots(home: root.path).contains(where: { $0.path == demoSpace.path }), "索引根目录也必须保留尾部空格")
+        }
+
+        runTest("快速搜索：跨磁盘嵌套根目录匹配、节点定位与不同排列顺序下的增量更新") {
+            let root = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let fm = FileManager.default
+
+            let parentRoot = root.appendingPathComponent("ParentVol", isDirectory: true)
+            let nestedMount = parentRoot.appendingPathComponent("MountedVol", isDirectory: true)
+            let nestedSub = nestedMount.appendingPathComponent("Sub", isDirectory: true)
+            try fm.createDirectory(at: nestedSub, withIntermediateDirectories: true)
+            let parentFile = parentRoot.appendingPathComponent("parent-doc.txt")
+            let nestedFile = nestedSub.appendingPathComponent("nested-doc.txt")
+            try Data("p".utf8).write(to: parentFile)
+            try Data("n".utf8).write(to: nestedFile)
+
+            var st = stat()
+            try assertTrue(lstat(nestedMount.path, &st) == 0)
+            let realDev = st.st_dev
+            let simulatedParentDev = realDev &+ 1
+
+            // 分别验证 [parent, nested] 与 [nested, parent] 两种根目录顺序
+            for (label, orderedRoots, orderedDevs) in [
+                ("父前子后", [parentRoot.path, nestedMount.path], [simulatedParentDev, realDev]),
+                ("子前父后", [nestedMount.path, parentRoot.path], [realDev, simulatedParentDev]),
+            ] {
+                guard let index = FileSearchIndex.build(
+                    roots: orderedRoots,
+                    rootDevices: orderedDevs,
+                    home: root.path,
+                    includeHiddenDirectories: false,
+                    concurrency: 2
+                ) else {
+                    throw TestFailure(message: "\(label) 构建跨盘嵌套索引失败")
+                }
+
+                try assertEqual(index.roots, orderedRoots, "\(label) 不同设备嵌套根不得被折叠")
+                try assertEqual(index.rootDevices, orderedDevs, "\(label) 根目录与设备号映射必须保持一致")
+                try assertEqual(index.search(query: "nested-doc.txt").map(\.path), [nestedFile.path], "\(label) 嵌套外置卷文件应唯一命中")
+
+                // nodeIndex(forPath: nestedMount) 必须命中独立子根（isRoot），绝不能被父根占位目录遮蔽
+                guard let nestedIdx = index.nodeIndex(forPath: nestedMount.path) else {
+                    throw TestFailure(message: "\(label) 应定位到嵌套根节点")
+                }
+                try assertTrue(
+                    (index.nodes[Int(nestedIdx)].flags & FileSearchIndex.NodeFlag.isRoot) != 0,
+                    "\(label) 嵌套挂载点必须命中独立根节点，不得被父根占位目录遮蔽"
+                )
+                let nearest = index.nearestIndexedNode(forPath: nestedMount.appendingPathComponent("UnseenDir/file.txt").path)
+                try assertEqual(nearest?.path, nestedMount.path)
+                try assertEqual(nearest?.index, nestedIdx)
+
+                // 嵌套卷增量更新必须匹配最具体的子根及其设备号 realDev
+                let incFile = nestedSub.appendingPathComponent("inc-\(label).txt")
+                try Data("inc".utf8).write(to: incFile)
+                defer { try? fm.removeItem(at: incFile) }
+
+                try assertTrue(index.updateDirectory(atPath: nestedSub.path), "\(label) 跨盘嵌套子目录的增量更新不得因误用父根设备号而被忽略")
+                try assertEqual(index.search(query: "inc-\(label).txt").map(\.path), [incFile.path])
+
+                // 快照反序列化传入 resolved activeDevices 后应保持一致的设备映射与增量能力
+                let data = index.serialize(lastEventId: 99)
+                guard let restored = FileSearchIndex.deserialize(
+                    data: data,
+                    expectedRoots: orderedRoots,
+                    expectedDevices: orderedDevs,
+                    home: root.path,
+                    includeHiddenDirectories: false
+                ) else {
+                    throw TestFailure(message: "\(label) 快照恢复失败")
+                }
+                try assertEqual(restored.index.rootDevices, orderedDevs)
+                try assertEqual(restored.index.nodeIndex(forPath: nestedMount.path).map { (restored.index.nodes[Int($0)].flags & FileSearchIndex.NodeFlag.isRoot) != 0 }, true)
+            }
+        }
+
+        runTest("快速搜索：排除规则优化（按父目录预处理、NFC/NFD 兼容、全量/增量/原地裁剪一致）") {
+            let root = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let fm = FileManager.default
+
+            let cafeDir = root.appendingPathComponent("caf\u{00E9}", isDirectory: true)
+            let excludedSub = cafeDir.appendingPathComponent("priv\u{00E9}", isDirectory: true)
+            let keptSub = cafeDir.appendingPathComponent("priv\u{00E9}-keep", isDirectory: true)
+            let buildSub = cafeDir.appendingPathComponent("build", isDirectory: true)
+            for d in [excludedSub, keptSub, buildSub] {
+                try fm.createDirectory(at: d, withIntermediateDirectories: true)
+            }
+            let fExcluded = excludedSub.appendingPathComponent("secret.txt")
+            let fKept = keptSub.appendingPathComponent("visible.txt")
+            let fBuild = buildSub.appendingPathComponent("out.o")
+            for f in [fExcluded, fKept, fBuild] {
+                try Data("x".utf8).write(to: f)
+            }
+
+            // 用 NFD 形式传入排除路径，验证与磁盘实际路径的 NFC/NFD 等价匹配
+            let nfdExcludedPath = root.path + "/cafe\u{0301}/prive\u{0301}"
+            guard let fullIndex = FileSearchIndex.build(
+                roots: [root.path],
+                home: root.path,
+                includeHiddenDirectories: false,
+                customExcludedPaths: [nfdExcludedPath],
+                customExcludedDirectoryNames: ["build"],
+                concurrency: 2
+            ) else {
+                throw TestFailure(message: "构建排除规则优化测试索引失败")
+            }
+
+            try assertTrue(fullIndex.search(query: "secret.txt").isEmpty, "NFD 排除路径必须过滤对应的 NFC 目录")
+            try assertEqual(fullIndex.search(query: "visible.txt").map(\.path), [fKept.path], "相似前缀兄弟目录不得被误排除")
+            try assertTrue(fullIndex.search(query: "out.o").isEmpty, "目录名排除 build 应生效")
+
+            // 递归增量扫描与全量行为一致
+            let newInKept = keptSub.appendingPathComponent("inc-visible.txt")
+            let newInExcluded = excludedSub.appendingPathComponent("inc-secret.txt")
+            try Data("a".utf8).write(to: newInKept)
+            try Data("b".utf8).write(to: newInExcluded)
+            try assertTrue(fullIndex.updateDirectory(atPath: cafeDir.path, recursive: true))
+            try assertEqual(fullIndex.search(query: "inc-visible.txt").map(\.path), [newInKept.path])
+            try assertTrue(fullIndex.search(query: "inc-secret.txt").isEmpty)
+
+            // 原地裁剪 pruneScope 行为与冷扫一致
+            guard let unpruned = FileSearchIndex.build(
+                roots: [root.path],
+                home: root.path,
+                includeHiddenDirectories: false,
+                concurrency: 2
+            ) else {
+                throw TestFailure(message: "构建未排除索引失败")
+            }
+            try assertEqual(unpruned.search(query: "secret.txt").count, 2, "未排除索引应包含 secret.txt 与 inc-secret.txt")
+            try assertEqual(unpruned.search(query: "out.o").count, 1)
+            let changed = unpruned.pruneScope(
+                keepingRoots: [root.path],
+                rootDevices: unpruned.rootDevices,
+                volumeFingerprints: [],
+                customExcludedPaths: [nfdExcludedPath],
+                customExcludedDirectoryNames: ["build"]
+            )
+            try assertTrue(changed)
+            try assertTrue(unpruned.search(query: "secret.txt").isEmpty, "原地裁剪后被排除路径文件必须立即消失")
+            try assertTrue(unpruned.search(query: "out.o").isEmpty, "原地裁剪后被排除目录名文件必须立即消失")
+            try assertEqual(Set(unpruned.search(query: "visible.txt").map(\.path)), Set([fKept.path, newInKept.path]), "原地裁剪后未排除文件必须保留")
+
+            // 仅按路径排除时的 O(excludedPaths × depth) 快路径原地裁剪（含 NFD 路径）
+            guard let pathOnlyUnpruned = FileSearchIndex.build(
+                roots: [root.path],
+                home: root.path,
+                includeHiddenDirectories: false,
+                concurrency: 2
+            ) else {
+                throw TestFailure(message: "构建路径快路径裁剪索引失败")
+            }
+            try assertTrue(
+                pathOnlyUnpruned.pruneScope(
+                    keepingRoots: [root.path],
+                    rootDevices: pathOnlyUnpruned.rootDevices,
+                    volumeFingerprints: [],
+                    customExcludedPaths: [nfdExcludedPath],
+                    customExcludedDirectoryNames: []
+                )
+            )
+            try assertTrue(pathOnlyUnpruned.search(query: "secret.txt").isEmpty, "仅按路径快路径裁剪后被排除目录文件必须消失")
+            try assertEqual(pathOnlyUnpruned.search(query: "out.o").count, 1, "未配置目录名排除时 build 内文件应保留")
+            try assertEqual(Set(pathOnlyUnpruned.search(query: "visible.txt").map(\.path)), Set([fKept.path, newInKept.path]))
+        }
+
+        runTest("快速搜索：第一轮字典数组配置兼容读取与当前格式写入") {
+            let dir = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let cfgURL = dir.appendingPathComponent("config.plist")
+
+            // 1. 写入第一轮开发版 plist 字典数组格式（含外置卷 UUID、合法尾空格排除路径、空规则过滤）
+            let legacyPlist: [String: Any] = [
+                "iconStyleDefaultMigrated": true,
+                "fileSearchCustomRoots": [
+                    ["path": "/Users/example/Workspace/"],
+                    ["path": "/Volumes/SSD/Data", "volumeUUID": "VOL-UUID-1234"],
+                    ["path": "relative/ignored"],
+                ],
+                "fileSearchExcludeRules": [
+                    ["kind": "directoryName", "value": "  build  "],
+                    ["kind": "path", "value": "/Users/example/Demo "],
+                    ["kind": "unknownKind", "value": "bad"],
+                    ["kind": "directoryName", "value": "../bad"],
+                ],
+            ]
+            let rawData = try PropertyListSerialization.data(fromPropertyList: legacyPlist, format: .xml, options: 0)
+            try rawData.write(to: cfgURL)
+
+            let cfg = SharedConfig(fileURL: cfgURL)
+            let beforeData = try Data(contentsOf: cfgURL)
+            let loaded = cfg.fileSearchIndexConfig
+            let loadedAgain = cfg.fileSearchIndexConfig
+            try assertEqual(loadedAgain, loaded)
+            try assertEqual(
+                loaded.customRoots,
+                [
+                    FileSearchIndexRoot(path: "/Users/example/Workspace"),
+                    FileSearchIndexRoot(path: "/Volumes/SSD/Data", volumeUUID: "VOL-UUID-1234"),
+                ],
+                "第一轮字典数组根目录与外置卷 UUID 必须完整兼容读取"
+            )
+            try assertEqual(
+                loaded.excludeRules,
+                [
+                    FileSearchExcludeRule(kind: .directoryName, value: "build")!,
+                    FileSearchExcludeRule(kind: .path, value: "/Users/example/Demo ")!,
+                ],
+                "第一轮字典数组排除规则应兼容读取并保留合法尾空格路径"
+            )
+            // 读取旧格式不得隐式回写磁盘
+            try assertEqual(try Data(contentsOf: cfgURL), beforeData, "读取旧格式配置时不得重复写盘")
+
+            // 2. 第一轮主动清空目录（空数组 []）必须与未配置（nil）严格区分
+            let emptyRootsPlist: [String: Any] = ["fileSearchCustomRoots": []]
+            try PropertyListSerialization.data(fromPropertyList: emptyRootsPlist, format: .xml, options: 0).write(to: cfgURL)
+            cfg.reload()
+            try assertEqual(cfg.fileSearchIndexConfig.customRoots, [], "旧格式空数组必须识别为主动清空而非默认范围")
+            try assertTrue(!cfg.fileSearchIndexConfig.isUsingDefaultRoots)
+
+            // 3. 缺失键识别为未配置（默认范围）
+            let missingRootsPlist: [String: Any] = [:]
+            try PropertyListSerialization.data(fromPropertyList: missingRootsPlist, format: .xml, options: 0).write(to: cfgURL)
+            cfg.reload()
+            try assertEqual(cfg.fileSearchIndexConfig.customRoots, nil)
+            try assertTrue(cfg.fileSearchIndexConfig.isUsingDefaultRoots)
+
+            // 4. 正常保存后统一写入当前 JSON Data 格式并可无损读回
+            cfg.fileSearchIndexConfig = loaded
+            let savedDict = try PropertyListSerialization.propertyList(
+                from: Data(contentsOf: cfgURL),
+                options: [],
+                format: nil
+            ) as? [String: Any]
+            try assertTrue(savedDict?["fileSearchCustomRoots"] is Data, "保存后应写入当前 JSON Data 格式")
+            try assertTrue(savedDict?["fileSearchExcludeRules"] is Data, "保存后排除规则应写入当前 JSON Data 格式")
+            let reloaded = SharedConfig(fileURL: cfgURL)
+            try assertEqual(reloaded.fileSearchIndexConfig, loaded)
+        }
+
+        runTest("快速搜索：预解析范围复用、原地裁剪快照一致性与独立子根边界") {
+            let root = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let fm = FileManager.default
+
+            let home = root.appendingPathComponent("Home", isDirectory: true)
+            let libWorkspace = home.appendingPathComponent("Library/Workspace", isDirectory: true)
+            let ignoredDir = libWorkspace.appendingPathComponent("ignored", isDirectory: true)
+            let keepDir = home.appendingPathComponent("Docs", isDirectory: true)
+            for d in [libWorkspace, ignoredDir, keepDir] {
+                try fm.createDirectory(at: d, withIntermediateDirectories: true)
+            }
+            let keepFile = keepDir.appendingPathComponent("alpha-keep.txt")
+            let wsFile = libWorkspace.appendingPathComponent("beta-ws.txt")
+            let ignoredFile = ignoredDir.appendingPathComponent("gamma-ignored.txt")
+            for f in [keepFile, wsFile, ignoredFile] {
+                try Data("x".utf8).write(to: f)
+            }
+
+            let config = FileSearchIndexConfiguration(
+                customRoots: [
+                    FileSearchIndexRoot(path: home.path),
+                    FileSearchIndexRoot(path: libWorkspace.path),
+                ],
+                excludeRules: []
+            )
+            let resolved = FileSearchScopeResolver.resolve(
+                configuration: config,
+                home: home.path,
+                includeHiddenDirectories: false
+            )
+            let prebuiltMatcher = FileSearchIndexPolicy.PathMatcher(
+                roots: resolved.activeRoots,
+                home: home.path,
+                includeHiddenDirectories: false,
+                customExcludedPaths: resolved.customExcludedPaths,
+                customExcludedDirectoryNames: resolved.customExcludedDirectoryNames,
+                preCollapsedExcludedPaths: true
+            )
+            guard let index = FileSearchIndex.build(
+                roots: resolved.activeRoots,
+                rootDevices: resolved.activeDevices,
+                home: home.path,
+                includeHiddenDirectories: false,
+                customExcludedPaths: resolved.customExcludedPaths,
+                customExcludedDirectoryNames: resolved.customExcludedDirectoryNames,
+                volumeFingerprints: resolved.volumeFingerprints,
+                preResolvedRoots: true,
+                prebuiltMatcher: prebuiltMatcher,
+                concurrency: 2
+            ) else {
+                throw TestFailure(message: "预解析范围构建索引失败")
+            }
+
+            try assertEqual(index.roots, [home.path, libWorkspace.path])
+            try assertEqual(index.search(query: "beta-ws.txt").map(\.path), [wsFile.path])
+            try assertEqual(index.search(query: "gamma-ignored.txt").map(\.path), [ignoredFile.path])
+
+            // 独立子根下未索引目录的 nearestIndexedNode 必须停在子根边界，不得回退到父根
+            let nearest = index.nearestIndexedNode(forPath: libWorkspace.appendingPathComponent("BrandNew/deep.txt").path)
+            try assertEqual(nearest?.path, libWorkspace.path)
+            try assertEqual(index.pathMatcher.matchRoot(forNormalizedPath: wsFile.path)?.root, libWorkspace.path)
+
+            // 原地裁剪新增目录名排除并序列化快照 -> 恢复后结果必须完全一致
+            try assertTrue(
+                index.pruneScope(
+                    keepingRoots: resolved.activeRoots,
+                    rootDevices: resolved.activeDevices,
+                    volumeFingerprints: resolved.volumeFingerprints,
+                    customExcludedPaths: [],
+                    customExcludedDirectoryNames: ["ignored"]
+                )
+            )
+            try assertTrue(index.search(query: "gamma-ignored.txt").isEmpty)
+            let snapshot = index.serialize(lastEventId: 777)
+            guard let restored = FileSearchIndex.deserialize(
+                data: snapshot,
+                expectedRoots: resolved.activeRoots,
+                expectedDevices: resolved.activeDevices,
+                home: home.path,
+                includeHiddenDirectories: false,
+                customExcludedPaths: [],
+                customExcludedDirectoryNames: ["ignored"],
+                volumeFingerprints: resolved.volumeFingerprints
+            ) else {
+                throw TestFailure(message: "原地裁剪后的快照恢复失败")
+            }
+            try assertEqual(restored.lastEventId, 777)
+            try assertEqual(restored.index.search(query: "alpha-keep.txt").map(\.path), [keepFile.path])
+            try assertEqual(restored.index.search(query: "beta-ws.txt").map(\.path), [wsFile.path])
+            try assertTrue(restored.index.search(query: "gamma-ignored.txt").isEmpty, "原地裁剪后快照恢复不得复活已排除文件")
         }
     }
 }

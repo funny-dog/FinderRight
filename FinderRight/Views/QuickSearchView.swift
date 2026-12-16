@@ -43,6 +43,7 @@ final class QuickSearchViewModel: ObservableObject {
     @Published var hasConfiguredFavorites: Bool = false
     @Published var isIndexEnabled: Bool
     @Published var includeHiddenDirectories: Bool
+    @Published var isIndexScopeEmpty: Bool
     @Published var isPinned: Bool
     @Published var indexState: FileSearchIndexService.State
     @Published var hasFullDiskAccess: Bool
@@ -79,6 +80,7 @@ final class QuickSearchViewModel: ObservableObject {
         self.homePath = homePath
         self.isIndexEnabled = indexService.isEnabled
         self.includeHiddenDirectories = indexService.includeHiddenDirectories
+        self.isIndexScopeEmpty = indexService.isScopeEmpty
         self.indexState = indexService.state
         self.hasFullDiskAccess = indexService.hasFullDiskAccess
         if let errorMessage, !errorMessage.isEmpty {
@@ -91,7 +93,7 @@ final class QuickSearchViewModel: ObservableObject {
     }
 
     var showsHiddenDirsHint: Bool {
-        layer == .search && mode == .files && isIndexEnabled && !indexState.isBusy && !includeHiddenDirectories
+        layer == .search && mode == .files && isIndexEnabled && !isIndexScopeEmpty && !indexState.isBusy && !includeHiddenDirectories
     }
 
     var activeInputText: String {
@@ -269,8 +271,13 @@ private enum QuickSearchIconCache {
 struct QuickSearchView: View {
     @ObservedObject var viewModel: QuickSearchViewModel
     let onInputChange: (String) -> Void
+    let onBeginInputEditing: () -> Void
     let onSubmit: (Bool) -> Void
     let onMoveSelection: (Int) -> Void
+    let onSelectResultByMouse: (QuickSearchResultItem) -> Void
+    let onQuickLookItem: (QuickSearchResultItem) -> Void
+    let onDragBegan: (QuickSearchResultItem) -> Void
+    let onDragEnded: (NSDragOperation, Bool) -> Void
     let onRevealInFinder: (QuickSearchResultItem) -> Void
     let onOpen: (QuickSearchResultItem) -> Void
     let onCopyPath: (QuickSearchResultItem) -> Void
@@ -288,8 +295,6 @@ struct QuickSearchView: View {
     let onGrantFullDiskAccess: () -> Void
 
     @AppStorage(FRThemeID.storageKey) private var themeRaw = FRThemeID.midnight.rawValue
-    @FRState private var lastClickId: String?
-    @FRState private var lastClickTime: Date = .distantPast
 
     private var headerSymbol: String {
         switch viewModel.layer {
@@ -520,6 +525,7 @@ struct QuickSearchView: View {
                 onFocusChanged: { focused in
                     viewModel.isInputFocused = focused
                 },
+                onBeginEditing: onBeginInputEditing,
                 onMoveUp: { onMoveSelection(-1) },
                 onMoveDown: { onMoveSelection(1) },
                 onSubmit: onSubmit,
@@ -628,17 +634,17 @@ struct QuickSearchView: View {
                                 item: item,
                                 highlightTerms: highlightTerms,
                                 isSelected: activeSelectedId == item.id,
-                                onTap: { handleRowClick(item) },
+                                onSingleClick: { onSelectResultByMouse($0) },
+                                onQuickLook: { onQuickLookItem($0) },
+                                onOpenActions: { onOpenActionsForItem($0) },
+                                onRevealInFinder: { onRevealInFinder($0) },
+                                onOpen: { onOpen($0) },
+                                onCopyPath: { onCopyPath($0) },
+                                onDragBegan: { onDragBegan($0) },
+                                onDragEnded: { op, outside in onDragEnded(op, outside) },
                                 onActivate: { onRevealInFinder(item) }
                             )
                             .id(item.id)
-                            .contextMenu {
-                                Button("更多动作…") { onOpenActionsForItem(item) }
-                                Divider()
-                                Button("在访达中显示") { onRevealInFinder(item) }
-                                Button("打开") { onOpen(item) }
-                                Button("复制路径") { onCopyPath(item) }
-                            }
 
                             if idx < viewModel.items.count - 1 {
                                 FRDivider()
@@ -806,19 +812,6 @@ struct QuickSearchView: View {
         }
     }
 
-    private func handleRowClick(_ item: QuickSearchResultItem) {
-        let now = Date()
-        if lastClickId == item.id && now.timeIntervalSince(lastClickTime) < 0.35 {
-            lastClickId = nil
-            lastClickTime = .distantPast
-            onOpen(item)
-        } else {
-            lastClickId = item.id
-            lastClickTime = now
-            viewModel.selectedId = item.id
-        }
-    }
-
     @ViewBuilder
     private var emptyStateView: some View {
         if viewModel.mode == .files && !viewModel.isIndexEnabled {
@@ -830,6 +823,17 @@ struct QuickSearchView: View {
                 Button("开启实时索引", action: onEnableIndex)
                     .buttonStyle(.frSecondary)
                     .controlSize(.small)
+            }
+            .padding(.horizontal, 16)
+        } else if viewModel.mode == .files && viewModel.isIndexScopeEmpty {
+            VStack(spacing: 6) {
+                Image(systemName: "folder.badge.minus")
+                    .font(.system(size: 20))
+                    .foregroundColor(FRTheme.mute.opacity(0.75))
+                    .accessibilityHidden(true)
+                Text("已清空索引范围，可在设置中添加目录")
+                    .font(.system(size: 12.5))
+                    .foregroundColor(FRTheme.mute)
             }
             .padding(.horizontal, 16)
         } else if viewModel.mode == .files && viewModel.indexState.isBusy {
@@ -957,7 +961,7 @@ struct QuickSearchView: View {
                     .foregroundColor(FRTheme.mute.opacity(0.8))
                     .lineLimit(1)
             } else if !viewModel.items.isEmpty {
-                Text("> 动作 · ⌘C 复制")
+                Text("空格预览 · 可拖出")
                     .font(.system(size: 11))
                     .foregroundColor(FRTheme.mute.opacity(0.8))
                     .lineLimit(1)
@@ -996,7 +1000,14 @@ private struct QuickSearchResultRow: View {
     let item: QuickSearchResultItem
     let highlightTerms: [String]
     let isSelected: Bool
-    let onTap: () -> Void
+    let onSingleClick: (QuickSearchResultItem) -> Void
+    let onQuickLook: (QuickSearchResultItem) -> Void
+    let onOpenActions: (QuickSearchResultItem) -> Void
+    let onRevealInFinder: (QuickSearchResultItem) -> Void
+    let onOpen: (QuickSearchResultItem) -> Void
+    let onCopyPath: (QuickSearchResultItem) -> Void
+    let onDragBegan: (QuickSearchResultItem) -> Void
+    let onDragEnded: (NSDragOperation, Bool) -> Void
     let onActivate: () -> Void
 
     @FRState private var isHovering = false
@@ -1033,8 +1044,20 @@ private struct QuickSearchResultRow: View {
         .frame(height: QuickSearchController.rowHeight)
         .background(rowBackground)
         .contentShape(Rectangle())
-        .onHover { isHovering = $0 }
-        .onTapGesture(perform: onTap)
+        .overlay {
+            QuickSearchResultDragOverlay(
+                item: item,
+                onSingleClick: onSingleClick,
+                onQuickLook: onQuickLook,
+                onOpenActions: onOpenActions,
+                onRevealInFinder: onRevealInFinder,
+                onOpen: onOpen,
+                onCopyPath: onCopyPath,
+                onHoverChanged: { isHovering = $0 },
+                onDragBegan: onDragBegan,
+                onDragEnded: onDragEnded
+            )
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityIdentifier("quickSearch.result.\(QuickSearchActionCatalog.stableHash(item.path))")
         .accessibilityLabel(Text(verbatim: item.name))
@@ -1229,6 +1252,12 @@ private struct QuickSearchOptionRow: View {
 
 private final class QuickSearchNSTextField: NSTextField {
     var onFocusChange: ((Bool) -> Void)?
+    var onBeginEditing: (() -> Void)?
+
+    override func mouseDown(with event: NSEvent) {
+        onBeginEditing?()
+        super.mouseDown(with: event)
+    }
 
     override func becomeFirstResponder() -> Bool {
         let ok = super.becomeFirstResponder()
@@ -1249,6 +1278,7 @@ private struct QuickSearchTextField: NSViewRepresentable {
     let focusToken: Int
     let canBackOnEmptyDelete: Bool
     let onFocusChanged: (Bool) -> Void
+    let onBeginEditing: () -> Void
     let onMoveUp: () -> Void
     let onMoveDown: () -> Void
     let onSubmit: (Bool) -> Void
@@ -1276,6 +1306,7 @@ private struct QuickSearchTextField: NSViewRepresentable {
         field.cell?.isScrollable = true
         field.stringValue = text
         field.onFocusChange = onFocusChanged
+        field.onBeginEditing = onBeginEditing
         field.delegate = context.coordinator
         context.coordinator.textField = field
         DispatchQueue.main.async {
@@ -1294,6 +1325,7 @@ private struct QuickSearchTextField: NSViewRepresentable {
         }
         if let customField = nsView as? QuickSearchNSTextField {
             customField.onFocusChange = onFocusChanged
+            customField.onBeginEditing = onBeginEditing
         }
         if nsView.stringValue != text {
             context.coordinator.isProgrammaticUpdate = true
@@ -1358,10 +1390,20 @@ private struct QuickSearchTextField: NSViewRepresentable {
                 parent.onTab()
                 return true
             case #selector(NSResponder.deleteBackward(_:)):
+                parent.onBeginEditing()
                 if parent.canBackOnEmptyDelete && textView.string.isEmpty {
                     parent.onBack()
                     return true
                 }
+                return false
+            case #selector(NSResponder.deleteForward(_:)),
+                 #selector(NSResponder.moveLeft(_:)),
+                 #selector(NSResponder.moveRight(_:)),
+                 #selector(NSResponder.moveWordLeft(_:)),
+                 #selector(NSResponder.moveWordRight(_:)),
+                 #selector(NSResponder.moveToBeginningOfLine(_:)),
+                 #selector(NSResponder.moveToEndOfLine(_:)):
+                parent.onBeginEditing()
                 return false
             case #selector(NSResponder.cancelOperation(_:)):
                 parent.onCancel()

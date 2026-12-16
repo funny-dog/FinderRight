@@ -6,9 +6,14 @@ import Darwin
 /// 本地文件名索引的默认范围、包目录识别与噪音目录剪枝规则。
 public enum FileSearchIndexPolicy {
 
+    /// 默认索引根目录路径（未过滤磁盘存在性，供配置模型与冷扫共用单一定义）
+    public static func defaultRootPaths(home: String) -> [String] {
+        [normalizePath(home), "/Applications", "/System/Applications"]
+    }
+
     /// 默认索引目录（按顺序过滤出实际存在的非符号链接目录并去重）
     public static func defaultRoots(home: String) -> [String] {
-        resolveExistingRootDirectories([home, "/Applications", "/System/Applications"]).map(\.path)
+        resolveExistingRootDirectories(defaultRootPaths(home: home)).map(\.path)
     }
 
     @inline(__always)
@@ -19,6 +24,11 @@ public enum FileSearchIndexPolicy {
     @inline(__always)
     public static func pathPrefix(for root: String) -> String {
         PathFormatter.pathPrefix(for: root)
+    }
+
+    @inline(__always)
+    public static func isPath(_ normalizedPath: String, equalToOrUnder normalizedAncestor: String, prefix ancestorPrefix: String) -> Bool {
+        normalizedPath == normalizedAncestor || relativeSubstring(of: normalizedPath, underPrefix: ancestorPrefix) != nil
     }
 
     /// 统一路径前缀匹配与相对路径截取语义：
@@ -96,24 +106,146 @@ public enum FileSearchIndexPolicy {
     public struct PathMatcher {
         public let roots: [String]
         let rootPrefixes: [String]
+        /// 按根目录长度降序排列的下标顺序，确保嵌套根目录优先命中更具体的子根（如跨盘挂载点或剪枝下的显式工作区）。
+        let rootMatchOrder: [Int]
+        let rootPathSet: Set<String>
         public let home: String
         let goPath: String
         let libraryPath: String
         public let includeHiddenDirectories: Bool
+        public let customExcludedPaths: [String]
+        let customExcludedPathPrefixes: [String]
+        /// 按直接父目录预处理后的排除子项名表（O(1) 哈希查找，兼容 NFC/NFD 等价匹配）。
+        let customExcludedChildrenByParent: [String: Set<String>]
+        let excludesRootFilesystem: Bool
+        public let customExcludedDirectoryNames: Set<String>
+        public let hasCustomExclusions: Bool
 
-        public init(roots: [String], home: String, includeHiddenDirectories: Bool = false) {
+        public init(
+            roots: [String],
+            home: String,
+            includeHiddenDirectories: Bool = false,
+            customExcludedPaths: [String] = [],
+            customExcludedDirectoryNames: Set<String> = [],
+            preCollapsedExcludedPaths: Bool = false
+        ) {
             let normalizedRoots = roots.map(FileSearchIndexPolicy.normalizePath)
             let normalizedHome = FileSearchIndexPolicy.normalizePath(home)
+            let collapsedExcluded = preCollapsedExcludedPaths
+                ? customExcludedPaths
+                : FileSearchIndexConfiguration.collapseOverlappingPaths(customExcludedPaths)
             self.roots = normalizedRoots
             self.rootPrefixes = normalizedRoots.map(FileSearchIndexPolicy.pathPrefix(for:))
+            self.rootMatchOrder = normalizedRoots.indices.sorted { a, b in
+                let la = normalizedRoots[a].count
+                let lb = normalizedRoots[b].count
+                return la != lb ? la > lb : a < b
+            }
+            self.rootPathSet = Set(normalizedRoots)
             self.home = normalizedHome
             self.goPath = "\(normalizedHome)/go"
             self.libraryPath = "\(normalizedHome)/Library"
             self.includeHiddenDirectories = includeHiddenDirectories
+            self.customExcludedPaths = collapsedExcluded
+            self.customExcludedPathPrefixes = collapsedExcluded.map(FileSearchIndexPolicy.pathPrefix(for:))
+
+            var byParent: [String: Set<String>] = [:]
+            var excludesRoot = false
+            for excluded in collapsedExcluded {
+                if excluded == "/" {
+                    excludesRoot = true
+                    continue
+                }
+                if let slash = excluded.lastIndex(of: "/") {
+                    let parent = slash == excluded.startIndex ? "/" : String(excluded[..<slash])
+                    let name = String(excluded[excluded.index(after: slash)...])
+                    if !name.isEmpty {
+                        byParent[parent, default: []].insert(name)
+                    }
+                }
+            }
+            self.customExcludedChildrenByParent = byParent
+            self.excludesRootFilesystem = excludesRoot
+            self.customExcludedDirectoryNames = customExcludedDirectoryNames
+            self.hasCustomExclusions = !collapsedExcluded.isEmpty || !customExcludedDirectoryNames.isEmpty
         }
 
+        /// 判断规范化路径是否命中自定义路径排除规则（严格遵守目录边界，/Projects/test 不误伤 /Projects/testing）。
         @inline(__always)
-        public func shouldDescend(intoDirectoryNamed name: String, parentPath: String, depth: Int) -> Bool {
+        public func isCustomExcludedPath(_ normalizedPath: String) -> Bool {
+            guard !customExcludedPaths.isEmpty else { return false }
+            if excludesRootFilesystem { return true }
+            for idx in customExcludedPaths.indices {
+                if FileSearchIndexPolicy.isPath(
+                    normalizedPath,
+                    equalToOrUnder: customExcludedPaths[idx],
+                    prefix: customExcludedPathPrefixes[idx]
+                ) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        /// 判断索引根路径本身是否被自定义排除规则覆盖（自定义排除优先于包含范围）。
+        public func isCustomExcludedRoot(_ normalizedRoot: String) -> Bool {
+            guard hasCustomExclusions else { return false }
+            if isCustomExcludedPath(normalizedRoot) { return true }
+            if !customExcludedDirectoryNames.isEmpty {
+                for component in normalizedRoot.split(separator: "/") {
+                    if customExcludedDirectoryNames.contains(String(component)) {
+                        return true
+                    }
+                }
+            }
+            return false
+        }
+
+        /// 判断单个直接子项是否命中用户自定义排除规则（不构造完整子路径，兼容 NFC/NFD）。
+        @inline(__always)
+        public func isCustomExcludedEntry(named name: String, parentPath: String, isDirectory: Bool) -> Bool {
+            guard hasCustomExclusions else { return false }
+            if excludesRootFilesystem { return true }
+            if isDirectory && customExcludedDirectoryNames.contains(name) {
+                return true
+            }
+            if !customExcludedPaths.isEmpty {
+                if customExcludedChildrenByParent[parentPath]?.contains(name) == true {
+                    return true
+                }
+                if isCustomExcludedPath(parentPath) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        /// 在已知 `normalizedParent` 本身未被排除的前提下，批量过滤目录直接子项中的自定义排除项（避免为普通文件拼接路径）。
+        func filterCustomExcluded(
+            _ entries: [BulkDirectoryScanner.Entry],
+            inDirectory normalizedParent: String
+        ) -> [BulkDirectoryScanner.Entry] {
+            guard hasCustomExclusions else { return entries }
+            if excludesRootFilesystem { return [] }
+            let pathExcludedNames = customExcludedChildrenByParent[normalizedParent]
+            let dirExcludedNames = customExcludedDirectoryNames
+            guard pathExcludedNames != nil || !dirExcludedNames.isEmpty else {
+                return entries
+            }
+            return entries.filter { entry in
+                if let pathExcludedNames, pathExcludedNames.contains(entry.name) {
+                    return false
+                }
+                if entry.isDirectory && dirExcludedNames.contains(entry.name) {
+                    return false
+                }
+                return true
+            }
+        }
+
+        /// 仅执行内置剪枝与深度检查（供已完成 `filterCustomExcluded` 的扫描热路径复用，避免重复匹配自定义规则）。
+        @inline(__always)
+        func shouldDescendBuiltIn(intoDirectoryNamed name: String, parentPath: String, depth: Int) -> Bool {
             FileSearchIndexPolicy.shouldDescend(
                 intoDirectoryNamed: name,
                 parentPath: parentPath,
@@ -124,9 +256,23 @@ public enum FileSearchIndexPolicy {
             )
         }
 
-        /// 匹配规范化路径所属的根目录与相对子路径（等于根目录本身时 `relative` 为空串）。
-        func matchRoot(forNormalizedPath normalized: String) -> (index: Int, root: String, relative: Substring)? {
-            for idx in roots.indices {
+        /// 判断子路径本身是否为另一个独立索引根目录，防止父根越界或重复扫描独立子根。
+        @inline(__always)
+        func isExplicitRoot(_ normalizedPath: String) -> Bool {
+            rootPathSet.contains(normalizedPath)
+        }
+
+        @inline(__always)
+        public func shouldDescend(intoDirectoryNamed name: String, parentPath: String, depth: Int) -> Bool {
+            if isCustomExcludedEntry(named: name, parentPath: parentPath, isDirectory: true) {
+                return false
+            }
+            return shouldDescendBuiltIn(intoDirectoryNamed: name, parentPath: parentPath, depth: depth)
+        }
+
+        /// 优先匹配最具体的根目录与相对子路径（等于根目录本身时 `relative` 为空串）。
+        public func matchRoot(forNormalizedPath normalized: String) -> (index: Int, root: String, relative: Substring)? {
+            for idx in rootMatchOrder {
                 let root = roots[idx]
                 if normalized == root {
                     return (idx, root, normalized[normalized.endIndex...])
@@ -143,17 +289,21 @@ public enum FileSearchIndexPolicy {
         }
 
         /// 校验规范化路径是否在允许索引的范围内，并返回匹配到的根与相对路径，供调用方复用结果避免重复匹配。
-        func shouldProcessNormalizedEventPath(_ normalized: String) -> (index: Int, root: String, relative: Substring)? {
+        public func shouldProcessNormalizedEventPath(_ normalized: String) -> (index: Int, root: String, relative: Substring)? {
             guard let matched = matchRoot(forNormalizedPath: normalized) else { return nil }
+            if hasCustomExclusions {
+                if isCustomExcludedRoot(matched.root) || isCustomExcludedPath(normalized) {
+                    return nil
+                }
+            }
             if matched.relative.isEmpty { return matched }
 
             var currentParent = matched.root
             var componentCount = 0
             for sub in matched.relative.split(separator: "/") {
                 componentCount += 1
-                guard componentCount <= FileSearchIndexPolicy.maxDepth else { return nil }
                 let component = String(sub)
-                if !shouldDescend(intoDirectoryNamed: component, parentPath: currentParent, depth: 0) {
+                if !shouldDescend(intoDirectoryNamed: component, parentPath: currentParent, depth: componentCount) {
                     return nil
                 }
                 currentParent = FileSearchIndexPolicy.joinPath(currentParent, component)
@@ -210,10 +360,18 @@ public enum FileSearchIndexPolicy {
         _ path: String,
         roots: [String],
         home: String,
-        includeHiddenDirectories: Bool = false
+        includeHiddenDirectories: Bool = false,
+        customExcludedPaths: [String] = [],
+        customExcludedDirectoryNames: Set<String> = []
     ) -> Bool {
-        PathMatcher(roots: roots, home: home, includeHiddenDirectories: includeHiddenDirectories)
-            .shouldProcessEventPath(path)
+        PathMatcher(
+            roots: roots,
+            home: home,
+            includeHiddenDirectories: includeHiddenDirectories,
+            customExcludedPaths: customExcludedPaths,
+            customExcludedDirectoryNames: customExcludedDirectoryNames
+        )
+        .shouldProcessEventPath(path)
     }
 
     public static func normalizePath(_ path: String) -> String {
@@ -272,12 +430,12 @@ public enum BulkDirectoryScanner {
             if count == 0 { break }
             if count < 0 {
                 if errno == EINTR { continue }
-                return result.isEmpty ? nil : result
+                return nil
             }
             var cursor = buffer
             for _ in 0..<count {
                 let entryLength = Int(cursor.loadUnaligned(as: UInt32.self))
-                guard entryLength > 0 else { break }
+                guard entryLength > 0 else { return nil }
                 var field = cursor.advanced(by: MemoryLayout<UInt32>.size)
                 let returned = field.loadUnaligned(as: attribute_set_t.self)
                 field = field.advanced(by: MemoryLayout<attribute_set_t>.size)
@@ -415,7 +573,7 @@ public enum DirectoryUpdateSnapshot {
         newSubtrees: [String: [BulkDirectoryScanner.Entry]],
         recursive: Bool
     )
-    /// 子树改动超出单次增量扫描预算，需降级为全量重建。
+    /// 读取失败或超出扫描预算，不能用不完整的结果推进事件编号。
     case needsFullRebuild
 }
 
@@ -452,6 +610,10 @@ public final class FileSearchIndex {
     public private(set) var rootDevices: [dev_t]
     public private(set) var home: String
     public private(set) var includeHiddenDirectories: Bool
+    public private(set) var customExcludedPaths: [String]
+    public private(set) var customExcludedDirectoryNames: Set<String>
+    public private(set) var volumeFingerprints: [String]
+    public private(set) var pathMatcher: FileSearchIndexPolicy.PathMatcher
     public let maxNodeCount: Int
     public private(set) var nodes: [Node]
     public private(set) var rootNodeIndices: [Int32]
@@ -468,12 +630,32 @@ public final class FileSearchIndex {
         rootDevices: [dev_t] = [],
         home: String = "",
         includeHiddenDirectories: Bool = false,
+        customExcludedPaths: [String] = [],
+        customExcludedDirectoryNames: Set<String> = [],
+        volumeFingerprints: [String] = [],
+        prebuiltMatcher: FileSearchIndexPolicy.PathMatcher? = nil,
         maxNodeCount: Int = FileSearchIndexPolicy.maxNodeCount
     ) {
-        self.roots = roots.map(FileSearchIndexPolicy.normalizePath)
+        let normalizedRoots = roots.map(FileSearchIndexPolicy.normalizePath)
+        let normalizedHome = FileSearchIndexPolicy.normalizePath(home)
+        let collapsedExcluded = prebuiltMatcher != nil
+            ? customExcludedPaths
+            : FileSearchIndexConfiguration.collapseOverlappingPaths(customExcludedPaths)
+        self.roots = normalizedRoots
         self.rootDevices = rootDevices
-        self.home = FileSearchIndexPolicy.normalizePath(home)
+        self.home = normalizedHome
         self.includeHiddenDirectories = includeHiddenDirectories
+        self.customExcludedPaths = collapsedExcluded
+        self.customExcludedDirectoryNames = customExcludedDirectoryNames
+        self.volumeFingerprints = volumeFingerprints
+        self.pathMatcher = prebuiltMatcher ?? FileSearchIndexPolicy.PathMatcher(
+            roots: normalizedRoots,
+            home: normalizedHome,
+            includeHiddenDirectories: includeHiddenDirectories,
+            customExcludedPaths: collapsedExcluded,
+            customExcludedDirectoryNames: customExcludedDirectoryNames,
+            preCollapsedExcludedPaths: true
+        )
         self.maxNodeCount = max(0, maxNodeCount)
         self.nodes = []
         self.rootNodeIndices = []
@@ -640,17 +822,78 @@ public final class FileSearchIndex {
     /// 使用 `getattrlistbulk` 4 路并发冷扫描指定根目录（同挂载点 `st_dev` 不跨越）并装配紧凑索引。
     public static func build(
         roots: [String],
+        rootDevices: [dev_t]? = nil,
         home: String,
         includeHiddenDirectories: Bool = false,
+        customExcludedPaths: [String] = [],
+        customExcludedDirectoryNames: Set<String> = [],
+        volumeFingerprints: [String] = [],
+        preResolvedRoots: Bool = false,
+        prebuiltMatcher: FileSearchIndexPolicy.PathMatcher? = nil,
         concurrency: Int = 4,
         maxNodes: Int = FileSearchIndexPolicy.maxNodeCount,
         isCancelled: @escaping () -> Bool = { false },
         onProgress: ((Int) -> Void)? = nil
     ) -> FileSearchIndex? {
         let normalizedHome = FileSearchIndexPolicy.normalizePath(home)
-        let resolvedRoots = FileSearchIndexPolicy.resolveExistingRootDirectories(roots)
-        let uniqueRoots = resolvedRoots.map(\.path)
-        let uniqueDevices = resolvedRoots.map(\.device)
+        let collapsedExcluded = preResolvedRoots
+            ? customExcludedPaths
+            : FileSearchIndexConfiguration.collapseOverlappingPaths(customExcludedPaths)
+
+        let uniqueRoots: [String]
+        let uniqueDevices: [dev_t]
+        let resolvedMatcher: FileSearchIndexPolicy.PathMatcher?
+
+        if preResolvedRoots, let rootDevices, rootDevices.count == roots.count {
+            uniqueRoots = roots
+            uniqueDevices = rootDevices
+            resolvedMatcher = prebuiltMatcher
+        } else {
+            let preMatcher = FileSearchIndexPolicy.PathMatcher(
+                roots: [],
+                home: normalizedHome,
+                includeHiddenDirectories: includeHiddenDirectories,
+                customExcludedPaths: collapsedExcluded,
+                customExcludedDirectoryNames: customExcludedDirectoryNames,
+                preCollapsedExcludedPaths: true
+            )
+
+            let existingRoots: [(path: String, device: dev_t)]
+            if let rootDevices, rootDevices.count == roots.count {
+                var seen = Set<String>()
+                var resolved: [(path: String, device: dev_t)] = []
+                for (raw, dev) in zip(roots, rootDevices) {
+                    let path = FileSearchIndexPolicy.normalizePath(raw)
+                    guard !path.isEmpty, seen.insert(path).inserted, !preMatcher.isCustomExcludedRoot(path) else { continue }
+                    if dev != 0 {
+                        resolved.append((path, dev))
+                    } else {
+                        var st = stat()
+                        guard lstat(path, &st) == 0, (st.st_mode & S_IFMT) == S_IFDIR else { continue }
+                        resolved.append((path, st.st_dev))
+                    }
+                }
+                existingRoots = resolved
+            } else {
+                existingRoots = FileSearchIndexPolicy.resolveExistingRootDirectories(roots)
+                    .filter { !preMatcher.isCustomExcludedRoot($0.path) }
+            }
+
+            let usesCallerDevices = rootDevices != nil
+            let resolvedRoots = FileSearchScopeResolver.collapseSameDeviceRoots(existingRoots, matcher: preMatcher) { intermediatePath, expectedDev in
+                var st = stat()
+                guard lstat(intermediatePath, &st) == 0, (st.st_mode & S_IFMT) == S_IFDIR else {
+                    return false
+                }
+                if !usesCallerDevices && expectedDev != 0 && st.st_dev != expectedDev {
+                    return false
+                }
+                return true
+            }
+            uniqueRoots = resolvedRoots.map(\.path)
+            uniqueDevices = resolvedRoots.map(\.device)
+            resolvedMatcher = nil
+        }
 
         let clampedMaxNodes = max(0, maxNodes)
         let index = FileSearchIndex(
@@ -658,6 +901,10 @@ public final class FileSearchIndex {
             rootDevices: uniqueDevices,
             home: normalizedHome,
             includeHiddenDirectories: includeHiddenDirectories,
+            customExcludedPaths: collapsedExcluded,
+            customExcludedDirectoryNames: customExcludedDirectoryNames,
+            volumeFingerprints: volumeFingerprints,
+            prebuiltMatcher: resolvedMatcher,
             maxNodeCount: clampedMaxNodes
         )
         guard !uniqueRoots.isEmpty, clampedMaxNodes > 0 else { return index }
@@ -686,11 +933,7 @@ public final class FileSearchIndex {
         var totalEstimated = 0
         var lastReported = 0
         var batchesByRoot: [[ScannedBatch]] = Array(repeating: [], count: uniqueRoots.count)
-        let matcher = FileSearchIndexPolicy.PathMatcher(
-            roots: uniqueRoots,
-            home: normalizedHome,
-            includeHiddenDirectories: includeHiddenDirectories
-        )
+        let matcher = index.pathMatcher
         let workerSemaphore = DispatchSemaphore(value: 0)
         let workerCount = max(1, min(concurrency, 8))
         let group = DispatchGroup()
@@ -748,11 +991,12 @@ public final class FileSearchIndex {
                         continue
                     }
 
-                    if let entries = BulkDirectoryScanner.entries(
+                    if let rawEntries = BulkDirectoryScanner.entries(
                         atPath: task.path,
                         buffer: scanBuffer,
                         bufferSize: BulkDirectoryScanner.defaultBufferSize
                     ) {
+                        let entries = matcher.filterCustomExcluded(rawEntries, inDirectory: task.path)
                         localBatches[task.rootIdx].append(
                             ScannedBatch(dirPath: task.path, isHiddenBranch: task.isHiddenBranch, entries: entries)
                         )
@@ -762,13 +1006,14 @@ public final class FileSearchIndex {
                         let rootDev = uniqueDevices[task.rootIdx]
                         for entry in entries where entry.isDirectory && !entry.isSymlink {
                             // 同挂载点保护：避免跨进 OrbStack/FUSE/外置卷等独立文件系统
-                            guard entry.device == 0 || entry.device == rootDev else { continue }
-                            if matcher.shouldDescend(
+                            guard rootDev == 0 || entry.device == 0 || entry.device == rootDev else { continue }
+                            if matcher.shouldDescendBuiltIn(
                                 intoDirectoryNamed: entry.name,
                                 parentPath: task.path,
                                 depth: nextDepth
                             ) {
                                 let childPath = FileSearchIndexPolicy.joinPath(task.path, entry.name)
+                                guard !matcher.isExplicitRoot(childPath) else { continue }
                                 let childHidden = task.isHiddenBranch || entry.name.hasPrefix(".")
                                 let pending = PendingDir(
                                     rootIdx: task.rootIdx,
@@ -886,39 +1131,40 @@ public final class FileSearchIndex {
 
     // MARK: - 原地增量更新与压缩
 
-    /// 查找指定完整路径对应的未删除节点下标
+    /// 查找指定完整路径对应的未删除节点下标（始终归属最具体的独立根目录，避免被父根占位节点遮蔽）。
     public func nodeIndex(forPath path: String) -> Int32? {
         let normalized = FileSearchIndexPolicy.normalizePath(path)
+        var bestRoot: (rootIdx: Int32, rootPath: String, relative: Substring)?
         for rootIdx in rootNodeIndices {
             let r = Int(rootIdx)
             guard (nodes[r].flags & NodeFlag.isDeleted) == 0 else { continue }
             let rootPath = nodeName(at: r)
             if normalized == rootPath { return rootIdx }
             let prefix = FileSearchIndexPolicy.pathPrefix(for: rootPath)
-            guard let rel = FileSearchIndexPolicy.relativeSubstring(of: normalized, underPrefix: prefix) else { continue }
-            let parts = rel.split(separator: "/").map(String.init)
-            var current = rootIdx
-            var matched = true
-            for part in parts {
-                var child = nodes[Int(current)].firstChild
-                var found: Int32?
-                while child >= 0 {
-                    let c = Int(child)
-                    if (nodes[c].flags & NodeFlag.isDeleted) == 0 && nodeName(at: c) == part {
-                        found = child
-                        break
-                    }
-                    child = nodes[c].nextSibling
+            if let rel = FileSearchIndexPolicy.relativeSubstring(of: normalized, underPrefix: prefix) {
+                if bestRoot == nil || rootPath.count > bestRoot!.rootPath.count {
+                    bestRoot = (rootIdx, rootPath, rel)
                 }
-                guard let next = found else {
-                    matched = false
+            }
+        }
+        guard let target = bestRoot else { return nil }
+        var current = target.rootIdx
+        for sub in target.relative.split(separator: "/") {
+            let part = String(sub)
+            var child = nodes[Int(current)].firstChild
+            var found: Int32?
+            while child >= 0 {
+                let c = Int(child)
+                if (nodes[c].flags & NodeFlag.isDeleted) == 0 && nodeName(at: c) == part {
+                    found = child
                     break
                 }
-                current = next
+                child = nodes[c].nextSibling
             }
-            if matched { return current }
+            guard let next = found else { return nil }
+            current = next
         }
-        return nil
+        return current
     }
 
     /// 返回某目录路径当前已索引的非包直接子目录名集合
@@ -944,12 +1190,17 @@ public final class FileSearchIndex {
         return result
     }
 
-    /// 查找指定路径或其最近已索引的祖先目录路径及节点下标（避免调用方二次沿树查找）。
+    /// 查找指定路径或其最近已索引的祖先目录路径及节点下标（不跨越独立根目录边界）。
     public func nearestIndexedNode(forPath path: String) -> (path: String, index: Int32)? {
-        var cursor = FileSearchIndexPolicy.normalizePath(path)
+        let normalized = FileSearchIndexPolicy.normalizePath(path)
+        let matchedRoot = pathMatcher.matchRoot(forNormalizedPath: normalized)?.root
+        var cursor = normalized
         while !cursor.isEmpty {
             if let idx = nodeIndex(forPath: cursor) {
                 return (cursor, idx)
+            }
+            if let matchedRoot, cursor == matchedRoot {
+                break
             }
             let parent = (cursor as NSString).deletingLastPathComponent
             if parent == cursor { break }
@@ -964,6 +1215,7 @@ public final class FileSearchIndex {
     }
 
     /// 在锁外执行单目录与子树的磁盘读取，生成待应用快照。
+    /// - Parameter matcher: 可选预构造的 `PathMatcher`，复用后避免在每次增量事件中重复规范化与折叠排除规则。
     /// - Parameter recursive: 为 `true` 时（例如 `MustScanSubDirs`）同时重扫已有子目录；超过目录预算时返回 `.needsFullRebuild`。
     public static func scanDirectoryUpdate(
         atPath path: String,
@@ -972,39 +1224,45 @@ public final class FileSearchIndex {
         home: String,
         includeHiddenDirectories: Bool,
         existingChildDirNames: Set<String>,
+        customExcludedPaths: [String] = [],
+        customExcludedDirectoryNames: Set<String> = [],
+        matcher prebuiltMatcher: FileSearchIndexPolicy.PathMatcher? = nil,
         recursive: Bool = false,
         maxVisitedDirs: Int = 20_000
     ) -> DirectoryUpdateSnapshot? {
         let normalized = FileSearchIndexPolicy.normalizePath(path)
-        let matcher = FileSearchIndexPolicy.PathMatcher(
+        let matcher = prebuiltMatcher ?? FileSearchIndexPolicy.PathMatcher(
             roots: roots,
             home: home,
-            includeHiddenDirectories: includeHiddenDirectories
+            includeHiddenDirectories: includeHiddenDirectories,
+            customExcludedPaths: customExcludedPaths,
+            customExcludedDirectoryNames: customExcludedDirectoryNames
         )
         guard let matched = matcher.shouldProcessNormalizedEventPath(normalized) else {
             return nil
         }
 
         var st = stat()
-        guard lstat(normalized, &st) == 0, (st.st_mode & S_IFMT) == S_IFDIR else {
-            return .removed(path: normalized)
+        guard lstat(normalized, &st) == 0 else {
+            return errno == ENOENT || errno == ENOTDIR ? .removed(path: normalized) : .needsFullRebuild
         }
+        guard (st.st_mode & S_IFMT) == S_IFDIR else { return .removed(path: normalized) }
 
         let expectedDevice: dev_t? = matched.index < rootDevices.count ? rootDevices[matched.index] : nil
         if let expectedDevice, expectedDevice != 0, st.st_dev != expectedDevice {
-            return nil
+            // 嵌套挂载点按策略跳过，显式根设备变化则需重新解析范围。
+            return matched.relative.isEmpty ? .needsFullRebuild : nil
         }
 
         let scanBuffer = UnsafeMutableRawPointer.allocate(byteCount: BulkDirectoryScanner.defaultBufferSize, alignment: 8)
         defer { scanBuffer.deallocate() }
 
-        guard let entries = BulkDirectoryScanner.entries(
+        guard let rawEntries = BulkDirectoryScanner.entries(
             atPath: normalized,
             buffer: scanBuffer,
             bufferSize: BulkDirectoryScanner.defaultBufferSize
-        ) else {
-            return nil
-        }
+        ) else { return .needsFullRebuild }
+        let entries = matcher.filterCustomExcluded(rawEntries, inDirectory: normalized)
 
         func appendChildDirectories(
             from dirEntries: [BulkDirectoryScanner.Entry],
@@ -1020,12 +1278,14 @@ public final class FileSearchIndex {
                 if skipExisting && existingChildDirNames.contains(entry.name) {
                     continue
                 }
-                if matcher.shouldDescend(
+                if matcher.shouldDescendBuiltIn(
                     intoDirectoryNamed: entry.name,
                     parentPath: parentPath,
                     depth: childDepth
                 ) {
-                    stack.append((FileSearchIndexPolicy.joinPath(parentPath, entry.name), childDepth))
+                    let childPath = FileSearchIndexPolicy.joinPath(parentPath, entry.name)
+                    guard !matcher.isExplicitRoot(childPath) else { continue }
+                    stack.append((childPath, childDepth))
                 }
             }
         }
@@ -1043,18 +1303,14 @@ public final class FileSearchIndex {
 
         var visitedDirs = 0
         while let (subPath, depth) = stack.popLast() {
-            if visitedDirs >= maxVisitedDirs {
-                if recursive {
-                    return .needsFullRebuild
-                }
-                break
-            }
+            guard visitedDirs < maxVisitedDirs else { return .needsFullRebuild }
             visitedDirs += 1
-            guard let subEntries = BulkDirectoryScanner.entries(
+            guard let rawSubEntries = BulkDirectoryScanner.entries(
                 atPath: subPath,
                 buffer: scanBuffer,
                 bufferSize: BulkDirectoryScanner.defaultBufferSize
-            ) else { continue }
+            ) else { return .needsFullRebuild }
+            let subEntries = matcher.filterCustomExcluded(rawSubEntries, inDirectory: subPath)
             newSubtrees[subPath] = subEntries
             appendChildDirectories(from: subEntries, parentPath: subPath, childDepth: depth + 1, skipExisting: false, to: &stack)
         }
@@ -1074,11 +1330,137 @@ public final class FileSearchIndex {
             home: home,
             includeHiddenDirectories: includeHiddenDirectories,
             existingChildDirNames: existing,
+            customExcludedPaths: customExcludedPaths,
+            customExcludedDirectoryNames: customExcludedDirectoryNames,
+            matcher: pathMatcher,
             recursive: recursive
         ) else {
             return false
         }
         return applyDirectoryUpdate(snapshot)
+    }
+
+    /// 原地裁剪已移除/离线的根目录与新增的自定义排除项，使剩余有效的本机索引无需清空即可继续提供搜索。
+    /// - Returns: 是否删除了任何节点或更新了索引范围元数据。
+    @discardableResult
+    public func pruneScope(
+        keepingRoots: [String],
+        rootDevices keepingDevices: [dev_t],
+        volumeFingerprints newFingerprints: [String],
+        customExcludedPaths newExcludedPaths: [String],
+        customExcludedDirectoryNames newExcludedNames: Set<String>
+    ) -> Bool {
+        let normalizedKeep = keepingRoots.map(FileSearchIndexPolicy.normalizePath)
+        let keepSet = Set(normalizedKeep)
+        var deviceByKeepRoot: [String: dev_t] = [:]
+        for (idx, r) in normalizedKeep.enumerated() where idx < keepingDevices.count {
+            deviceByKeepRoot[r] = keepingDevices[idx]
+        }
+
+        let collapsedExcluded = FileSearchIndexConfiguration.collapseOverlappingPaths(newExcludedPaths)
+        let pruneMatcher = FileSearchIndexPolicy.PathMatcher(
+            roots: normalizedKeep,
+            home: home,
+            includeHiddenDirectories: includeHiddenDirectories,
+            customExcludedPaths: collapsedExcluded,
+            customExcludedDirectoryNames: newExcludedNames,
+            preCollapsedExcludedPaths: true
+        )
+
+        var removedAnyRoot = false
+        var prunedAnyNode = false
+        var survivingRoots: [String] = []
+        var survivingDevices: [dev_t] = []
+
+        for (i, rootIdx) in rootNodeIndices.enumerated() {
+            let r = Int(rootIdx)
+            guard (nodes[r].flags & NodeFlag.isDeleted) == 0 else { continue }
+            let rootPath = nodeName(at: r)
+            if !keepSet.contains(rootPath) || pruneMatcher.isCustomExcludedRoot(rootPath) {
+                markSubtreeDeleted(rootIdx)
+                removedAnyRoot = true
+                prunedAnyNode = true
+                continue
+            }
+            let existingDev: dev_t = i < self.rootDevices.count ? self.rootDevices[i] : 0
+            survivingRoots.append(rootPath)
+            survivingDevices.append(deviceByKeepRoot[rootPath] ?? existingDev)
+        }
+
+        if pruneMatcher.hasCustomExclusions && !pruneMatcher.excludesRootFilesystem {
+            if newExcludedNames.isEmpty {
+                // 仅按路径排除时直接按路径定位目标节点（O(excludedPaths × depth)），避免遍历整棵百万级目录树
+                for excludedPath in collapsedExcluded {
+                    while let targetIdx = nodeIndex(forPath: excludedPath),
+                          (nodes[Int(targetIdx)].flags & NodeFlag.isRoot) == 0 {
+                        unlinkFromParent(targetIdx)
+                        markSubtreeDeleted(targetIdx)
+                        prunedAnyNode = true
+                    }
+                }
+            } else {
+                let hasPathExclusions = !collapsedExcluded.isEmpty
+                var stack: [(nodeIdx: Int32, dirPath: String)] = []
+                for rootIdx in rootNodeIndices {
+                    let r = Int(rootIdx)
+                    guard (nodes[r].flags & NodeFlag.isDeleted) == 0 else { continue }
+                    stack.append((rootIdx, hasPathExclusions ? nodeName(at: r) : ""))
+                }
+                while let (dirIdx, dirPath) = stack.popLast() {
+                    let pathExcludedNames = hasPathExclusions ? pruneMatcher.customExcludedChildrenByParent[dirPath] : nil
+                    var child = nodes[Int(dirIdx)].firstChild
+                    while child >= 0 {
+                        let c = Int(child)
+                        let next = nodes[c].nextSibling
+                        let flags = nodes[c].flags
+                        if (flags & NodeFlag.isDeleted) == 0 {
+                            let name = nodeName(at: c)
+                            let isDir = (flags & NodeFlag.isDirectory) != 0
+                            let isPkg = (flags & NodeFlag.isPackage) != 0
+                            let excluded = (pathExcludedNames?.contains(name) == true)
+                                || (isDir && newExcludedNames.contains(name))
+                            if excluded {
+                                unlinkFromParent(child)
+                                markSubtreeDeleted(child)
+                                prunedAnyNode = true
+                            } else if isDir && !isPkg {
+                                stack.append((child, hasPathExclusions ? FileSearchIndexPolicy.joinPath(dirPath, name) : ""))
+                            }
+                        }
+                        child = next
+                    }
+                }
+            }
+        }
+
+        let metadataChanged = self.roots != survivingRoots
+            || self.rootDevices != survivingDevices
+            || self.volumeFingerprints != newFingerprints
+            || self.customExcludedPaths != collapsedExcluded
+            || self.customExcludedDirectoryNames != newExcludedNames
+
+        self.roots = survivingRoots
+        self.rootDevices = survivingDevices
+        self.volumeFingerprints = newFingerprints
+        self.customExcludedPaths = collapsedExcluded
+        self.customExcludedDirectoryNames = newExcludedNames
+        self.pathMatcher = survivingRoots == normalizedKeep
+            ? pruneMatcher
+            : FileSearchIndexPolicy.PathMatcher(
+                roots: survivingRoots,
+                home: home,
+                includeHiddenDirectories: includeHiddenDirectories,
+                customExcludedPaths: collapsedExcluded,
+                customExcludedDirectoryNames: newExcludedNames,
+                preCollapsedExcludedPaths: true
+            )
+
+        if removedAnyRoot {
+            compact()
+        } else if prunedAnyNode {
+            compactIfNeeded()
+        }
+        return prunedAnyNode || metadataChanged
     }
 
     /// 原地应用磁盘增量快照并在达到墓碑阈值时触发压缩；目录内容未变化时返回 `false`，且始终遵守 `maxNodeCount` 上限。
@@ -1779,10 +2161,26 @@ public final class FileSearchIndex {
     private static let headerSize = 40
     private static let serializedNodeSize = 24
 
-    /// 确定性 FNV-1a 64 位哈希（不随进程随机化，包含根目录集合与隐藏目录配置）。
-    public static func stableConfigHash(roots: [String], includeHiddenDirectories: Bool) -> UInt64 {
-        let joined = roots.map(FileSearchIndexPolicy.normalizePath).joined(separator: "\0")
+    /// 确定性 FNV-1a 64 位哈希（不随进程随机化，包含根目录集合、隐藏目录配置、自定义排除规则及外置卷指纹）。
+    public static func stableConfigHash(
+        roots: [String],
+        includeHiddenDirectories: Bool,
+        customExcludedPaths: [String] = [],
+        customExcludedDirectoryNames: Set<String> = [],
+        volumeFingerprints: [String] = []
+    ) -> UInt64 {
+        var joined = roots.map(FileSearchIndexPolicy.normalizePath).joined(separator: "\0")
             + "\0hidden:\(includeHiddenDirectories ? 1 : 0)"
+        let collapsedExcluded = FileSearchIndexConfiguration.collapseOverlappingPaths(customExcludedPaths)
+        if !collapsedExcluded.isEmpty {
+            joined += "\0exPaths:" + collapsedExcluded.sorted().joined(separator: "\0")
+        }
+        if !customExcludedDirectoryNames.isEmpty {
+            joined += "\0exNames:" + customExcludedDirectoryNames.sorted().joined(separator: "\0")
+        }
+        if !volumeFingerprints.isEmpty {
+            joined += "\0vols:" + volumeFingerprints.sorted().joined(separator: "\0")
+        }
         var hash: UInt64 = 14695981039346656037
         for byte in joined.utf8 {
             hash ^= UInt64(byte)
@@ -1799,7 +2197,13 @@ public final class FileSearchIndex {
             + nameBytes.count
 
         var data = Data(count: totalSize)
-        let configHash = Self.stableConfigHash(roots: roots, includeHiddenDirectories: includeHiddenDirectories)
+        let configHash = Self.stableConfigHash(
+            roots: roots,
+            includeHiddenDirectories: includeHiddenDirectories,
+            customExcludedPaths: customExcludedPaths,
+            customExcludedDirectoryNames: customExcludedDirectoryNames,
+            volumeFingerprints: volumeFingerprints
+        )
         data.withUnsafeMutableBytes { raw in
             guard let base = raw.baseAddress else { return }
             var offset = 0
@@ -1854,8 +2258,12 @@ public final class FileSearchIndex {
     public static func deserialize(
         data: Data,
         expectedRoots: [String],
+        expectedDevices: [dev_t]? = nil,
         home: String,
         includeHiddenDirectories: Bool = false,
+        customExcludedPaths: [String] = [],
+        customExcludedDirectoryNames: Set<String> = [],
+        volumeFingerprints: [String] = [],
         maxNodes: Int = FileSearchIndexPolicy.maxNodeCount
     ) -> (index: FileSearchIndex, lastEventId: UInt64)? {
         let clampedMaxNodes = max(0, maxNodes)
@@ -1868,7 +2276,13 @@ public final class FileSearchIndex {
             }
             let lastEventId = readUInt64LE(base, offset: 8)
             let configHash = readUInt64LE(base, offset: 16)
-            guard configHash == stableConfigHash(roots: normalizedRoots, includeHiddenDirectories: includeHiddenDirectories) else {
+            guard configHash == stableConfigHash(
+                roots: normalizedRoots,
+                includeHiddenDirectories: includeHiddenDirectories,
+                customExcludedPaths: customExcludedPaths,
+                customExcludedDirectoryNames: customExcludedDirectoryNames,
+                volumeFingerprints: volumeFingerprints
+            ) else {
                 return nil
             }
 
@@ -1936,11 +2350,17 @@ public final class FileSearchIndex {
             nameSlice.reserveCapacity(nameCount)
             nameSlice.append(contentsOf: UnsafeBufferPointer(start: base.advanced(by: cursor), count: nameCount))
 
-            var devices: [dev_t] = []
-            devices.reserveCapacity(normalizedRoots.count)
-            for r in normalizedRoots {
-                var st = stat()
-                devices.append(lstat(r, &st) == 0 ? st.st_dev : 0)
+            let devices: [dev_t]
+            if let expectedDevices, expectedDevices.count == normalizedRoots.count {
+                devices = expectedDevices
+            } else {
+                var probed: [dev_t] = []
+                probed.reserveCapacity(normalizedRoots.count)
+                for r in normalizedRoots {
+                    var st = stat()
+                    probed.append(lstat(r, &st) == 0 ? st.st_dev : 0)
+                }
+                devices = probed
             }
 
             let index = FileSearchIndex(
@@ -1948,6 +2368,9 @@ public final class FileSearchIndex {
                 rootDevices: devices,
                 home: home,
                 includeHiddenDirectories: includeHiddenDirectories,
+                customExcludedPaths: customExcludedPaths,
+                customExcludedDirectoryNames: customExcludedDirectoryNames,
+                volumeFingerprints: volumeFingerprints,
                 maxNodeCount: clampedMaxNodes
             )
             index.nodes = nodes

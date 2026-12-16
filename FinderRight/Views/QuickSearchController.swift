@@ -1,7 +1,21 @@
 import AppKit
 import Combine
+import QuickLookUI
 import SwiftUI
 import FinderRightKit
+
+private final class QuickSearchPreviewItem: NSObject, QLPreviewItem {
+    let itemId: String
+    let previewItemURL: URL?
+    let previewItemTitle: String?
+
+    init(itemId: String, url: URL, title: String) {
+        self.itemId = itemId
+        self.previewItemURL = url
+        self.previewItemTitle = title
+        super.init()
+    }
+}
 
 // MARK: - 非激活搜索面板
 
@@ -13,16 +27,32 @@ final class QuickSearchPanel: NSPanel {
     var onMoveUp: (() -> Void)?
     var onMoveDown: (() -> Void)?
     var onCancel: (() -> Void)?
+    var onSpaceKey: ((_ isRepeat: Bool) -> Bool)?
+    var onBeginInputEditing: (() -> Void)?
+    weak var previewController: QuickSearchController?
 
     override func sendEvent(_ event: NSEvent) {
-        if event.type == .keyDown, handleShortcutEvent(event) {
+        if event.type == .leftMouseDown,
+           let textView = firstResponder as? NSTextView,
+           textView.isFieldEditor {
+            let pointInEditor = textView.convert(event.locationInWindow, from: nil)
+            let hitEditor = textView.bounds.contains(pointInEditor)
+            let hitField: Bool = {
+                guard let field = textView.delegate as? NSTextField else { return false }
+                return field.bounds.contains(field.convert(event.locationInWindow, from: nil))
+            }()
+            if hitEditor || hitField {
+                onBeginInputEditing?()
+            }
+        }
+        if event.type == .keyDown, handleShortcutEvent(event, allowPlainSpace: true) {
             return
         }
         super.sendEvent(event)
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if event.type == .keyDown, handleShortcutEvent(event) {
+        if event.type == .keyDown, handleShortcutEvent(event, allowPlainSpace: false) {
             return true
         }
         return super.performKeyEquivalent(with: event)
@@ -36,14 +66,23 @@ final class QuickSearchPanel: NSPanel {
         onCommandCopy?()
     }
 
-    private func handleShortcutEvent(_ event: NSEvent) -> Bool {
+    private func handleShortcutEvent(_ event: NSEvent, allowPlainSpace: Bool) -> Bool {
         let textView = firstResponder as? NSTextView
         let hasMarked = textView?.hasMarkedText() == true
-        // 中文输入法拼写选词时，所有快捷键都交给输入法
+        // 中文输入法拼写选词时，所有快捷键与空格都交给输入法
         guard !hasMarked else { return false }
 
         let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
         let lowerChar = event.charactersIgnoringModifiers?.lowercased()
+
+        // 空格键：仅在 sendEvent 路由一次，避免重复响应；处于结果导航态或预览态时触发 Quick Look
+        if allowPlainSpace && event.keyCode == 49 && mods.isEmpty {
+            return onSpaceKey?(event.isARepeat) == true
+        }
+        // 吞掉 Esc 自动重复，避免长按 Esc 在关闭预览或返回上一层后继续误关整个搜索面板
+        if event.keyCode == 53 && mods.isEmpty && event.isARepeat {
+            return true
+        }
 
         // ⌘K：在搜索层针对当前选中项进入动作层
         if mods == .command && (event.keyCode == 40 || lowerChar == "k") {
@@ -85,12 +124,27 @@ final class QuickSearchPanel: NSPanel {
     override func cancelOperation(_ sender: Any?) {
         onCancel?()
     }
+
+    override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool {
+        guard let panel else { return false }
+        return previewController?.handleAcceptsPreviewPanelControl(panel) ?? false
+    }
+
+    override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        guard let panel else { return }
+        previewController?.handleBeginPreviewPanelControl(panel)
+    }
+
+    override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        guard let panel else { return }
+        previewController?.handleEndPreviewPanelControl(panel)
+    }
 }
 
 // MARK: - 快速搜索控制器
 
-/// 管理「快速搜索」浮动面板的展示、焦点交接、三层导航（搜索 / 动作 / 选项）与可中断并行查询。
-final class QuickSearchController: NSObject, NSWindowDelegate {
+/// 管理「快速搜索」浮动面板的展示、焦点交接、三层导航（搜索 / 动作 / 选项）、Quick Look 预览、拖放与可中断并行查询。
+final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDataSource, QLPreviewPanelDelegate {
 
     static let panelWidth: CGFloat = 520
     static let horizontalPadding: CGFloat = 18
@@ -118,6 +172,8 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
         let mode: QuickSearchMode
         let items: [QuickSearchResultItem]
         let selectedId: String?
+        let indexRevision: UInt64
+        let isSearchUpToDate: Bool
     }
 
     private let viewModel: QuickSearchViewModel
@@ -150,8 +206,26 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
     private var latestQueryGeneration: UInt64 = 0
     private var pendingSearchWork: DispatchWorkItem?
     private var appliedQueryGeneration: UInt64 = 0
+    /// 最近一次实际应用到 `viewModel.items` 的索引提交版本，避免 250ms 防抖窗口内进入动作层误保存未来版本。
+    private var appliedIndexRevision: UInt64 = 0
+    private var lastScheduledSearchWasIndexRefresh = false
     private var pendingSubmit: (generation: UInt64, action: PendingSubmitAction)?
     var actionInterceptorForTesting: ((QuickSearchResultItem, Bool) -> Void)?
+    /// 供自动化测试注入预览开关替身，避免无桌面会话时弹出系统 QLPreviewPanel。
+    var previewPresenterForTesting: ((QuickSearchResultItem?) -> Bool)?
+
+    /// Quick Look 预览与原生拖放状态
+    private var previewInteraction = QuickSearchPreviewInteraction()
+    private var activePreviewItem: QuickSearchPreviewItem?
+    private var isOwningPreviewPanel = false
+    private var isOpeningPreviewPanel = false
+    private var isClosingPreviewPanel = false
+    private var savedPreviewPanelLevel: NSWindow.Level?
+    private var previewPanelObservers: [NSObjectProtocol] = []
+    private var isDraggingResult = false
+    private var needsInputQueryAfterDrag = false
+    private var needsIndexRefreshAfterDrag = false
+    private var shouldRestoreScrollOnNextSearchApply = false
 
     private var focusRetryTimer: Timer?
     private var cancellables = Set<AnyCancellable>()
@@ -210,6 +284,7 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
     }
 
     deinit {
+        removePreviewPanelObservers()
         NotificationCenter.default.removeObserver(self)
         focusRetryTimer?.invalidate()
         focusRetryTimer = nil
@@ -256,17 +331,39 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
         panel.onCancel = { [weak self] in
             self?.handleCancelKey()
         }
+        panel.onSpaceKey = { [weak self] isRepeat in
+            self?.handleSpaceKey(isRepeat: isRepeat) ?? false
+        }
+        panel.onBeginInputEditing = { [weak self] in
+            self?.handleBeginInputEditing()
+        }
+        panel.previewController = self
 
         let rootView = QuickSearchView(
             viewModel: viewModel,
             onInputChange: { [weak self] text in
                 self?.handleInputChange(text)
             },
+            onBeginInputEditing: { [weak self] in
+                self?.handleBeginInputEditing()
+            },
             onSubmit: { [weak self] isCommand in
                 self?.handleSubmit(isCommand: isCommand)
             },
             onMoveSelection: { [weak self] delta in
                 self?.moveSelection(delta: delta)
+            },
+            onSelectResultByMouse: { [weak self] item in
+                self?.selectResultByMouse(item)
+            },
+            onQuickLookItem: { [weak self] item in
+                self?.openPreview(for: item)
+            },
+            onDragBegan: { [weak self] item in
+                self?.handleDragBegan(item)
+            },
+            onDragEnded: { [weak self] operation, droppedOutside in
+                self?.handleDragEnded(operation: operation, droppedOutside: droppedOutside)
             },
             onRevealInFinder: { [weak self] item in
                 self?.revealInFinder(item)
@@ -330,8 +427,8 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
                 self.viewModel.isIndexEnabled = enabled
                 self.updatePanelHeight(anchorTop: true)
                 // 动作层与选项层不受文件索引变化冲刷
-                if self.viewModel.layer == .search && self.viewModel.mode == .files {
-                    self.runSearch(for: self.viewModel.query, immediate: true)
+                if self.viewModel.layer == .search && QuickSearchEngine.mode(for: self.viewModel.query) == .files {
+                    self.runSearch(for: self.viewModel.query, immediate: true, isIndexRefresh: true)
                 }
             }
             .store(in: &cancellables)
@@ -352,8 +449,22 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
             .dropFirst()
             .debounce(for: .milliseconds(250), scheduler: DispatchQueue.main)
             .sink { [weak self] _ in
-                guard let self, self.viewModel.layer == .search, self.viewModel.mode == .files else { return }
-                self.runSearch(for: self.viewModel.query, immediate: true)
+                guard let self,
+                      self.viewModel.layer == .search,
+                      QuickSearchEngine.mode(for: self.viewModel.query) == .files else { return }
+                if self.isDraggingResult {
+                    self.needsIndexRefreshAfterDrag = true
+                    return
+                }
+                self.runSearch(for: self.viewModel.query, immediate: true, isIndexRefresh: true)
+            }
+            .store(in: &cancellables)
+
+        indexService.$indexConfig
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.viewModel.isIndexScopeEmpty = self.indexService.isScopeEmpty
             }
             .store(in: &cancellables)
 
@@ -509,6 +620,9 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
     }
 
     private func resetToSearchRoot(clearQuery: Bool) {
+        closePreview(restoreSearchFocus: false)
+        previewInteraction.didEditInput()
+        shouldRestoreScrollOnNextSearchApply = false
         actionSessionToken &+= 1
         lastSubmittedActionId = nil
         savedSearchState = nil
@@ -596,7 +710,12 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
 
     private func scheduleFocusRetry() {
         let retry = Timer(timeInterval: 0.15, repeats: false) { [weak self] _ in
-            guard let self, !self.isClosing, !self.panel.isKeyWindow else { return }
+            guard let self,
+                  !self.isClosing,
+                  !self.isOwningPreviewPanel,
+                  !self.isOpeningPreviewPanel,
+                  !self.isDraggingResult,
+                  !self.panel.isKeyWindow else { return }
             NSApp.activate(ignoringOtherApps: true)
             self.panel.makeKeyAndOrderFront(nil)
             self.viewModel.focusToken += 1
@@ -611,12 +730,28 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
     func windowDidBecomeKey(_ notification: Notification) {
         hasBecomeKey = true
         viewModel.isInputFocused = true
-        viewModel.focusToken += 1
+        if !isOwningPreviewPanel && !isOpeningPreviewPanel {
+            viewModel.focusToken += 1
+        }
     }
 
     func windowDidResignKey(_ notification: Notification) {
         viewModel.isInputFocused = false
         guard hasBecomeKey, !isClosing, !viewModel.isPinned else { return }
+        if isOpeningPreviewPanel || isDraggingResult {
+            return
+        }
+        if isOwningPreviewPanel {
+            // 等待系统完成窗口切换后再判断新焦点是否落在本搜索会话的 Quick Look 面板上
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.isClosing, !self.viewModel.isPinned, !self.isDraggingResult else { return }
+                if self.panel.isKeyWindow || self.isFocusInOwnedPreviewPanel() {
+                    return
+                }
+                self.close(restoreFocus: false)
+            }
+            return
+        }
         close(restoreFocus: true)
     }
 
@@ -640,7 +775,12 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
     func close(restoreFocus: Bool) {
         guard !isClosing else { return }
         isClosing = true
+        isDraggingResult = false
+        needsInputQueryAfterDrag = false
+        needsIndexRefreshAfterDrag = false
+        shouldRestoreScrollOnNextSearchApply = false
 
+        closePreview(restoreSearchFocus: false)
         NotificationCenter.default.removeObserver(self)
         actionSessionToken &+= 1
         cancelPendingSearchAndSubmit()
@@ -650,6 +790,7 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
         cancellables.removeAll()
 
         panel.delegate = nil
+        panel.previewController = nil
         panel.onCommandEnter = nil
         panel.onCommandCopy = nil
         panel.onCommandActions = nil
@@ -657,6 +798,8 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
         panel.onMoveUp = nil
         panel.onMoveDown = nil
         panel.onCancel = nil
+        panel.onSpaceKey = nil
+        panel.onBeginInputEditing = nil
         panel.orderOut(nil)
 
         let finishCallback = onClose
@@ -689,6 +832,11 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
     }
 
     private func handleInputChange(_ rawValue: String) {
+        shouldRestoreScrollOnNextSearchApply = false
+        previewInteraction.didEditInput()
+        if previewInteraction.isPreviewVisible {
+            closePreview(restoreSearchFocus: false)
+        }
         switch viewModel.layer {
         case .search:
             if let filter = QuickSearchActionQuery.filterText(from: rawValue) {
@@ -747,11 +895,389 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
         copyCurrentSelectionPath()
     }
 
+    private func handleBeginInputEditing() {
+        previewInteraction.didEditInput()
+    }
+
     private func handleCancelKey() {
-        if viewModel.layer == .search {
-            close(restoreFocus: true)
-        } else {
+        switch previewInteraction.escapeKeyAction(isSearchLayer: viewModel.layer == .search) {
+        case .closePreview:
+            closePreview(restoreSearchFocus: true)
+        case .navigateBack:
             navigateBackOneLayer()
+        case .closePanel:
+            close(restoreFocus: true)
+        }
+    }
+
+    // MARK: - Quick Look 空格预览
+
+    @discardableResult
+    func handleSpaceKey(
+        hasMarkedTextOverride: Bool? = nil,
+        modifiers: NSEvent.ModifierFlags = [],
+        isRepeat: Bool = false
+    ) -> Bool {
+        let hasMarked = hasMarkedTextOverride ?? ((panel.firstResponder as? NSTextView)?.hasMarkedText() == true)
+        let action = previewInteraction.spaceKeyAction(
+            isSearchLayer: viewModel.layer == .search,
+            hasMarkedText: hasMarked,
+            hasModifiers: !modifiers.intersection([.command, .option, .control, .shift]).isEmpty,
+            hasPreviewableItem: viewModel.selectedItem != nil,
+            isRepeat: isRepeat
+        )
+        switch action {
+        case .passToTextField:
+            return false
+        case .ignoreRepeat:
+            return true
+        case .closePreview:
+            closePreview(restoreSearchFocus: true)
+            return true
+        case .openPreview:
+            guard let item = viewModel.selectedItem else { return false }
+            openPreview(for: item)
+            return true
+        }
+    }
+
+    func openPreview(for item: QuickSearchResultItem) {
+        guard viewModel.layer == .search, !isClosing else { return }
+        viewModel.selectedId = item.id
+        previewInteraction.didExplicitlySelectResult(inSearchLayer: true, hasResults: !viewModel.items.isEmpty)
+
+        guard let url = QuickSearchFileTarget.previewURL(for: item) else {
+            if previewInteraction.isPreviewVisible {
+                closePreview(restoreSearchFocus: true)
+            }
+            let message = String(format: NSLocalizedString("「%@」不存在或无法预览", comment: ""), item.name)
+            viewModel.statusBanner = QuickSearchStatus(kind: .info, message: message)
+            updatePanelHeight(anchorTop: true)
+            return
+        }
+
+        if viewModel.statusBanner?.kind == .info {
+            viewModel.statusBanner = nil
+            updatePanelHeight(anchorTop: true)
+        }
+
+        if previewInteraction.isPreviewVisible,
+           activePreviewItem?.itemId == item.id,
+           activePreviewItem?.previewItemURL == url {
+            return
+        }
+
+        activePreviewItem = QuickSearchPreviewItem(itemId: item.id, url: url, title: item.name)
+
+        if let tester = previewPresenterForTesting {
+            let opened = tester(item)
+            previewInteraction.setPreviewVisible(opened)
+            if !opened { activePreviewItem = nil }
+            return
+        }
+
+        focusRetryTimer?.invalidate()
+        focusRetryTimer = nil
+
+        if isOwningPreviewPanel,
+           QLPreviewPanel.sharedPreviewPanelExists(),
+           let qlPanel = QLPreviewPanel.shared(),
+           (qlPanel.currentController as AnyObject?) === panel {
+            qlPanel.reloadData()
+            if !qlPanel.isVisible {
+                qlPanel.makeKeyAndOrderFront(nil)
+            }
+            previewInteraction.setPreviewVisible(true)
+            return
+        }
+
+        isOpeningPreviewPanel = true
+        defer { isOpeningPreviewPanel = false }
+
+        guard let qlPanel = QLPreviewPanel.shared() else {
+            activePreviewItem = nil
+            previewInteraction.setPreviewVisible(false)
+            return
+        }
+        let wasQLPanelVisible = qlPanel.isVisible
+        if !NSApp.isActive {
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        if !panel.isKeyWindow {
+            panel.makeKeyAndOrderFront(nil)
+        }
+        // 严格遵循系统 responder chain 交接控制权：仅在 beginPreviewPanelControl 生效且归属本面板时才修改面板状态
+        qlPanel.updateController()
+        qlPanel.makeKeyAndOrderFront(nil)
+        if !isOwningPreviewPanel {
+            qlPanel.updateController()
+        }
+        guard isOwningPreviewPanel, (qlPanel.currentController as AnyObject?) === panel else {
+            if !wasQLPanelVisible && qlPanel.currentController == nil {
+                qlPanel.orderOut(nil)
+            }
+            if isOwningPreviewPanel {
+                detachPreviewPanel(qlPanel, forceRestoreLevel: false)
+            } else {
+                activePreviewItem = nil
+                previewInteraction.setPreviewVisible(false)
+            }
+            return
+        }
+        qlPanel.reloadData()
+        previewInteraction.setPreviewVisible(true)
+    }
+
+    func closePreview(restoreSearchFocus: Bool) {
+        let wasVisible = previewInteraction.isPreviewVisible || isOwningPreviewPanel
+        previewInteraction.setPreviewVisible(false)
+        activePreviewItem = nil
+
+        if let tester = previewPresenterForTesting {
+            if wasVisible {
+                _ = tester(nil)
+            }
+            return
+        }
+
+        guard isOwningPreviewPanel else { return }
+        isClosingPreviewPanel = true
+        defer { isClosingPreviewPanel = false }
+
+        if QLPreviewPanel.sharedPreviewPanelExists(), let qlPanel = QLPreviewPanel.shared() {
+            if (qlPanel.currentController as AnyObject?) === panel {
+                qlPanel.orderOut(nil)
+            }
+            if isOwningPreviewPanel {
+                detachPreviewPanel(qlPanel, forceRestoreLevel: false)
+            }
+        } else {
+            removePreviewPanelObservers()
+            isOwningPreviewPanel = false
+            savedPreviewPanelLevel = nil
+        }
+
+        if restoreSearchFocus && !isClosing {
+            panel.makeKeyAndOrderFront(nil)
+            viewModel.scrollRestoreToken += 1
+        }
+    }
+
+    private func refreshPreviewForCurrentSelection() {
+        guard previewInteraction.isPreviewVisible, viewModel.layer == .search else { return }
+        guard let item = viewModel.selectedItem else {
+            closePreview(restoreSearchFocus: true)
+            return
+        }
+        openPreview(for: item)
+    }
+
+    /// 搜索结果异步刷新后核对当前预览目标是否仍然有效，避免预览与选中项脱节或无意义重载。
+    private func reconcilePreviewWithSearchResults() {
+        guard previewInteraction.isPreviewVisible else { return }
+        if let currentPreviewId = activePreviewItem?.itemId,
+           viewModel.selectedId == currentPreviewId,
+           let matched = viewModel.items.first(where: { $0.id == currentPreviewId }),
+           QuickSearchFileTarget.previewURL(for: matched) != nil {
+            return
+        }
+        closePreview(restoreSearchFocus: isFocusInOwnedPreviewPanel())
+    }
+
+    private func isFocusInOwnedPreviewPanel() -> Bool {
+        guard isOwningPreviewPanel, QLPreviewPanel.sharedPreviewPanelExists(), let qlPanel = QLPreviewPanel.shared() else {
+            return false
+        }
+        return (qlPanel.currentController as AnyObject?) === panel
+            && qlPanel.isVisible
+            && (NSApp.keyWindow === qlPanel || qlPanel.isKeyWindow)
+    }
+
+    private func installPreviewPanelObservers(for qlPanel: QLPreviewPanel) {
+        removePreviewPanelObservers()
+        let center = NotificationCenter.default
+        let willClose = center.addObserver(
+            forName: NSWindow.willCloseNotification,
+            object: qlPanel,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self, self.isOwningPreviewPanel, !self.isClosingPreviewPanel else { return }
+            self.detachPreviewPanel(qlPanel)
+            if !self.isClosing {
+                self.panel.makeKeyAndOrderFront(nil)
+                self.viewModel.scrollRestoreToken += 1
+            }
+        }
+        let didResignKey = center.addObserver(
+            forName: NSWindow.didResignKeyNotification,
+            object: qlPanel,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self, self.isOwningPreviewPanel, !self.isClosingPreviewPanel, !self.isClosing else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.isClosing, self.isOwningPreviewPanel, !self.isClosingPreviewPanel else { return }
+                if self.panel.isKeyWindow || self.isFocusInOwnedPreviewPanel() || self.isDraggingResult {
+                    return
+                }
+                if !self.viewModel.isPinned {
+                    self.close(restoreFocus: false)
+                }
+            }
+        }
+        previewPanelObservers = [willClose, didResignKey]
+    }
+
+    private func removePreviewPanelObservers() {
+        let center = NotificationCenter.default
+        for observer in previewPanelObservers {
+            center.removeObserver(observer)
+        }
+        previewPanelObservers.removeAll()
+    }
+
+    private func detachPreviewPanel(_ qlPanel: QLPreviewPanel, forceRestoreLevel: Bool = false) {
+        if qlPanel.dataSource === self {
+            qlPanel.dataSource = nil
+        }
+        if qlPanel.delegate === self {
+            qlPanel.delegate = nil
+        }
+        if let savedLevel = savedPreviewPanelLevel {
+            if forceRestoreLevel
+                || (qlPanel.currentController as AnyObject?) === panel
+                || qlPanel.currentController == nil {
+                qlPanel.level = savedLevel
+            }
+            savedPreviewPanelLevel = nil
+        }
+        removePreviewPanelObservers()
+        isOwningPreviewPanel = false
+        activePreviewItem = nil
+        previewInteraction.setPreviewVisible(false)
+    }
+
+    // MARK: - QLPreviewPanelController 回调
+
+    func handleAcceptsPreviewPanelControl(_ qlPanel: QLPreviewPanel) -> Bool {
+        !isClosing && viewModel.layer == .search && (activePreviewItem != nil || isOwningPreviewPanel)
+    }
+
+    func handleBeginPreviewPanelControl(_ qlPanel: QLPreviewPanel) {
+        isOwningPreviewPanel = true
+        if savedPreviewPanelLevel == nil {
+            savedPreviewPanelLevel = qlPanel.level
+        }
+        if qlPanel.level.rawValue < panel.level.rawValue {
+            qlPanel.level = panel.level
+        }
+        qlPanel.dataSource = self
+        qlPanel.delegate = self
+        installPreviewPanelObservers(for: qlPanel)
+    }
+
+    func handleEndPreviewPanelControl(_ qlPanel: QLPreviewPanel) {
+        detachPreviewPanel(qlPanel, forceRestoreLevel: true)
+    }
+
+    // MARK: - QLPreviewPanelDataSource & QLPreviewPanelDelegate
+
+    func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int {
+        activePreviewItem != nil ? 1 : 0
+    }
+
+    func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! {
+        activePreviewItem
+    }
+
+    func previewPanel(_ panel: QLPreviewPanel!, handle event: NSEvent!) -> Bool {
+        guard isOwningPreviewPanel,
+              (panel?.currentController as AnyObject?) === self.panel,
+              let event, event.type == .keyDown else { return false }
+        let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        let lowerChar = event.charactersIgnoringModifiers?.lowercased()
+
+        // 空格或 Esc：关闭预览并恢复搜索窗口焦点；吞掉按键自动重复避免反复闪烁
+        if mods.isEmpty && (event.keyCode == 49 || event.keyCode == 53) {
+            if !event.isARepeat {
+                closePreview(restoreSearchFocus: true)
+            }
+            return true
+        }
+        // 上下方向键或 ⌃P / ⌃N：切换搜索结果并同步更新预览内容
+        if (mods.isEmpty && event.keyCode == 126) || (mods == .control && lowerChar == "p") {
+            moveSelection(delta: -1)
+            return true
+        }
+        if (mods.isEmpty && event.keyCode == 125) || (mods == .control && lowerChar == "n") {
+            moveSelection(delta: 1)
+            return true
+        }
+        return false
+    }
+
+    // MARK: - 鼠标选中与原生拖放生命周期
+
+    private func selectResultByMouse(_ item: QuickSearchResultItem) {
+        pendingSubmit = nil
+        viewModel.selectedId = item.id
+        previewInteraction.didExplicitlySelectResult(inSearchLayer: viewModel.layer == .search, hasResults: !viewModel.items.isEmpty)
+        if !panel.isKeyWindow && !isOwningPreviewPanel {
+            panel.makeKeyAndOrderFront(nil)
+        }
+        refreshPreviewForCurrentSelection()
+    }
+
+    private func handleDragBegan(_ item: QuickSearchResultItem) {
+        let hadPendingSearch = appliedQueryGeneration != currentQueryGeneration()
+        isDraggingResult = true
+        if hadPendingSearch {
+            if lastScheduledSearchWasIndexRefresh {
+                needsIndexRefreshAfterDrag = true
+            } else {
+                needsInputQueryAfterDrag = true
+            }
+            cancelPendingSearchAndSubmit()
+        } else {
+            pendingSubmit = nil
+        }
+        focusRetryTimer?.invalidate()
+        focusRetryTimer = nil
+        if previewInteraction.isPreviewVisible || isOwningPreviewPanel {
+            closePreview(restoreSearchFocus: false)
+        }
+    }
+
+    private func handleDragEnded(operation: NSDragOperation, droppedOutside: Bool) {
+        isDraggingResult = false
+        guard !isClosing else {
+            needsInputQueryAfterDrag = false
+            needsIndexRefreshAfterDrag = false
+            return
+        }
+        if operation != [] {
+            // 拖放成功后不强制抢占接收方焦点；未固定窗口静默关闭
+            if !viewModel.isPinned {
+                needsInputQueryAfterDrag = false
+                needsIndexRefreshAfterDrag = false
+                close(restoreFocus: false)
+                return
+            }
+        } else if droppedOutside && !viewModel.isPinned && !panel.isKeyWindow && !NSApp.isActive {
+            needsInputQueryAfterDrag = false
+            needsIndexRefreshAfterDrag = false
+            close(restoreFocus: false)
+            return
+        }
+
+        let shouldRunInputQuery = needsInputQueryAfterDrag
+        let shouldRunIndexRefresh = needsIndexRefreshAfterDrag
+        needsInputQueryAfterDrag = false
+        needsIndexRefreshAfterDrag = false
+        if viewModel.layer == .search {
+            let actualMode = QuickSearchEngine.mode(for: viewModel.query)
+            if shouldRunInputQuery || (shouldRunIndexRefresh && actualMode == .files) {
+                runSearch(for: viewModel.query, immediate: true)
+            }
         }
     }
 
@@ -797,8 +1323,20 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
             if let restored {
                 viewModel.query = restored.query
                 viewModel.mode = restored.mode
-                viewModel.items = restored.items
                 viewModel.selectedId = restored.selectedId
+                let indexChanged = restored.mode == .files
+                    && (restored.indexRevision != indexService.currentCommittedRevision || !indexService.isEnabled)
+                if indexChanged || !restored.isSearchUpToDate {
+                    // 动作层期间索引已变化或进入前查询未完成：清空旧行并立即重查，结果回填后再恢复滚动位置
+                    viewModel.items = []
+                    shouldRestoreScrollOnNextSearchApply = true
+                    runSearch(for: restored.query, immediate: true)
+                } else {
+                    viewModel.items = restored.items
+                    appliedIndexRevision = restored.indexRevision
+                    appliedQueryGeneration = currentQueryGeneration()
+                    viewModel.scrollRestoreToken += 1
+                }
             } else {
                 viewModel.query = ""
                 runSearch(for: "", immediate: true)
@@ -813,7 +1351,6 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
                 )
             }
 
-            viewModel.scrollRestoreToken += 1
             viewModel.focusToken += 1
             updatePanelHeight(anchorTop: true)
         }
@@ -821,14 +1358,24 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
 
     // MARK: - 动作层与选项层
 
-    private func enterFinderActions(initialFilter: String) {
+    /// 保存当前搜索层快照供 Esc 返回时复用；记录真正生成当前列表的 `appliedIndexRevision`。
+    private func captureSavedSearchState(query: String) {
+        closePreview(restoreSearchFocus: false)
+        previewInteraction.didChangeLayer(isSearchLayer: false)
+        let isUpToDate = appliedQueryGeneration == currentQueryGeneration()
         cancelPendingSearchAndSubmit()
         savedSearchState = SavedSearchState(
-            query: viewModel.query.hasPrefix(">") ? "" : viewModel.query,
+            query: query,
             mode: viewModel.mode,
             items: viewModel.items,
-            selectedId: viewModel.selectedId
+            selectedId: viewModel.selectedId,
+            indexRevision: appliedIndexRevision,
+            isSearchUpToDate: isUpToDate
         )
+    }
+
+    private func enterFinderActions(initialFilter: String) {
+        captureSavedSearchState(query: viewModel.query.hasPrefix(">") ? "" : viewModel.query)
         viewModel.layer = .actions
         viewModel.actionEntry = .finderPrefix
         viewModel.activeContext = finderContext
@@ -859,29 +1406,12 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
 
     func openActionsForCurrentSelection() {
         guard viewModel.layer == .search else { return }
-        let latestGen = currentQueryGeneration()
-        if appliedQueryGeneration == latestGen {
-            pendingSubmit = nil
-            guard let item = viewModel.selectedItem else { return }
-            enterActions(for: item)
-            return
-        }
-        // 快速换词后立刻按 ⌘K：等待该代次结果就绪后再进入，避免错绑旧行
-        let targetGen = hasPendingDebouncedSearch()
-            ? runSearch(for: viewModel.query, immediate: true)
-            : latestGen
-        pendingSubmit = (targetGen, .openActions)
+        dispatchSearchSelectionAction(.openActions)
     }
 
     func enterActions(for item: QuickSearchResultItem) {
-        cancelPendingSearchAndSubmit()
         // 保存原搜索状态（右键非高亮行时保留原本高亮的 selectedId，动作层绑定被点行）
-        savedSearchState = SavedSearchState(
-            query: viewModel.query,
-            mode: viewModel.mode,
-            items: viewModel.items,
-            selectedId: viewModel.selectedId
-        )
+        captureSavedSearchState(query: viewModel.query)
         let url = URL(fileURLWithPath: item.path, isDirectory: item.isDirectory)
         actionSessionToken &+= 1
         let token = actionSessionToken
@@ -1134,6 +1664,11 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
     private func moveSelection(delta: Int) {
         pendingSubmit = nil
         viewModel.moveSelection(delta: delta)
+        previewInteraction.didExplicitlySelectResult(
+            inSearchLayer: viewModel.layer == .search,
+            hasResults: !viewModel.items.isEmpty
+        )
+        refreshPreviewForCurrentSelection()
     }
 
     /// 供测试或键盘输入变更调用，驱动当前层查询。
@@ -1144,6 +1679,10 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
         }
         switch viewModel.layer {
         case .search:
+            previewInteraction.didEditInput()
+            if previewInteraction.isPreviewVisible {
+                closePreview(restoreSearchFocus: false)
+            }
             viewModel.query = rawQuery
             runSearch(for: rawQuery, immediate: immediate)
         case .actions:
@@ -1163,53 +1702,78 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
     var selectedActionIdForTesting: String? { viewModel.selectedActionId }
     var selectedOptionIdForTesting: String? { viewModel.selectedOptionId }
     var selectedSearchItemIdForTesting: String? { viewModel.selectedId }
+    var searchItemsForTesting: [QuickSearchResultItem] { viewModel.items }
     var searchQueryForTesting: String { viewModel.query }
     var actionQueryForTesting: String { viewModel.actionQuery }
     var isExecutingActionForTesting: Bool { viewModel.isExecutingAction }
+    var isPreviewVisibleForTesting: Bool { previewInteraction.isPreviewVisible }
+    var focusModeForTesting: QuickSearchFocusMode { previewInteraction.focusMode }
+    var scrollRestoreTokenForTesting: Int { viewModel.scrollRestoreToken }
 
     func selectSearchItemForTesting(_ id: String?) { viewModel.selectedId = id }
+    func moveSelectionForTesting(delta: Int) { moveSelection(delta: delta) }
     func selectActionForTesting(_ id: String?) { viewModel.selectedActionId = id }
     func selectOptionForTesting(_ id: String?) { viewModel.selectedOptionId = id }
     func submitCurrentLayerForTesting(isCommand: Bool = false) { handleSubmit(isCommand: isCommand) }
     func triggerBackForTesting() { navigateBackOneLayer() }
     func triggerEscapeForTesting() { handleCancelKey() }
+    @discardableResult
+    func triggerSpaceKeyForTesting(hasMarkedText: Bool = false, modifiers: NSEvent.ModifierFlags = [], isRepeat: Bool = false) -> Bool {
+        handleSpaceKey(hasMarkedTextOverride: hasMarkedText, modifiers: modifiers, isRepeat: isRepeat)
+    }
+    func simulateDragBeganForTesting(_ item: QuickSearchResultItem) { handleDragBegan(item) }
+    func simulateDragEndedForTesting(operation: NSDragOperation, droppedOutside: Bool) {
+        handleDragEnded(operation: operation, droppedOutside: droppedOutside)
+    }
+
+    private func executePendingSubmitAction(_ action: PendingSubmitAction, on item: QuickSearchResultItem) {
+        switch action {
+        case .reveal: performAction(on: item, openDirectly: false)
+        case .open: performAction(on: item, openDirectly: true)
+        case .copyPath: copyPath(item)
+        case .openActions: enterActions(for: item)
+        }
+    }
+
+    private func dispatchSearchSelectionAction(_ action: PendingSubmitAction) {
+        let latestGen = currentQueryGeneration()
+        if appliedQueryGeneration == latestGen {
+            pendingSubmit = nil
+            guard let item = viewModel.selectedItem else { return }
+            executePendingSubmitAction(action, on: item)
+            return
+        }
+        let targetGen = hasPendingDebouncedSearch()
+            ? runSearch(for: viewModel.query, immediate: true)
+            : latestGen
+        pendingSubmit = (targetGen, action)
+    }
 
     func submitCurrentSelection(openDirectly: Bool) {
         guard viewModel.layer == .search else {
             handleSubmit(isCommand: openDirectly)
             return
         }
-        let latestGen = currentQueryGeneration()
-        if appliedQueryGeneration == latestGen {
-            pendingSubmit = nil
-            guard let item = viewModel.selectedItem else { return }
-            performAction(on: item, openDirectly: openDirectly)
-            return
-        }
-        let targetGen = hasPendingDebouncedSearch()
-            ? runSearch(for: viewModel.query, immediate: true)
-            : latestGen
-        pendingSubmit = (targetGen, openDirectly ? .open : .reveal)
+        dispatchSearchSelectionAction(openDirectly ? .open : .reveal)
     }
 
     func copyCurrentSelectionPath() {
         guard viewModel.layer == .search else { return }
-        let latestGen = currentQueryGeneration()
-        if appliedQueryGeneration == latestGen {
-            pendingSubmit = nil
-            guard let item = viewModel.selectedItem else { return }
-            copyPath(item)
-            return
-        }
-        let targetGen = hasPendingDebouncedSearch()
-            ? runSearch(for: viewModel.query, immediate: true)
-            : latestGen
-        pendingSubmit = (targetGen, .copyPath)
+        dispatchSearchSelectionAction(.copyPath)
     }
 
     @discardableResult
-    private func runSearch(for rawQuery: String, immediate: Bool) -> UInt64 {
+    private func runSearch(for rawQuery: String, immediate: Bool, isIndexRefresh: Bool = false) -> UInt64 {
+        if isDraggingResult {
+            if isIndexRefresh {
+                needsIndexRefreshAfterDrag = true
+            } else {
+                needsInputQueryAfterDrag = true
+            }
+            return currentQueryGeneration()
+        }
         pendingSubmit = nil
+        lastScheduledSearchWasIndexRefresh = isIndexRefresh
         generationLock.lock()
         latestQueryGeneration &+= 1
         let gen = latestQueryGeneration
@@ -1230,14 +1794,17 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
             }
             self.generationLock.unlock()
             guard !self.isQueryCancelled(gen) else { return }
+            var usedIndexRevision = service.currentCommittedRevision
             let result = QuickSearchEngine.search(
                 query: rawQuery,
                 home: home,
                 favoriteDirectories: favorites,
                 indexSearch: { q, limit in
-                    service.search(query: q, limit: limit, isCancelled: { [weak self] in
+                    let (matches, rev) = service.searchWithRevision(query: q, limit: limit, isCancelled: { [weak self] in
                         self?.isQueryCancelled(gen) ?? true
                     })
+                    usedIndexRevision = rev
+                    return matches
                 },
                 limit: 60
             )
@@ -1248,6 +1815,14 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
             DispatchQueue.main.async { [weak self] in
                 guard let self, !self.isClosing, !self.isQueryCancelled(gen),
                       self.viewModel.layer == .search else { return }
+                if self.isDraggingResult {
+                    if isIndexRefresh {
+                        self.needsIndexRefreshAfterDrag = true
+                    } else {
+                        self.needsInputQueryAfterDrag = true
+                    }
+                    return
+                }
                 if let hasConfigured, self.viewModel.hasConfiguredFavorites != hasConfigured {
                     self.viewModel.hasConfiguredFavorites = hasConfigured
                 }
@@ -1259,18 +1834,20 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
                 } else {
                     self.viewModel.selectedId = result.items.first?.id
                 }
+                self.previewInteraction.didApplyAutomaticSelection(hasResults: !result.items.isEmpty)
+                self.reconcilePreviewWithSearchResults()
+                self.appliedIndexRevision = usedIndexRevision
                 self.appliedQueryGeneration = gen
+                if self.shouldRestoreScrollOnNextSearchApply {
+                    self.shouldRestoreScrollOnNextSearchApply = false
+                    self.viewModel.scrollRestoreToken += 1
+                }
                 self.updatePanelHeight(anchorTop: true)
 
                 if let pending = self.pendingSubmit, pending.generation == gen {
                     self.pendingSubmit = nil
                     if let item = self.viewModel.selectedItem {
-                        switch pending.action {
-                        case .reveal: self.performAction(on: item, openDirectly: false)
-                        case .open: self.performAction(on: item, openDirectly: true)
-                        case .copyPath: self.copyPath(item)
-                        case .openActions: self.enterActions(for: item)
-                        }
+                        self.executePendingSubmitAction(pending.action, on: item)
                     }
                 }
             }
@@ -1299,6 +1876,10 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
         ) {
             viewModel.query = completed
             viewModel.errorMessage = nil
+            previewInteraction.didEditInput()
+            if previewInteraction.isPreviewVisible {
+                closePreview(restoreSearchFocus: false)
+            }
             runSearch(for: completed, immediate: true)
         }
     }
