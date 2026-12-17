@@ -10,7 +10,11 @@ enum PrintTests {
             let defaults = PrintOptions()
             try assertEqual(
                 defaults.lprArguments(for: "/tmp/-weird.pdf", fitToPage: false),
-                ["-o", "ColorModel=RGB", "-o", "print-color-mode=color", "-o", "sides=one-sided", "--", "/tmp/-weird.pdf"]
+                ["-o", "ColorModel=RGB", "-o", "print-color-mode=color", "-o", "sides=one-sided", "/tmp/-weird.pdf"]
+            )
+            try assertEqual(
+                defaults.lprArguments(for: "-relative.pdf", fitToPage: false, jobTitle: "AGENTS.md"),
+                ["-T", "AGENTS.md", "-o", "ColorModel=RGB", "-o", "print-color-mode=color", "-o", "sides=one-sided", "./-relative.pdf"]
             )
 
             let custom = PrintOptions(
@@ -22,15 +26,16 @@ enum PrintTests {
             )
             try assertEqual(custom.normalizedCopies, PrintOptions.maxCopies)
             try assertEqual(
-                custom.lprArguments(for: "/tmp/photo.png", fitToPage: true),
+                custom.lprArguments(for: "/tmp/photo.png", fitToPage: true, jobTitle: "photo.png"),
                 [
                     "-P", "Canon_TS3600",
                     "-#", "99",
+                    "-T", "photo.png",
                     "-o", "media=A4",
                     "-o", "ColorModel=Gray", "-o", "print-color-mode=monochrome",
                     "-o", "sides=two-sided-long-edge",
                     "-o", "fit-to-page",
-                    "--", "/tmp/photo.png"
+                    "/tmp/photo.png"
                 ]
             )
 
@@ -43,6 +48,16 @@ enum PrintTests {
 
             let zeroCopies = PrintOptions(copies: 0)
             try assertEqual(zeroCopies.normalizedCopies, 1)
+
+            // 真实调用 /usr/bin/lpr 校验参数语法（指向不存在的队列与文件，绝不触发真实出纸，防止再次传入不支持的选项如 `--`）
+            let lprCheckArgs = PrintOptions(printerID: "__finderright_no_such_printer__", paperSize: .a4, colorMode: .grayscale, copies: 2, duplex: .oneSided)
+                .lprArguments(for: "/tmp/__finderright_missing_file__.pdf", fitToPage: false, jobTitle: "AGENTS.md")
+            let lprRes = try ProcessRunner.run(executableURL: URL(fileURLWithPath: "/usr/bin/lpr"), arguments: lprCheckArgs, timeout: 5)
+            try assertTrue(!lprRes.timedOut && lprRes.status != 0)
+            try assertTrue(
+                !lprRes.stderr.lowercased().contains("unknown option") && !lprRes.stderr.contains("未知选项"),
+                "CUPS lpr 参数解析不得报未知选项，实际 stderr: \(lprRes.stderr)"
+            )
         }
 
         runTest("打印判定：普通文件、文件夹、应用包、符号链接与分流路由") {
@@ -280,7 +295,7 @@ enum PrintTests {
                     "-P", "Canon_TS3600_series",
                     "-#", "2",
                     "-o", "ColorModel=Gray", "-o", "print-color-mode=monochrome",
-                    "--", "/tmp/a.pdf"
+                    "/tmp/a.pdf"
                 ],
                 "不支持的纸张与双面参数不应传给 lpr"
             )
@@ -313,7 +328,7 @@ enum PrintTests {
                     "-P", "Office_Laser",
                     "-o", "media=iso_a4_210x297mm",
                     "-o", "sides=two-sided-long-edge",
-                    "--", "/tmp/doc.pdf"
+                    "/tmp/doc.pdf"
                 ],
                 "黑白机不传 ColorModel，且保留驱动原始纸张 token"
             )
@@ -367,6 +382,161 @@ enum PrintTests {
             case .failure(let err):
                 throw TestFailure(message: "预期构造打印计划成功，实际失败: \(err)")
             }
+        }
+
+        runTest("打印排版几何：方向自适应、缩放、边距、九宫格对齐、偏移与坐标翻转") {
+            // 1. 横向图片在自动方向下应自动匹配横向 A4（842 × 595）
+            let autoLandscape = PrintLayoutGeometry.compute(
+                paperSize: .a4,
+                contentSize: CGSize(width: 1600, height: 900),
+                layout: PrintLayoutOptions()
+            )
+            try assertEqual(autoLandscape.resolvedOrientation, .landscape)
+            try assertEqual(autoLandscape.pageSize, CGSize(width: 842, height: 595))
+            try assertEqual(autoLandscape.marginPoints, 0)
+            try assertTrue(abs(autoLandscape.drawRectTopOrigin.width - 842) < 0.01)
+            try assertTrue(abs(autoLandscape.drawRectTopOrigin.height - 473.625) < 0.01)
+            // 居中对称时顶原点与底原点 Y 应一致
+            try assertTrue(abs(autoLandscape.drawRectTopOrigin.minY - autoLandscape.drawRectBottomOrigin.minY) < 0.01)
+
+            // 2. 强制纵向 + 标准边距 + 自定义 50% + 左上对齐
+            let topLeftLayout = PrintLayoutOptions(
+                orientation: .portrait,
+                scaleMode: .custom,
+                scalePercent: 50,
+                margin: .standard,
+                alignment: .topLeft
+            )
+            let topLeftGeo = PrintLayoutGeometry.compute(
+                paperSize: .a4,
+                contentSize: CGSize(width: 595, height: 842),
+                layout: topLeftLayout
+            )
+            try assertEqual(topLeftGeo.resolvedOrientation, .portrait)
+            try assertEqual(topLeftGeo.marginPoints, 36)
+            try assertTrue(abs(topLeftGeo.drawRectTopOrigin.minX - 36) < 0.01)
+            try assertTrue(abs(topLeftGeo.drawRectTopOrigin.minY - 36) < 0.01)
+            // 左上在 CoreGraphics 底原点坐标系中应贴近页面顶部（maxY = 842 - 36 = 806）
+            try assertTrue(abs(topLeftGeo.drawRectBottomOrigin.maxY - (842 - 36)) < 0.01)
+
+            // 3. 拖拽偏移（向右 10%，向下 20%）在顶/底原点坐标方向相反
+            let shiftedLayout = PrintLayoutOptions(
+                orientation: .portrait,
+                scaleMode: .custom,
+                scalePercent: 50,
+                margin: .none,
+                alignment: .center,
+                offsetX: 0.1,
+                offsetY: 0.2
+            )
+            let shifted = PrintLayoutGeometry.compute(
+                paperSize: .a4,
+                contentSize: CGSize(width: 595, height: 842),
+                layout: shiftedLayout
+            )
+            let centered = PrintLayoutGeometry.compute(
+                paperSize: .a4,
+                contentSize: CGSize(width: 595, height: 842),
+                layout: PrintLayoutOptions(orientation: .portrait, scaleMode: .custom, scalePercent: 50, margin: .none, alignment: .center)
+            )
+            try assertTrue(abs((shifted.drawRectTopOrigin.minX - centered.drawRectTopOrigin.minX) - 59.5) < 0.01)
+            try assertTrue(abs((shifted.drawRectTopOrigin.minY - centered.drawRectTopOrigin.minY) - 168.4) < 0.01)
+            try assertTrue(abs((shifted.drawRectBottomOrigin.minY - centered.drawRectBottomOrigin.minY) + 168.4) < 0.01)
+
+            // 4. 填满页面 + 窄边距 + 无手动偏移时应裁切到内容框，产生偏移后裁切到整页
+            let fillWithMargin = PrintLayoutGeometry.compute(
+                paperSize: .a4,
+                contentSize: CGSize(width: 1000, height: 500),
+                layout: PrintLayoutOptions(orientation: .portrait, scaleMode: .fill, margin: .narrow)
+            )
+            try assertEqual(fillWithMargin.clipRectTopOrigin, fillWithMargin.contentBoundsTopOrigin)
+            try assertEqual(fillWithMargin.clipRectBottomOrigin, fillWithMargin.contentBoundsBottomOrigin)
+
+            let fillShifted = PrintLayoutGeometry.compute(
+                paperSize: .a4,
+                contentSize: CGSize(width: 1000, height: 500),
+                layout: PrintLayoutOptions(orientation: .portrait, scaleMode: .fill, margin: .narrow, offsetX: 0.05)
+            )
+            try assertEqual(fillShifted.clipRectTopOrigin, CGRect(origin: .zero, size: fillShifted.pageSize))
+
+            // 5. 纯文本默认边距应自动使用 36pt，且默认纵向；五档字号磅值递增
+            let textGeo = PrintLayoutGeometry.compute(
+                paperSize: .a4,
+                contentSize: CGSize(width: 595, height: 842),
+                layout: PrintLayoutOptions(),
+                isText: true
+            )
+            try assertEqual(textGeo.marginPoints, 36)
+            try assertEqual(textGeo.resolvedOrientation, .portrait)
+            try assertEqual(PrintTextFontSize.allCases.map(\.points), [8.0, 9.0, 10.5, 12.0, 14.0])
+
+            // 6. 中心轻吸附
+            let snapped = PrintLayoutGeometry.snapNormalizedOffset(rawX: 0.01, rawY: -0.05)
+            try assertEqual(snapped.x, 0)
+            try assertTrue(snapped.snappedX)
+            try assertTrue(!snapped.snappedY)
+            try assertTrue(abs(snapped.y + 0.05) < 0.0001)
+        }
+
+        runTest("打印页码解析与旧版配置兼容：范围校验、向后兼容与 PDF 直通判定") {
+            // 1. 页码范围解析
+            try assertEqual(PrintPageRangeParser.parse("1-3, 5, 7-8", totalPages: 10), .success([1, 2, 3, 5, 7, 8]))
+            try assertEqual(PrintPageRangeParser.parse("5、1~2，5", totalPages: 6), .success([1, 2, 5]))
+            try assertEqual(PrintPageRangeParser.parse("2 4 6", totalPages: 6), .success([2, 4, 6]))
+            try assertEqual(PrintPageRangeParser.parse("   ", totalPages: 5), .failure(.empty))
+            try assertEqual(PrintPageRangeParser.parse("5-2", totalPages: 5), .failure(.reversedRange))
+            try assertEqual(PrintPageRangeParser.parse("1-8", totalPages: 5), .failure(.outOfRange(maxPage: 5)))
+            try assertEqual(PrintPageRangeParser.parse("1, abc", totalPages: 5), .failure(.invalidSyntax))
+            try assertEqual(PrintPageRangeParser.parse("1,,2", totalPages: 5), .failure(.invalidSyntax))
+
+            // 2. 旧版 PrintOptions JSON（不含 layout）反序列化兼容
+            let legacyJSON = #"{"printerID":"HP_Office","paperSize":"A4","colorMode":"grayscale","copies":3,"duplex":"two-sided-long-edge"}"#
+            let decoded = try JSONDecoder().decode(PrintOptions.self, from: Data(legacyJSON.utf8))
+            try assertEqual(decoded.printerID, "HP_Office")
+            try assertEqual(decoded.paperSize, .a4)
+            try assertEqual(decoded.colorMode, .grayscale)
+            try assertEqual(decoded.duplex, .longEdge)
+            try assertEqual(decoded.layout, PrintLayoutOptions())
+
+            // 3. 偏好记忆保留常规排版但复位拖拽偏移与份数
+            let edited = PrintOptions(
+                printerID: "HP_Office",
+                paperSize: .a4,
+                colorMode: .color,
+                copies: 4,
+                duplex: .oneSided,
+                layout: PrintLayoutOptions(
+                    orientation: .landscape,
+                    scaleMode: .custom,
+                    scalePercent: 75,
+                    margin: .narrow,
+                    alignment: .topRight,
+                    offsetX: 0.15,
+                    offsetY: -0.2,
+                    textFontSize: .large
+                )
+            )
+            let saved = edited.persistedPreferences
+            try assertEqual(saved.copies, 1)
+            try assertEqual(saved.layout.orientation, .landscape)
+            try assertEqual(saved.layout.scaleMode, .custom)
+            try assertEqual(saved.layout.scalePercent, 75)
+            try assertEqual(saved.layout.margin, .narrow)
+            try assertEqual(saved.layout.alignment, .topRight)
+            try assertEqual(saved.layout.textFontSize, .large)
+            try assertEqual(saved.layout.offsetX, 0)
+            try assertEqual(saved.layout.offsetY, 0)
+
+            // 4. PDF 直通与合成判定
+            let defaultOpts = PrintOptions()
+            try assertTrue(!defaultOpts.needsPDFSynthesis(for: .directCUPS(fitToPage: false), hasCustomPageSelection: false))
+            try assertTrue(defaultOpts.needsPDFSynthesis(for: .directCUPS(fitToPage: false), hasCustomPageSelection: true))
+            try assertTrue(PrintOptions(paperSize: .photo4x6).needsPDFSynthesis(for: .directCUPS(fitToPage: false), hasCustomPageSelection: false))
+            try assertTrue(edited.needsPDFSynthesis(for: .directCUPS(fitToPage: false), hasCustomPageSelection: false))
+            try assertTrue(defaultOpts.needsPDFSynthesis(for: .directCUPS(fitToPage: true), hasCustomPageSelection: false))
+            try assertTrue(defaultOpts.needsPDFSynthesis(for: .convertImageToPNG, hasCustomPageSelection: false))
+            try assertTrue(defaultOpts.needsPDFSynthesis(for: .renderTextToPDF, hasCustomPageSelection: false))
+            try assertTrue(!edited.needsPDFSynthesis(for: .defaultApp, hasCustomPageSelection: true))
         }
     }
 }

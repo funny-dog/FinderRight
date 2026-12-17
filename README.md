@@ -37,7 +37,7 @@
 - 📁 **移动到 / 复制到** —— 一键将选中项送到常用目录，支持按最近使用排序。
 - 🛠 **开发者工具** —— 集成复制哈希、符号链接、项目相对路径、目录树、文件比较、本地 Git 状态和自定义命令，可单独开关与排序。
 - 🖼️ **图片快速转换 / 缩放** —— 选中图片时可批量转换格式（PNG / JPEG / HEIC）或按常用尺寸等比缩放，并支持撤销。
-- 🖨️ **右键打印** —— 选中文件且本机存在可用打印机时自动出现（默认快捷键 ⌘P），支持在「默认应用直接打印」与「打印设置弹窗（按打印机型号动态适配纸张大小、色彩、份数与双面）」之间切换，也支持在快速搜索动作菜单中调用。
+- 🖨️ **右键打印** —— 选中文件且本机存在可用打印机时自动出现（默认快捷键 ⌘P），支持在「默认应用直接打印」与「打印设置弹窗（支持实时预览、方向、缩放、页边距、九宫格与拖拽定位、页码范围、纸张、色彩、份数与双面）」之间切换，也支持在快速搜索动作菜单中调用。
 - ✏️ **批量重命名** —— 多选后按查找替换、前后缀、序号、日期或大小写批量改名，预览提供字符级增删差异高亮并可展开核对完整长文件名，确认后执行并支持撤销。
 - 📦 **压缩 / 解压** —— 快速打包含 UTF-8 文件名的 ZIP 压缩包，或直接解压常见归档文件。
 - 👀 **扩展空格预览** —— 增强系统快速查看，按空格即可预览文件夹、压缩包、源码配置和渲染后的 Markdown。
@@ -258,7 +258,7 @@ bash scripts/build.sh          # 产出 .app 与 DMG / ZIP
 - 📁 **Move To / Copy To** — Send selected items to favorite folders in one click with optional recent-first sorting.
 - 🛠 **Developer Tools** — Copy hashes, create symlinks, copy relative paths or directory trees, compare files, manage local Git status, and run custom commands, each toggleable and reorderable.
 - 🖼️ **Image Convert / Scale** — Batch convert selected images (PNG / JPEG / HEIC) or resize them proportionally to preset dimensions, with undo support.
-- 🖨️ **Right-Click Print** — Shown automatically when files are selected and a local printer is available (default shortcut ⌘P). Choose between direct default-app printing or FinderRight’s print dialog (adapting paper size, color, and duplex options to the selected printer), also available from Quick Search actions.
+- 🖨️ **Right-Click Print** — Shown automatically when files are selected and a local printer is available (default shortcut ⌘P). Choose between direct default-app printing or FinderRight’s print dialog (with live preview, orientation, scale, margins, 9-grid or drag positioning, page range, plus printer-aware paper size, color, and duplex options), also available from Quick Search actions.
 - ✏️ **Batch Rename** — Rename multiple selected items by find & replace, prefix/suffix, numbering, date, or letter case, with character-level diff highlights in preview, expandable full names, and undo.
 - 📦 **Compress / Extract** — Create UTF-8 ZIP archives or extract common archive formats directly from the menu.
 - 👀 **Extended Quick Look Previews** — Enhance Space-bar Quick Look to inspect folders, archives, source/config files, and rendered Markdown.

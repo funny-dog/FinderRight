@@ -141,6 +141,475 @@ public enum PrintDuplexMode: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+/// 打印纸张方向
+public enum PrintOrientation: String, Codable, CaseIterable, Identifiable {
+    case auto = "auto"
+    case portrait = "portrait"
+    case landscape = "landscape"
+
+    public var id: String { rawValue }
+
+    public var titleKey: String {
+        switch self {
+        case .auto: return "自动"
+        case .portrait: return "纵向"
+        case .landscape: return "横向"
+        }
+    }
+}
+
+/// 内容缩放方式
+public enum PrintScaleMode: String, Codable, CaseIterable, Identifiable {
+    case fit = "fit"
+    case fill = "fill"
+    case custom = "custom"
+
+    public var id: String { rawValue }
+
+    public var titleKey: String {
+        switch self {
+        case .fit: return "适应"
+        case .fill: return "填满"
+        case .custom: return "自定义"
+        }
+    }
+}
+
+/// 页边距预设
+public enum PrintMarginPreset: String, Codable, CaseIterable, Identifiable {
+    case auto = "auto"
+    case none = "none"
+    case narrow = "narrow"
+    case standard = "standard"
+    case wide = "wide"
+
+    public var id: String { rawValue }
+
+    public var titleKey: String {
+        switch self {
+        case .auto: return "默认"
+        case .none: return "无边距"
+        case .narrow: return "窄"
+        case .standard: return "标准"
+        case .wide: return "宽"
+        }
+    }
+
+    /// 实际页边距（点，72 pt = 1 inch）。`.auto` 对 PDF/图片不额外缩边，对纯文本保留 36 pt 标准留白。
+    public func effectivePoints(isText: Bool) -> CGFloat {
+        switch self {
+        case .auto: return isText ? 36 : 0
+        case .none: return 0
+        case .narrow: return 18
+        case .standard: return 36
+        case .wide: return 54
+        }
+    }
+}
+
+/// 内容在纸张上的九宫格对齐位置（行优先排列，便于直接映射到 3×3 网格）
+public enum PrintAlignment: String, Codable, CaseIterable, Identifiable {
+    case topLeft = "top-left"
+    case topCenter = "top-center"
+    case topRight = "top-right"
+    case middleLeft = "middle-left"
+    case center = "center"
+    case middleRight = "middle-right"
+    case bottomLeft = "bottom-left"
+    case bottomCenter = "bottom-center"
+    case bottomRight = "bottom-right"
+
+    public var id: String { rawValue }
+
+    public var horizontalFactor: CGFloat {
+        switch self {
+        case .topLeft, .middleLeft, .bottomLeft: return 0
+        case .topCenter, .center, .bottomCenter: return 0.5
+        case .topRight, .middleRight, .bottomRight: return 1
+        }
+    }
+
+    /// 顶原点坐标系下的纵向系数（0 为顶部，1 为底部，与屏幕预览一致）
+    public var verticalFactor: CGFloat {
+        switch self {
+        case .topLeft, .topCenter, .topRight: return 0
+        case .middleLeft, .center, .middleRight: return 0.5
+        case .bottomLeft, .bottomCenter, .bottomRight: return 1
+        }
+    }
+
+    public var titleKey: String {
+        switch self {
+        case .topLeft: return "左上"
+        case .topCenter: return "中上"
+        case .topRight: return "右上"
+        case .middleLeft: return "左中"
+        case .center: return "居中"
+        case .middleRight: return "右中"
+        case .bottomLeft: return "左下"
+        case .bottomCenter: return "中下"
+        case .bottomRight: return "右下"
+        }
+    }
+}
+
+/// 纯文本打印字号（常用离散档位，直接标明具体磅值）
+public enum PrintTextFontSize: String, Codable, CaseIterable, Identifiable {
+    case compact = "compact"
+    case small = "small"
+    case medium = "medium"
+    case large = "large"
+    case extraLarge = "extra-large"
+
+    public var id: String { rawValue }
+
+    public var titleKey: String {
+        switch self {
+        case .compact: return "紧凑 (8 pt)"
+        case .small: return "小 (9 pt)"
+        case .medium: return "标准 (10.5 pt)"
+        case .large: return "大 (12 pt)"
+        case .extraLarge: return "特大 (14 pt)"
+        }
+    }
+
+    public var points: CGFloat {
+        switch self {
+        case .compact: return 8.0
+        case .small: return 9.0
+        case .medium: return 10.5
+        case .large: return 12.0
+        case .extraLarge: return 14.0
+        }
+    }
+}
+
+/// 多页文档打印页码范围模式
+public enum PrintPageRangeMode: String, Codable, CaseIterable, Identifiable {
+    case all = "all"
+    case current = "current"
+    case custom = "custom"
+
+    public var id: String { rawValue }
+
+    public var titleKey: String {
+        switch self {
+        case .all: return "全部"
+        case .current: return "当前页"
+        case .custom: return "自定义"
+        }
+    }
+}
+
+/// 自定义页码范围解析错误
+public enum PrintPageRangeError: Error, Equatable {
+    case empty
+    case invalidSyntax
+    case reversedRange
+    case outOfRange(maxPage: Int)
+}
+
+/// 解析类似 `1-3, 5, 7-9` 的 1-based 页码范围表达式
+public enum PrintPageRangeParser {
+    public static func parse(_ raw: String, totalPages: Int) -> Result<[Int], PrintPageRangeError> {
+        guard totalPages > 0 else {
+            return .failure(.outOfRange(maxPage: 0))
+        }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return .failure(.empty)
+        }
+
+        // 先按中英文逗号/顿号/分号分段，兼容 "1 - 3, 5" 及 "1 3 5"
+        let separators = CharacterSet(charactersIn: ",，、;；")
+        let rawSegments = trimmed.components(separatedBy: separators)
+        var tokens: [String] = []
+        for segment in rawSegments {
+            let piece = segment.trimmingCharacters(in: .whitespacesAndNewlines)
+            if piece.isEmpty {
+                return .failure(.invalidSyntax)
+            }
+            if piece.contains(where: { $0 == "-" || $0 == "–" || $0 == "—" || $0 == "~" }) {
+                tokens.append(piece)
+            } else {
+                let sub = piece.split(whereSeparator: \.isWhitespace).map(String.init)
+                tokens.append(contentsOf: sub)
+            }
+        }
+
+        var pageSet = Set<Int>()
+        for token in tokens {
+            let normalizedDash = token
+                .replacingOccurrences(of: "–", with: "-")
+                .replacingOccurrences(of: "—", with: "-")
+                .replacingOccurrences(of: "~", with: "-")
+            let parts = normalizedDash.split(separator: "-", omittingEmptySubsequences: false)
+            if parts.count == 1 {
+                guard let page = Int(parts[0].trimmingCharacters(in: .whitespaces)), page >= 1 else {
+                    return .failure(.invalidSyntax)
+                }
+                guard page <= totalPages else {
+                    return .failure(.outOfRange(maxPage: totalPages))
+                }
+                pageSet.insert(page)
+            } else if parts.count == 2 {
+                let lhsStr = parts[0].trimmingCharacters(in: .whitespaces)
+                let rhsStr = parts[1].trimmingCharacters(in: .whitespaces)
+                guard !lhsStr.isEmpty, !rhsStr.isEmpty,
+                      let start = Int(lhsStr), let end = Int(rhsStr),
+                      start >= 1, end >= 1 else {
+                    return .failure(.invalidSyntax)
+                }
+                guard start <= end else {
+                    return .failure(.reversedRange)
+                }
+                guard end <= totalPages else {
+                    return .failure(.outOfRange(maxPage: totalPages))
+                }
+                for page in start...end {
+                    pageSet.insert(page)
+                }
+            } else {
+                return .failure(.invalidSyntax)
+            }
+        }
+
+        guard !pageSet.isEmpty else {
+            return .failure(.empty)
+        }
+        return .success(pageSet.sorted())
+    }
+}
+
+/// 打印排版控制参数（方向、缩放、边距、九宫格对齐、画布拖拽微调与纯文本字号）
+public struct PrintLayoutOptions: Codable, Equatable {
+    public static let minScalePercent: Double = 20
+    public static let maxScalePercent: Double = 200
+    public static let minNormalizedOffset: Double = -1.0
+    public static let maxNormalizedOffset: Double = 1.0
+
+    public var orientation: PrintOrientation
+    public var scaleMode: PrintScaleMode
+    /// 自定义缩放百分比（以「适应页面」为 100% 基准，范围 20...200）
+    public var scalePercent: Double
+    public var margin: PrintMarginPreset
+    public var alignment: PrintAlignment
+    /// 相对纸张宽度的归一化水平偏移（向右为正，范围 -1...1）
+    public var offsetX: Double
+    /// 相对纸张高度的归一化垂直偏移（向下为正，范围 -1...1）
+    public var offsetY: Double
+    public var textFontSize: PrintTextFontSize
+
+    public init(
+        orientation: PrintOrientation = .auto,
+        scaleMode: PrintScaleMode = .fit,
+        scalePercent: Double = 100,
+        margin: PrintMarginPreset = .auto,
+        alignment: PrintAlignment = .center,
+        offsetX: Double = 0,
+        offsetY: Double = 0,
+        textFontSize: PrintTextFontSize = .medium
+    ) {
+        self.orientation = orientation
+        self.scaleMode = scaleMode
+        self.scalePercent = scalePercent
+        self.margin = margin
+        self.alignment = alignment
+        self.offsetX = offsetX
+        self.offsetY = offsetY
+        self.textFontSize = textFontSize
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case orientation, scaleMode, scalePercent, margin, alignment, offsetX, offsetY, textFontSize
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.orientation = try c.decodeIfPresent(PrintOrientation.self, forKey: .orientation) ?? .auto
+        self.scaleMode = try c.decodeIfPresent(PrintScaleMode.self, forKey: .scaleMode) ?? .fit
+        self.scalePercent = try c.decodeIfPresent(Double.self, forKey: .scalePercent) ?? 100
+        self.margin = try c.decodeIfPresent(PrintMarginPreset.self, forKey: .margin) ?? .auto
+        self.alignment = try c.decodeIfPresent(PrintAlignment.self, forKey: .alignment) ?? .center
+        self.offsetX = try c.decodeIfPresent(Double.self, forKey: .offsetX) ?? 0
+        self.offsetY = try c.decodeIfPresent(Double.self, forKey: .offsetY) ?? 0
+        self.textFontSize = try c.decodeIfPresent(PrintTextFontSize.self, forKey: .textFontSize) ?? .medium
+    }
+
+    public var normalizedScalePercent: Double {
+        let clamped = min(max(scalePercent.isFinite ? scalePercent : 100, Self.minScalePercent), Self.maxScalePercent)
+        return (clamped * 10).rounded() / 10
+    }
+
+    public var normalizedOffsetX: Double {
+        let v = offsetX.isFinite ? min(max(offsetX, Self.minNormalizedOffset), Self.maxNormalizedOffset) : 0
+        return abs(v) < 0.0005 ? 0 : v
+    }
+
+    public var normalizedOffsetY: Double {
+        let v = offsetY.isFinite ? min(max(offsetY, Self.minNormalizedOffset), Self.maxNormalizedOffset) : 0
+        return abs(v) < 0.0005 ? 0 : v
+    }
+
+    public var hasManualOffset: Bool {
+        normalizedOffsetX != 0 || normalizedOffsetY != 0
+    }
+
+    /// 是否处于未修改排版状态（原生 PDF 在此状态下可直接直通 `lpr`）
+    public var isDefaultVisualLayout: Bool {
+        orientation == .auto
+            && scaleMode == .fit
+            && margin == .auto
+            && alignment == .center
+            && !hasManualOffset
+    }
+
+    /// 持久化用户偏好时复位单次拖拽偏移，避免下次打印其他文件时意外跑偏
+    public var persistedPreferences: PrintLayoutOptions {
+        PrintLayoutOptions(
+            orientation: orientation,
+            scaleMode: scaleMode,
+            scalePercent: normalizedScalePercent,
+            margin: margin,
+            alignment: alignment,
+            offsetX: 0,
+            offsetY: 0,
+            textFontSize: textFontSize
+        )
+    }
+}
+
+/// 预览画布与 PDF 合成共用的单一排版几何结果，保证所见即所得
+public struct PrintLayoutGeometry: Equatable {
+    public let pageSize: CGSize
+    public let resolvedOrientation: PrintOrientation
+    public let marginPoints: CGFloat
+    public let contentBoundsTopOrigin: CGRect
+    public let contentBoundsBottomOrigin: CGRect
+    public let drawRectTopOrigin: CGRect
+    public let drawRectBottomOrigin: CGRect
+    public let clipRectTopOrigin: CGRect
+    public let clipRectBottomOrigin: CGRect
+    public let effectiveScalePercent: Double
+
+    /// 计算最终纸张尺寸、可打印内容框、内容绘制框及裁切框（同时输出顶原点与底原点坐标）
+    public static func compute(
+        paperSize: PrintPaperSize,
+        contentSize: CGSize,
+        layout: PrintLayoutOptions,
+        isText: Bool = false
+    ) -> PrintLayoutGeometry {
+        let portraitSize = paperSize.pdfPageSize
+        let resolvedOrientation: PrintOrientation
+        switch layout.orientation {
+        case .portrait:
+            resolvedOrientation = .portrait
+        case .landscape:
+            resolvedOrientation = .landscape
+        case .auto:
+            if !isText && contentSize.width > 0 && contentSize.height > 0
+                && contentSize.width > contentSize.height * 1.02 {
+                resolvedOrientation = .landscape
+            } else {
+                resolvedOrientation = .portrait
+            }
+        }
+
+        let pageSize = resolvedOrientation == .landscape
+            ? CGSize(width: portraitSize.height, height: portraitSize.width)
+            : portraitSize
+
+        let rawMargin = layout.margin.effectivePoints(isText: isText)
+        let maxAllowedMargin = min(pageSize.width, pageSize.height) * 0.4
+        let marginPoints = min(max(rawMargin, 0), maxAllowedMargin)
+
+        let contentBoundsTop = CGRect(
+            x: marginPoints,
+            y: marginPoints,
+            width: max(pageSize.width - marginPoints * 2, 1),
+            height: max(pageSize.height - marginPoints * 2, 1)
+        )
+        let contentBoundsBottom = flipY(contentBoundsTop, pageHeight: pageSize.height)
+
+        let safeContent = (contentSize.width > 0 && contentSize.height > 0)
+            ? contentSize
+            : contentBoundsTop.size
+
+        let fitScale = min(contentBoundsTop.width / safeContent.width, contentBoundsTop.height / safeContent.height)
+        let fillScale = max(contentBoundsTop.width / safeContent.width, contentBoundsTop.height / safeContent.height)
+
+        let actualScale: CGFloat
+        let effectiveScalePercent: Double
+        if isText {
+            actualScale = fitScale
+            effectiveScalePercent = 100
+        } else {
+            switch layout.scaleMode {
+            case .fit:
+                actualScale = fitScale
+                effectiveScalePercent = 100
+            case .fill:
+                actualScale = fillScale
+                effectiveScalePercent = fitScale > 0 ? Double((fillScale / fitScale) * 100) : 100
+            case .custom:
+                let pct = layout.normalizedScalePercent
+                actualScale = fitScale * CGFloat(pct / 100.0)
+                effectiveScalePercent = pct
+            }
+        }
+
+        let drawSize = CGSize(width: safeContent.width * actualScale, height: safeContent.height * actualScale)
+        let baseX = contentBoundsTop.minX + (contentBoundsTop.width - drawSize.width) * (isText ? 0.5 : layout.alignment.horizontalFactor)
+        let baseY = contentBoundsTop.minY + (contentBoundsTop.height - drawSize.height) * (isText ? 0.5 : layout.alignment.verticalFactor)
+
+        let offsetDX = isText ? 0 : CGFloat(layout.normalizedOffsetX) * pageSize.width
+        let offsetDY = isText ? 0 : CGFloat(layout.normalizedOffsetY) * pageSize.height
+
+        let drawTop = CGRect(
+            x: baseX + offsetDX,
+            y: baseY + offsetDY,
+            width: drawSize.width,
+            height: drawSize.height
+        )
+        let drawBottom = flipY(drawTop, pageHeight: pageSize.height)
+
+        let pageBounds = CGRect(origin: .zero, size: pageSize)
+        let clipToContentBounds = !isText && marginPoints > 0 && !layout.hasManualOffset && layout.scaleMode == .fill
+        let clipTop = clipToContentBounds ? contentBoundsTop : pageBounds
+        let clipBottom = clipToContentBounds ? contentBoundsBottom : pageBounds
+
+        return PrintLayoutGeometry(
+            pageSize: pageSize,
+            resolvedOrientation: resolvedOrientation,
+            marginPoints: marginPoints,
+            contentBoundsTopOrigin: contentBoundsTop,
+            contentBoundsBottomOrigin: contentBoundsBottom,
+            drawRectTopOrigin: drawTop,
+            drawRectBottomOrigin: drawBottom,
+            clipRectTopOrigin: clipTop,
+            clipRectBottomOrigin: clipBottom,
+            effectiveScalePercent: effectiveScalePercent
+        )
+    }
+
+    /// 拖拽接近水平/垂直零偏移时执行轻吸附，便于手动摆回居中
+    public static func snapNormalizedOffset(
+        rawX: Double,
+        rawY: Double,
+        threshold: Double = 0.015
+    ) -> (x: Double, y: Double, snappedX: Bool, snappedY: Bool) {
+        let clampedX = min(max(rawX.isFinite ? rawX : 0, PrintLayoutOptions.minNormalizedOffset), PrintLayoutOptions.maxNormalizedOffset)
+        let clampedY = min(max(rawY.isFinite ? rawY : 0, PrintLayoutOptions.minNormalizedOffset), PrintLayoutOptions.maxNormalizedOffset)
+        let snapX = abs(clampedX) <= threshold
+        let snapY = abs(clampedY) <= threshold
+        return (snapX ? 0 : clampedX, snapY ? 0 : clampedY, snapX, snapY)
+    }
+
+    private static func flipY(_ rect: CGRect, pageHeight: CGFloat) -> CGRect {
+        CGRect(x: rect.minX, y: pageHeight - rect.maxY, width: rect.width, height: rect.height)
+    }
+}
+
 /// 单台打印机的实际硬件/驱动能力（从 `lpoptions -p <id> -l` 解析）
 public struct PrinterCapabilities: Equatable {
     /// 是否成功探测到该打印机的 PPD/IPP 选项
@@ -341,33 +810,73 @@ public struct PrintOptions: Codable, Equatable {
     public var colorMode: PrintColorMode
     public var copies: Int
     public var duplex: PrintDuplexMode
+    public var layout: PrintLayoutOptions
 
     public init(
         printerID: String? = nil,
         paperSize: PrintPaperSize = .auto,
         colorMode: PrintColorMode = .color,
         copies: Int = 1,
-        duplex: PrintDuplexMode = .oneSided
+        duplex: PrintDuplexMode = .oneSided,
+        layout: PrintLayoutOptions = PrintLayoutOptions()
     ) {
         self.printerID = printerID
         self.paperSize = paperSize
         self.colorMode = colorMode
         self.copies = copies
         self.duplex = duplex
+        self.layout = layout
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case printerID, paperSize, colorMode, copies, duplex, layout
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.printerID = try c.decodeIfPresent(String.self, forKey: .printerID)
+        self.paperSize = try c.decodeIfPresent(PrintPaperSize.self, forKey: .paperSize) ?? .auto
+        self.colorMode = try c.decodeIfPresent(PrintColorMode.self, forKey: .colorMode) ?? .color
+        self.copies = try c.decodeIfPresent(Int.self, forKey: .copies) ?? 1
+        self.duplex = try c.decodeIfPresent(PrintDuplexMode.self, forKey: .duplex) ?? .oneSided
+        self.layout = try c.decodeIfPresent(PrintLayoutOptions.self, forKey: .layout) ?? PrintLayoutOptions()
     }
 
     public var normalizedCopies: Int {
         min(max(copies, Self.minCopies), Self.maxCopies)
     }
 
-    /// 保存为下次默认偏好时，份数复位为 1，避免误按上次多份配置重复打印
+    /// 实际用于预览与 PDF 合成的目标纸张（`.auto` 时回退到打印机默认纸张或 A4）
+    public func effectivePaperSize(capabilities: PrinterCapabilities?) -> PrintPaperSize {
+        if paperSize != .auto { return paperSize }
+        return capabilities?.defaultPaperSize ?? .a4
+    }
+
+    /// 判定在当前参数下该路由是否需要合成临时排版 PDF（原生 PDF 未指定跨纸张缩印、未改排版且未选页码范围时可直通）
+    public func needsPDFSynthesis(for route: PrintSupport.DeliveryRoute, hasCustomPageSelection: Bool = false) -> Bool {
+        switch route {
+        case .directCUPS(let fitToPage):
+            if fitToPage {
+                // 图片统一合成 PDF，保证纸张、方向、边距、缩放和拖拽偏移与预览 100% 一致
+                return true
+            }
+            return paperSize != .auto || !layout.isDefaultVisualLayout || hasCustomPageSelection
+        case .convertImageToPNG, .renderTextToPDF:
+            return true
+        case .defaultApp:
+            return false
+        }
+    }
+
+    /// 保存为下次默认偏好时，份数复位为 1、拖拽偏移归零，避免误按上次临时设置重复打印
     public var persistedPreferences: PrintOptions {
         PrintOptions(
             printerID: printerID,
             paperSize: paperSize,
             colorMode: colorMode,
             copies: 1,
-            duplex: duplex
+            duplex: duplex,
+            layout: layout.persistedPreferences
         )
     }
 
@@ -388,11 +897,14 @@ public struct PrintOptions: Codable, Equatable {
         return result
     }
 
-    /// 构造传给 `/usr/bin/lpr` 的安全参数列表（`--` 隔离文件名，防 `-` 开头文件名触发选项注入）
+    /// 构造传给 macOS CUPS `/usr/bin/lpr` 的安全参数列表。
+    /// 注意：CUPS `lpr` 不支持 `--` 选项结束符，会对 `--` 报「未知选项“-”」；
+    /// 改为将 `-` 开头的相对路径补前缀 `./` 以避免选项注入，绝对路径（`/` 开头）直接安全传入。
     public func lprArguments(
         for filePath: String,
         fitToPage: Bool,
-        capabilities: PrinterCapabilities? = nil
+        capabilities: PrinterCapabilities? = nil,
+        jobTitle: String? = nil
     ) -> [String] {
         var args: [String] = []
         if let printerID, !printerID.isEmpty {
@@ -401,6 +913,9 @@ public struct PrintOptions: Codable, Equatable {
         let count = normalizedCopies
         if count > 1 {
             args += ["-#", "\(count)"]
+        }
+        if let jobTitle, !jobTitle.isEmpty {
+            args += ["-T", jobTitle]
         }
 
         if paperSize != .auto {
@@ -436,7 +951,8 @@ public struct PrintOptions: Codable, Equatable {
         if fitToPage {
             args += ["-o", "fit-to-page"]
         }
-        args += ["--", filePath]
+        let safePath = filePath.hasPrefix("-") ? "./\(filePath)" : filePath
+        args.append(safePath)
         return args
     }
 }

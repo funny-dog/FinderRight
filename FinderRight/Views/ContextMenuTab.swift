@@ -287,7 +287,7 @@ struct ContextMenuTab: View {
         case .system:
             return LocalizedStringKey("交由对应默认应用直接打印（等同 ⌘P）")
         case .dialog:
-            return LocalizedStringKey("先弹出窗口设置打印机、纸张大小、色彩、份数与双面")
+            return LocalizedStringKey("先弹出预览窗口，支持调整纸张、方向、缩放、位置、色彩、份数与双面")
         }
     }
 

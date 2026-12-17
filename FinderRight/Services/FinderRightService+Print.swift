@@ -3,6 +3,7 @@ import AppKit
 import CoreGraphics
 import CoreText
 import ImageIO
+import PDFKit
 import UniformTypeIdentifiers
 import FinderRightKit
 
@@ -12,26 +13,110 @@ private enum PrintPreparationError: Error {
     case binaryFallback
 }
 
-/// 为 CUPS `lpr` 准备临时渲染文件（HEIC/WebP 转 PNG、纯文本转多页 UTF-8 PDF）。
+/// 为 CUPS `lpr` 准备统一排版的临时 PDF（图片、重排 PDF、纯文本均与预览共享 `PrintLayoutGeometry`）。
 enum PrintDocumentPreparer {
 
-    /// 用 ImageIO 把 HEIC / WebP / BMP 等图片按 EXIF 方向归一化为临时 PNG（含 40M 像素保护）。
-    static func convertImageToTemporaryPNG(sourceURL: URL, in scratchDir: URL) throws -> URL {
-        guard let source = CGImageSourceCreateWithURL(
-            sourceURL as CFURL,
-            [kCGImageSourceShouldCache: false] as CFDictionary
-        ) else {
-            throw NSError(domain: "com.finderright.print", code: 1,
-                          userInfo: [NSLocalizedDescriptionKey: L("无法读取图片内容")])
+    /// 按与预览一致的几何排版将图片合成单页 PDF（自动处理 EXIF 方向与 40M 像素保护）。
+    static func renderImageToTemporaryPDF(
+        sourceURL: URL,
+        paperSize: PrintPaperSize,
+        layout: PrintLayoutOptions,
+        in scratchDir: URL
+    ) throws -> URL {
+        let cgImage = try PrintPreviewRenderer.loadPrintableCGImage(from: sourceURL)
+        let contentSize = CGSize(width: cgImage.width, height: cgImage.height)
+        let geometry = PrintLayoutGeometry.compute(
+            paperSize: paperSize,
+            contentSize: contentSize,
+            layout: layout,
+            isText: false
+        )
+
+        let outputURL = scratchDir.appendingPathComponent("\(UUID().uuidString).pdf")
+        var mediaBox = CGRect(origin: .zero, size: geometry.pageSize)
+        guard let pdfContext = CGContext(outputURL as CFURL, mediaBox: &mediaBox, nil) else {
+            throw makePrintError(code: 4, message: L("无法创建临时打印 PDF"))
         }
-        let pngData = try ClipboardFileContent.normalizedPNG(from: source, allowMultiFrame: true).data
-        let outputURL = scratchDir.appendingPathComponent("\(UUID().uuidString).png")
-        try pngData.write(to: outputURL, options: .atomic)
+
+        pdfContext.beginPDFPage(nil)
+        pdfContext.saveGState()
+        pdfContext.setFillColor(NSColor.white.cgColor)
+        pdfContext.fill(mediaBox)
+        pdfContext.clip(to: geometry.clipRectBottomOrigin)
+        pdfContext.interpolationQuality = .high
+        pdfContext.draw(cgImage, in: geometry.drawRectBottomOrigin)
+        pdfContext.restoreGState()
+        pdfContext.endPDFPage()
+        pdfContext.closePDF()
         return outputURL
     }
 
-    /// 读取纯文本并按指定纸张尺寸渲染为支持中英文的临时多页 PDF，避免 `lpr` 直接打印中文纯文本乱码。
-    static func renderTextToTemporaryPDF(sourceURL: URL, pageSize: CGSize, in scratchDir: URL) throws -> URL {
+    /// 按页码筛选与排版几何将 PDF 重新合成为目标纸张尺寸的临时 PDF（保留矢量清晰度）。
+    static func renderPDFToTemporaryPDF(
+        sourceURL: URL,
+        paperSize: PrintPaperSize,
+        layout: PrintLayoutOptions,
+        selectedPages: [Int]?,
+        in scratchDir: URL
+    ) throws -> URL {
+        guard let document = PDFDocument(url: sourceURL), document.pageCount > 0 else {
+            throw makePrintError(code: 7, message: L("无法读取 PDF 内容"))
+        }
+        guard !document.isLocked else {
+            throw makePrintError(code: 8, message: L("该 PDF 受密码保护，请先解锁或改用默认应用打印"))
+        }
+
+        let pageNumbers: [Int]
+        if let selectedPages {
+            pageNumbers = selectedPages.filter { $0 >= 1 && $0 <= document.pageCount }
+            guard !pageNumbers.isEmpty else {
+                throw makePrintError(code: 6, message: L("所选页码超出文档总页数"))
+            }
+        } else {
+            pageNumbers = Array(1...document.pageCount)
+        }
+
+        let outputURL = scratchDir.appendingPathComponent("\(UUID().uuidString).pdf")
+        var defaultBox = CGRect(origin: .zero, size: paperSize.pdfPageSize)
+        guard let pdfContext = CGContext(outputURL as CFURL, mediaBox: &defaultBox, nil) else {
+            throw makePrintError(code: 4, message: L("无法创建临时打印 PDF"))
+        }
+
+        for pageNumber in pageNumbers {
+            guard let page = document.page(at: pageNumber - 1) else { continue }
+            let visualSize = PrintPreviewRenderer.visualSize(of: page)
+            let geometry = PrintLayoutGeometry.compute(
+                paperSize: paperSize,
+                contentSize: visualSize,
+                layout: layout,
+                isText: false
+            )
+            var pageBox = CGRect(origin: .zero, size: geometry.pageSize)
+            let pageInfo: [CFString: Any] = [
+                kCGPDFContextMediaBox: Data(bytes: &pageBox, count: MemoryLayout<CGRect>.size)
+            ]
+            pdfContext.beginPDFPage(pageInfo as CFDictionary)
+            pdfContext.saveGState()
+            pdfContext.setFillColor(NSColor.white.cgColor)
+            pdfContext.fill(pageBox)
+            pdfContext.clip(to: geometry.clipRectBottomOrigin)
+            PrintPreviewRenderer.drawPDFPage(page, into: pdfContext, targetRect: geometry.drawRectBottomOrigin)
+            pdfContext.restoreGState()
+            pdfContext.endPDFPage()
+        }
+
+        pdfContext.closePDF()
+        return outputURL
+    }
+
+    /// 读取纯文本并按指定纸张、方向、边距与字号渲染为支持中英文的临时多页 PDF。
+    static func renderTextToTemporaryPDF(
+        sourceURL: URL,
+        paperSize: PrintPaperSize,
+        layout: PrintLayoutOptions,
+        selectedPages: [Int]?,
+        in scratchDir: URL
+    ) throws -> URL {
         let text: String
         switch FileContentReader.readText(from: sourceURL, maxBytes: PrintSupport.maxTextRenderBytes) {
         case .success(let content):
@@ -39,58 +124,12 @@ enum PrintDocumentPreparer {
         case .binaryFile:
             throw PrintPreparationError.binaryFallback
         case .notRegularFile, .fileTooLarge, .readFailed:
-            throw NSError(domain: "com.finderright.print", code: 5,
-                          userInfo: [NSLocalizedDescriptionKey: L("无法读取文本内容")])
+            throw makePrintError(code: 5, message: L("无法读取文本内容"))
         }
 
         let outputURL = scratchDir.appendingPathComponent("\(UUID().uuidString).pdf")
-        var mediaBox = CGRect(origin: .zero, size: pageSize)
-        guard let pdfContext = CGContext(outputURL as CFURL, mediaBox: &mediaBox, nil) else {
-            throw NSError(domain: "com.finderright.print", code: 4,
-                          userInfo: [NSLocalizedDescriptionKey: L("无法创建临时打印 PDF")])
-        }
-
-        let margin: CGFloat = 44
-        let contentRect = mediaBox.insetBy(dx: margin, dy: margin)
-        let paragraphStyle = NSMutableParagraphStyle()
-        paragraphStyle.lineBreakMode = .byWordWrapping
-        paragraphStyle.lineSpacing = 3
-
-        let font = NSFont.monospacedSystemFont(ofSize: 10.5, weight: .regular)
-        let attributed = NSAttributedString(
-            string: text.isEmpty ? " " : text,
-            attributes: [
-                .font: font,
-                .foregroundColor: NSColor.black,
-                .paragraphStyle: paragraphStyle
-            ]
-        )
-
-        let framesetter = CTFramesetterCreateWithAttributedString(attributed)
-        let totalLength = attributed.length
-        var currentIndex = 0
-        var pageCount = 0
-        let maxPages = 500
-
-        while currentIndex < totalLength && pageCount < maxPages {
-            pdfContext.beginPDFPage(nil)
-            pdfContext.textMatrix = .identity
-
-            let path = CGPath(rect: contentRect, transform: nil)
-            let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: currentIndex, length: 0), path, nil)
-            CTFrameDraw(frame, pdfContext)
-
-            let visibleRange = CTFrameGetVisibleStringRange(frame)
-            pdfContext.endPDFPage()
-            pageCount += 1
-
-            if visibleRange.length <= 0 {
-                break
-            }
-            currentIndex += visibleRange.length
-        }
-
-        pdfContext.closePDF()
+        let paginator = PrintTextPaginator(text: text, paperSize: paperSize, layout: layout)
+        try paginator.writePDF(to: outputURL, selectedPages: selectedPages)
         return outputURL
     }
 }
@@ -179,6 +218,7 @@ extension FinderRightService {
         options: PrintOptions,
         capabilities: PrinterCapabilities? = nil,
         printerDisplayName: String?,
+        selectedPages: [Int]? = nil,
         savePreferences: Bool = true
     ) {
         if savePreferences {
@@ -190,7 +230,8 @@ extension FinderRightService {
                 urls: urls,
                 options: options,
                 capabilities: capabilities,
-                printerDisplayName: printerDisplayName
+                printerDisplayName: printerDisplayName,
+                selectedPages: urls.count == 1 ? selectedPages : nil
             )
         }) else {
             Self.reportExitInProgress()
@@ -202,13 +243,15 @@ extension FinderRightService {
         urls: [URL],
         options: PrintOptions,
         capabilities: PrinterCapabilities?,
-        printerDisplayName: String?
+        printerDisplayName: String?,
+        selectedPages: [Int]?
     ) {
         let scratchDir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
             .appendingPathComponent("finderright-print-\(UUID().uuidString)", isDirectory: true)
         try? FileManager.default.createDirectory(at: scratchDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: scratchDir) }
 
+        let effectivePaper = options.effectivePaperSize(capabilities: capabilities)
         var sentViaCUPS = 0
         var defaultAppURLs: [URL] = []
         var failures: [(name: String, reason: String)] = []
@@ -222,19 +265,37 @@ extension FinderRightService {
 
             let route = PrintSupport.deliveryRoute(for: url)
             switch route {
-            case .directCUPS(let fitToPage):
+            case .directCUPS(true), .convertImageToPNG:
                 do {
-                    try submitToLPR(fileURL: url, options: options, capabilities: capabilities, fitToPage: fitToPage)
+                    // 图片统一按预览几何合成为临时 PDF，避免不同打印机驱动对 scaling/position 行为不一
+                    let tempPDF = try PrintDocumentPreparer.renderImageToTemporaryPDF(
+                        sourceURL: url,
+                        paperSize: effectivePaper,
+                        layout: options.layout,
+                        in: scratchDir
+                    )
+                    defer { try? FileManager.default.removeItem(at: tempPDF) }
+                    try submitToLPR(fileURL: tempPDF, options: options, capabilities: capabilities, fitToPage: false, jobTitle: name)
                     sentViaCUPS += 1
                 } catch {
                     failures.append((name, error.localizedDescription))
                 }
 
-            case .convertImageToPNG:
+            case .directCUPS(false):
                 do {
-                    let tempPNG = try PrintDocumentPreparer.convertImageToTemporaryPNG(sourceURL: url, in: scratchDir)
-                    defer { try? FileManager.default.removeItem(at: tempPNG) }
-                    try submitToLPR(fileURL: tempPNG, options: options, capabilities: capabilities, fitToPage: true)
+                    if options.needsPDFSynthesis(for: route, hasCustomPageSelection: selectedPages != nil) {
+                        let tempPDF = try PrintDocumentPreparer.renderPDFToTemporaryPDF(
+                            sourceURL: url,
+                            paperSize: effectivePaper,
+                            layout: options.layout,
+                            selectedPages: selectedPages,
+                            in: scratchDir
+                        )
+                        defer { try? FileManager.default.removeItem(at: tempPDF) }
+                        try submitToLPR(fileURL: tempPDF, options: options, capabilities: capabilities, fitToPage: false, jobTitle: name)
+                    } else {
+                        try submitToLPR(fileURL: url, options: options, capabilities: capabilities, fitToPage: false, jobTitle: name)
+                    }
                     sentViaCUPS += 1
                 } catch {
                     failures.append((name, error.localizedDescription))
@@ -242,16 +303,15 @@ extension FinderRightService {
 
             case .renderTextToPDF:
                 do {
-                    let effectivePaper = options.paperSize == .auto
-                        ? (capabilities?.defaultPaperSize ?? .a4)
-                        : options.paperSize
                     let tempPDF = try PrintDocumentPreparer.renderTextToTemporaryPDF(
                         sourceURL: url,
-                        pageSize: effectivePaper.pdfPageSize,
+                        paperSize: effectivePaper,
+                        layout: options.layout,
+                        selectedPages: selectedPages,
                         in: scratchDir
                     )
                     defer { try? FileManager.default.removeItem(at: tempPDF) }
-                    try submitToLPR(fileURL: tempPDF, options: options, capabilities: capabilities, fitToPage: false)
+                    try submitToLPR(fileURL: tempPDF, options: options, capabilities: capabilities, fitToPage: false, jobTitle: name)
                     sentViaCUPS += 1
                 } catch PrintPreparationError.binaryFallback {
                     defaultAppURLs.append(url)
@@ -298,23 +358,22 @@ extension FinderRightService {
         fileURL: URL,
         options: PrintOptions,
         capabilities: PrinterCapabilities?,
-        fitToPage: Bool
+        fitToPage: Bool,
+        jobTitle: String? = nil
     ) throws {
-        let args = options.lprArguments(for: fileURL.path, fitToPage: fitToPage, capabilities: capabilities)
+        let args = options.lprArguments(for: fileURL.path, fitToPage: fitToPage, capabilities: capabilities, jobTitle: jobTitle)
         let result = try ProcessRunner.run(
             executableURL: URL(fileURLWithPath: "/usr/bin/lpr"),
             arguments: args,
             timeout: 30
         )
         if result.timedOut {
-            throw NSError(domain: "com.finderright.print", code: -1,
-                          userInfo: [NSLocalizedDescriptionKey: L("打印命令响应超时")])
+            throw makePrintError(code: -1, message: L("打印命令响应超时"))
         }
         guard result.status == 0 else {
             let detail = OperationRecord.summary(of: result.stderr)
                 ?? String(format: L("打印命令失败（退出码 %d）"), result.status)
-            throw NSError(domain: "com.finderright.print", code: Int(result.status),
-                          userInfo: [NSLocalizedDescriptionKey: detail])
+            throw makePrintError(code: Int(result.status), message: detail)
         }
     }
 
