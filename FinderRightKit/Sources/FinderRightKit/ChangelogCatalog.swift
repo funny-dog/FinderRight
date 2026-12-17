@@ -46,6 +46,21 @@ public enum ChangelogCatalog {
 
     public static let entries: [ChangelogRelease] = [
         ChangelogRelease(
+            version: "1.15.0",
+            date: "2026-12-17",
+            items: [
+                ChangelogEntry(type: .feature, textKey: "快速搜索全面升级：支持自定义索引目录、外置卷与排除规则，选中结果按空格直接预览或拖放到访达、浏览器与编辑器，按 ⌘K 或右键调用结果动作，输入 > 直接对当前访达目标执行动作"),
+                ChangelogEntry(type: .feature, textKey: "新增右键打印功能（默认快捷键 ⌘P，检测到可用打印机时自动显示），支持默认应用直接打印与双栏实时预览弹窗，可调整方向、缩放、页边距、九宫格与拖拽定位、页码范围、纯文本字号、纸张、色彩、份数与双面打印"),
+                ChangelogEntry(type: .feature, textKey: "新增「复制适应性链接」（默认关闭，快捷键 ⌃H），粘贴到 Obsidian、Apple 备忘录等笔记应用即可点击打开，文件移动或改名后仍保持有效"),
+                ChangelogEntry(type: .feature, textKey: "移动或复制到常用目录支持按项目显示批量传输进度，可中途取消后续项、查看明细并按批次安全撤销已完成项"),
+                ChangelogEntry(type: .improvement, textKey: "设置页面重构为「右键菜单」与「扩展功能」两页，支持分组搜索、拖动已开启项排序、按选中场景预览及全局键盘导航"),
+                ChangelogEntry(type: .improvement, textKey: "引导页与设置页打开权限设置时提供可拖拽的 FinderRight.app 引导卡并自动检测授权状态"),
+                ChangelogEntry(type: .improvement, textKey: "磁盘占用扫描支持大目录逐批增量显示；批量重命名预览提供字符级增删差异高亮并可展开核对完整文件名"),
+                ChangelogEntry(type: .improvement, textKey: "轻量剪贴板上限扩展至 100 条，展开视图支持关键词搜索过滤"),
+                ChangelogEntry(type: .fix, textKey: "修复打印纯文本判定与 lpr 选项兼容、加密 PDF 保护、权限引导窗释放及快速搜索与传输中的多处边界问题")
+            ]
+        ),
+        ChangelogRelease(
             version: "1.14.5",
             date: "2026-12-15",
             items: [

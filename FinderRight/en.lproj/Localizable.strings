@@ -1130,6 +1130,17 @@
 "正在粘贴，请完成后再清空剪切队列" = "Paste is in progress. Please wait until it finishes before clearing the cut queue.";
 "清空剪切队列失败：%@" = "Failed to clear cut queue: %@";
 
+/* v1.15.0 更新日志 */
+"快速搜索全面升级：支持自定义索引目录、外置卷与排除规则，选中结果按空格直接预览或拖放到访达、浏览器与编辑器，按 ⌘K 或右键调用结果动作，输入 > 直接对当前访达目标执行动作" = "Major Quick Search upgrade: customize indexed folders, external drives, and exclusions; press Space for Quick Look or drag results to Finder, browsers, and editors; press ⌘K or right-click for result actions, or type > to act on the current Finder target";
+"新增右键打印功能（默认快捷键 ⌘P，检测到可用打印机时自动显示），支持默认应用直接打印与双栏实时预览弹窗，可调整方向、缩放、页边距、九宫格与拖拽定位、页码范围、纯文本字号、纸张、色彩、份数与双面打印" = "Added Right-Click Print (default shortcut ⌘P, shown automatically when a printer is available) with direct default-app printing and a two-pane live preview dialog supporting orientation, scale, margins, 9-grid or drag positioning, page range, plain-text font size, paper size, color, copies, and duplex";
+"新增「复制适应性链接」（默认关闭，快捷键 ⌃H），粘贴到 Obsidian、Apple 备忘录等笔记应用即可点击打开，文件移动或改名后仍保持有效" = "Added Copy Adaptive Link (off by default, shortcut ⌃H) for Obsidian, Apple Notes, and other note apps so links keep working even after moving or renaming files";
+"移动或复制到常用目录支持按项目显示批量传输进度，可中途取消后续项、查看明细并按批次安全撤销已完成项" = "Move To / Copy To favorite folders now displays per-item batch transfer progress with options to cancel queued items, inspect details, and safely undo completed items by batch";
+"设置页面重构为「右键菜单」与「扩展功能」两页，支持分组搜索、拖动已开启项排序、按选中场景预览及全局键盘导航" = "Split Settings into Context Menu and Extras tabs with grouped search, drag reordering for enabled items, selection-context previews, and full keyboard navigation";
+"引导页与设置页打开权限设置时提供可拖拽的 FinderRight.app 引导卡并自动检测授权状态" = "Added a draggable FinderRight.app guide card with automatic permission detection when opening privacy settings from Onboarding or Settings";
+"磁盘占用扫描支持大目录逐批增量显示；批量重命名预览提供字符级增删差异高亮并可展开核对完整文件名" = "Disk Usage now streams large-folder scan results incrementally; Batch Rename preview highlights character-level diffs and lets you expand full long filenames";
+"轻量剪贴板上限扩展至 100 条，展开视图支持关键词搜索过滤" = "Increased Lightweight Clipboard capacity to 100 items and added keyword search filtering in the expanded view";
+"修复打印纯文本判定与 lpr 选项兼容、加密 PDF 保护、权限引导窗释放及快速搜索与传输中的多处边界问题" = "Fixed plain-text detection, lpr option compatibility, encrypted PDF protection, permission guide window cleanup, and edge cases in Quick Search and batch transfers";
+
 /* v1.14.5 更新日志 */
 "适配新版 macOS 27.3 系统权限界面：调整「完全磁盘访问」与「辅助功能」的跳转路径与引导步骤说明" = "Adapted to the redesigned macOS 27.3 privacy settings: updated deep links and step-by-step guidance for Full Disk Access and Accessibility";
 "固定 DMG 安装包窗口尺寸与图标居中排版，拖动安装更清晰" = "Fixed DMG installer window size and centered icon layout for cleaner drag-to-install";
