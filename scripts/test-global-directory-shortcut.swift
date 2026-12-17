@@ -407,6 +407,7 @@ struct GlobalDirectoryShortcutTests {
         waitUntil(timeout: 5) {
             liveService.currentLastEventId == mustScanEventId
                 && !liveService.search(query: "must-scan-added").isEmpty
+                && liveService.indexRevision > revisionBeforeNoOp
         }
         precondition(liveService.indexRevision > revisionBeforeNoOp, "真实新增文件后应递增 indexRevision")
 
