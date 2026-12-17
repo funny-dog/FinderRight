@@ -31,20 +31,20 @@
 - ✂️ **剪切 / 粘贴** —— 补齐 Finder 缺失的 ⌘X / ⌘V 剪切功能，粘贴时才移动文件，并支持查看和移除待剪切项。
 - 💻 **打开终端 / 编辑器** —— 在当前目录快速打开自定义终端或代码编辑器。
 - 📋 **复制路径 / 文件名 / 文件内容** —— 支持多种路径格式与可选扩展名，也能直接复制文件内容。
-- 🔗 **复制适应性链接**（默认关闭）—— 为选中的本地文件或文件夹创建适应性链接（默认快捷键 ⌃H），粘贴到 Obsidian、Apple 备忘录等笔记应用即可点击打开，文件移动或重命名后仍保持有效。
+- 🔗 **复制适应性链接** —— 为选中的本地文件或文件夹创建适应性链接（默认快捷键 ⌃H），粘贴到 Obsidian、Apple 备忘录等笔记应用即可点击打开，文件移动或重命名后仍保持有效。
 - 💾 **查看磁盘占用** —— 在右键菜单顶部实时显示文件或文件夹大小，点击可查看子项占用排行，大目录扫描时逐批即时展示已统计项与扫描中目录，并支持逐级进入子目录查看。
-- 🔍 **快速搜索** —— 默认按 ⇧⌘G 替代系统「前往文件夹」，支持本机文件名实时搜索、路径直达与 Tab 补全、固定窗口与全局唤起；可在设置中自定义索引目录（含工作区与外置磁盘，断开后保留配置并在重连时自动恢复）及按路径或目录名排除无需索引的文件夹；通过方向键或鼠标选中结果后按空格即可调用系统 Quick Look 预览（按 Esc 或空格关闭预览并保留查询），并可直接将搜索结果拖入访达、浏览器或编辑器；在浮窗开头输入 `>` 可对当前访达目标执行动作，对搜索结果按 ⌘K 或右键「更多动作…」也可进入动作列表，按 Esc 或空输入按 ⌫ 逐级返回（无辅助功能或未获访达目标时仍可使用全局动作，云盘选区视系统服务提供而定）。
-- 📁 **移动到 / 复制到** —— 一键将选中项送到常用目录，支持按最近使用排序；耗时批量传输自动展示按项目数更新的轻量进度面板，支持排队取消、在当前项完成后安全停止后续项目，并查看各项目结果与撤销本批已完成项。
-- 🛠 **开发者工具**（默认关闭）—— 集成复制哈希、符号链接、项目相对路径、目录树、文件比较、本地 Git 状态和自定义命令，可单独开关与排序。
+- 🔍 **快速搜索** —— 默认按 ⇧⌘G 替代系统「前往文件夹」，支持本机文件名实时搜索、路径直达与 Tab 补全、固定窗口与全局唤起。
+- 📁 **移动到 / 复制到** —— 一键将选中项送到常用目录，支持按最近使用排序。
+- 🛠 **开发者工具** —— 集成复制哈希、符号链接、项目相对路径、目录树、文件比较、本地 Git 状态和自定义命令，可单独开关与排序。
 - 🖼️ **图片快速转换 / 缩放** —— 选中图片时可批量转换格式（PNG / JPEG / HEIC）或按常用尺寸等比缩放，并支持撤销。
 - 🖨️ **右键打印** —— 选中文件且本机存在可用打印机时自动出现（默认快捷键 ⌘P），支持在「默认应用直接打印」与「打印设置弹窗（按打印机型号动态适配纸张大小、色彩、份数与双面）」之间切换，也支持在快速搜索动作菜单中调用。
-- ✏️ **批量重命名**（默认关闭）—— 多选后按查找替换、前后缀、序号、日期或大小写批量改名，预览提供字符级增删差异高亮并可展开核对完整长文件名，确认后执行并支持撤销。
-- 📦 **压缩 / 解压**（默认关闭）—— 快速打包含 UTF-8 文件名的 ZIP 压缩包，或直接解压常见归档文件。
+- ✏️ **批量重命名** —— 多选后按查找替换、前后缀、序号、日期或大小写批量改名，预览提供字符级增删差异高亮并可展开核对完整长文件名，确认后执行并支持撤销。
+- 📦 **压缩 / 解压** —— 快速打包含 UTF-8 文件名的 ZIP 压缩包，或直接解压常见归档文件。
 - 👀 **扩展空格预览** —— 增强系统快速查看，按空格即可预览文件夹、压缩包、源码配置和渲染后的 Markdown。
 - 👁 **切换隐藏文件** —— 一键显示或隐藏隐藏文件，即时生效无需重启 Finder。
 - ↩️ **撤销** —— 按 ⌘Z 即可撤销上一次移动、剪切、新建或压缩等操作。
 - 📋 **轻量剪贴板** —— 在本地记录近期复制的文本、图片与文件（最多 100 条），支持快捷键唤起、键盘上下选择、单条删除、分栏预览、展开后搜索过滤和拖放使用。
-- 📸 **快速截图**（默认关闭）—— 支持在系统原生截图面板与 FinderRight 瞬时快照之间切换，框选后支持颜色画笔标注与撤销，可直接或双击选区复制、或保存到常用目录。
+- 📸 **快速截图** —— 支持在系统原生截图面板与 FinderRight 瞬时快照之间切换，框选后支持颜色画笔标注与撤销，可直接或双击选区复制、或保存到常用目录。
 - 🕘 **操作历史** —— 按日期记录每次操作的结果与失败原因，支持搜索、筛选和在访达中定位。
 - ☁️ **云盘里也能用** —— 在 iCloud、Google Drive 等云盘目录中通过右键「服务」菜单使用各项操作。
 - 🪟 **简洁模式** —— 点击设置窗口右上角即可收拢为可拖动的紧凑小窗并记住状态，随时还原完整视图。
@@ -252,20 +252,20 @@ bash scripts/build.sh          # 产出 .app 与 DMG / ZIP
 - ✂️ **Cut / Paste** — Bring ⌘X / ⌘V cut-and-paste to Finder, moving files only on paste with a queue viewer to inspect or remove items.
 - 💻 **Open in Terminal / Editor** — Open the current location directly in your preferred terminal or code editor.
 - 📋 **Copy Path / File Name / File Content** — Copy paths in multiple formats, file names with or without extensions, or file contents directly.
-- 🔗 **Copy Adaptive Link** (off by default) — Create resilient local file or folder links (default shortcut ⌃H) for Obsidian, Apple Notes, and other note apps that stay valid even after moving or renaming.
+- 🔗 **Copy Adaptive Link** — Create resilient local file or folder links (default shortcut ⌃H) for Obsidian, Apple Notes, and other note apps that stay valid even after moving or renaming.
 - 💾 **Disk Usage** — View file or folder sizes right at the top of Finder’s right-click menu, with a drill-down breakdown that streams scanned items incrementally for large folders while showing pending subfolders.
-- 🔍 **Quick Search** — Replace Go to Folder (⇧⌘G by default) to search local files by name, jump to paths with Tab completion, pin the window, or invoke it globally. Customize indexed folders (including workspaces and external drives, keeping config across disconnects) and add custom path or folder-name exclusions in Settings. Select a result with arrow keys or the mouse and press Space for native Quick Look (press Space or Esc to close while keeping your query), or drag results directly into Finder, browsers, or editors. Type `>` at the start to run actions on the current Finder target, or press ⌘K / right-click "More Actions…" on any result; press Esc or Backspace on empty input to step back (global actions remain usable without Accessibility or a Finder target; cloud selection depends on macOS Services).
-- 📁 **Move To / Copy To** — Send selected items to favorite folders in one click with optional recent-first sorting. Longer batches open a lightweight item-count progress panel where you can cancel queued or remaining items cleanly, inspect per-item outcomes, and undo the completed items of that batch.
-- 🛠 **Developer Tools** (off by default) — Copy hashes, create symlinks, copy relative paths or directory trees, compare files, manage local Git status, and run custom commands, each toggleable and reorderable.
+- 🔍 **Quick Search** — Replace Go to Folder (⇧⌘G by default) to search local files by name, jump to paths with Tab completion, pin the window, or invoke it globally.
+- 📁 **Move To / Copy To** — Send selected items to favorite folders in one click with optional recent-first sorting.
+- 🛠 **Developer Tools** — Copy hashes, create symlinks, copy relative paths or directory trees, compare files, manage local Git status, and run custom commands, each toggleable and reorderable.
 - 🖼️ **Image Convert / Scale** — Batch convert selected images (PNG / JPEG / HEIC) or resize them proportionally to preset dimensions, with undo support.
 - 🖨️ **Right-Click Print** — Shown automatically when files are selected and a local printer is available (default shortcut ⌘P). Choose between direct default-app printing or FinderRight’s print dialog (adapting paper size, color, and duplex options to the selected printer), also available from Quick Search actions.
-- ✏️ **Batch Rename** (off by default) — Rename multiple selected items by find & replace, prefix/suffix, numbering, date, or letter case, with character-level diff highlights in preview, expandable full names, and undo.
-- 📦 **Compress / Extract** (off by default) — Create UTF-8 ZIP archives or extract common archive formats directly from the menu.
+- ✏️ **Batch Rename** — Rename multiple selected items by find & replace, prefix/suffix, numbering, date, or letter case, with character-level diff highlights in preview, expandable full names, and undo.
+- 📦 **Compress / Extract** — Create UTF-8 ZIP archives or extract common archive formats directly from the menu.
 - 👀 **Extended Quick Look Previews** — Enhance Space-bar Quick Look to inspect folders, archives, source/config files, and rendered Markdown.
 - 👁 **Toggle Hidden Files** — Show or hide hidden files instantly without restarting Finder.
 - ↩️ **Undo** — Press ⌘Z to undo your last move, cut, new file, or compression action.
 - 📋 **Lightweight Clipboard** — Keep a local history of recently copied text, images, and files (up to 100 items), ready for quick preview, search in the expanded view, keyboard navigation, per-item deletion, clicking, or drag-and-drop.
-- 📸 **Quick Screenshot** (off by default) — Switch between the macOS Screenshot panel and FinderRight instant snapshots, annotate with the color brush and undo, then copy (or double-click the selection) or save directly to favorite folders.
+- 📸 **Quick Screenshot** — Switch between the macOS Screenshot panel and FinderRight instant snapshots, annotate with the color brush and undo, then copy (or double-click the selection) or save directly to favorite folders.
 - 🕘 **Operation History** — Review past action results and errors by date, with search, filtering, and Finder reveal.
 - ☁️ **Works in Cloud Folders** — Access FinderRight actions inside iCloud Drive, Google Drive, and other cloud folders via right-click → Services.
 - 🪟 **Compact Mode** — Collapse Settings into a small draggable window that remembers your preferred layout.
