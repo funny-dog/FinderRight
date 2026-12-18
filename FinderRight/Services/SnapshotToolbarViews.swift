@@ -24,23 +24,52 @@ func configureSnapshotCapsuleStyle(on view: NSView, stack: NSStackView? = nil) {
         stack.alignment = .centerY
         stack.spacing = 4
         stack.edgeInsets = NSEdgeInsets(top: 4, left: 6, bottom: 4, right: 6)
+        stack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(stack)
+        let trailing = stack.trailingAnchor.constraint(equalTo: view.trailingAnchor)
+        trailing.priority = .defaultHigh
+        let bottom = stack.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        bottom.priority = .defaultHigh
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            stack.topAnchor.constraint(equalTo: view.topAnchor),
+            trailing,
+            bottom,
+        ])
     }
+}
+
+func makeSnapshotBarDivider(alpha: CGFloat) -> NSView {
+    let line = NSView()
+    line.wantsLayer = true
+    line.layer?.backgroundColor = NSColor.white.withAlphaComponent(alpha).cgColor
+    line.translatesAutoresizingMaskIntoConstraints = false
+    NSLayoutConstraint.activate([
+        line.widthAnchor.constraint(equalToConstant: 1),
+        line.heightAnchor.constraint(equalToConstant: 16),
+    ])
+    return line
 }
 
 final class SnapshotAnnotationBarView: NSView {
     private let onBrushToggle: () -> Void
     private let onUndo: () -> Void
+    private let onScrollCapture: () -> Void
 
     private let stack = NSStackView()
     private let brushButton: SnapshotBarButton
     private let undoButton: SnapshotBarButton
+    private let scrollButton: SnapshotBarButton
 
-    init(onBrushToggle: @escaping () -> Void, onUndo: @escaping () -> Void) {
+    init(onBrushToggle: @escaping () -> Void,
+         onUndo: @escaping () -> Void,
+         onScrollCapture: @escaping () -> Void) {
         self.onBrushToggle = onBrushToggle
         self.onUndo = onUndo
+        self.onScrollCapture = onScrollCapture
         self.brushButton = SnapshotBarButton(symbol: "paintbrush.pointed", title: nil, minWidth: 32, showsColorDot: true)
         self.undoButton = SnapshotBarButton(symbol: "arrow.uturn.backward", title: nil, minWidth: 28)
+        self.scrollButton = SnapshotBarButton(symbol: "arrow.down.to.line", title: NSLocalizedString("长截图", comment: ""))
 
         super.init(frame: .zero)
         configureSnapshotCapsuleStyle(on: self, stack: stack)
@@ -54,17 +83,18 @@ final class SnapshotAnnotationBarView: NSView {
         undoButton.toolTip = NSLocalizedString("撤销", comment: "")
         undoButton.isActionEnabled = false
 
+        scrollButton.target = self
+        scrollButton.action = #selector(scrollClicked)
+        scrollButton.toolTip = NSLocalizedString("滚动长截图", comment: "")
+
         stack.addArrangedSubview(brushButton)
         stack.addArrangedSubview(undoButton)
+        stack.addArrangedSubview(makeSnapshotBarDivider(alpha: 0.18))
+        stack.addArrangedSubview(scrollButton)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
-
-    override func layout() {
-        super.layout()
-        stack.frame = bounds
-    }
 
     override var fittingSize: NSSize {
         stack.fittingSize
@@ -82,8 +112,259 @@ final class SnapshotAnnotationBarView: NSView {
         undoButton.isActionEnabled = enabled
     }
 
+    func setScrollActive(_ active: Bool) {
+        scrollButton.isSelectedState = active
+        scrollButton.toolTip = active
+            ? NSLocalizedString("退出滚动长截图", comment: "")
+            : NSLocalizedString("滚动长截图", comment: "")
+        brushButton.isActionEnabled = !active
+        if active {
+            brushButton.isSelectedState = false
+            undoButton.isActionEnabled = false
+        }
+    }
+
+    func setScrollEnabled(_ enabled: Bool) {
+        scrollButton.isActionEnabled = enabled
+    }
+
     @objc private func brushClicked() { onBrushToggle() }
     @objc private func undoClicked() { onUndo() }
+    @objc private func scrollClicked() { onScrollCapture() }
+}
+
+/// 滚动长截图模式下的左侧步进控制胶囊：`[↑] [↓] | [长截图(激活态)]`，
+/// 支持短按单步步进与长按连续匀速步进（松手即停），与静态模式左侧胶囊位置和宽度无缝衔接。
+final class ScrollStepBarView: NSView {
+    private let onStepPressStart: (ScrollDirection) -> Void
+    private let onStepPressEnd: (ScrollDirection) -> Void
+    private let onExitScrollCapture: () -> Void
+
+    private let stack = NSStackView()
+    private let upButton: ScrollStepHoldButton
+    private let downButton: ScrollStepHoldButton
+    private let scrollButton: SnapshotBarButton
+
+    init(onStepPressStart: @escaping (ScrollDirection) -> Void,
+         onStepPressEnd: @escaping (ScrollDirection) -> Void,
+         onExitScrollCapture: @escaping () -> Void) {
+        self.onStepPressStart = onStepPressStart
+        self.onStepPressEnd = onStepPressEnd
+        self.onExitScrollCapture = onExitScrollCapture
+
+        self.upButton = ScrollStepHoldButton(
+            symbol: "arrow.up",
+            accessibilityTitle: NSLocalizedString("向上步进", comment: ""),
+            onPressStart: { onStepPressStart(.up) },
+            onPressEnd: { onStepPressEnd(.up) }
+        )
+        self.downButton = ScrollStepHoldButton(
+            symbol: "arrow.down",
+            accessibilityTitle: NSLocalizedString("向下步进", comment: ""),
+            onPressStart: { onStepPressStart(.down) },
+            onPressEnd: { onStepPressEnd(.down) }
+        )
+        self.scrollButton = SnapshotBarButton(symbol: "arrow.down.to.line", title: NSLocalizedString("长截图", comment: ""))
+
+        super.init(frame: .zero)
+        configureSnapshotCapsuleStyle(on: self, stack: stack)
+
+        upButton.toolTip = NSLocalizedString("向上步进（点按单步，长按连续，支持 ↑ 键）", comment: "")
+        downButton.toolTip = NSLocalizedString("向下步进（点按单步，长按连续，支持 ↓ 键）", comment: "")
+
+        scrollButton.isSelectedState = true
+        scrollButton.target = self
+        scrollButton.action = #selector(exitClicked)
+        scrollButton.toolTip = NSLocalizedString("退出滚动长截图", comment: "")
+
+        stack.addArrangedSubview(upButton)
+        stack.addArrangedSubview(downButton)
+        stack.addArrangedSubview(makeSnapshotBarDivider(alpha: 0.18))
+        stack.addArrangedSubview(scrollButton)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override var fittingSize: NSSize {
+        stack.fittingSize
+    }
+
+    func setControlsEnabled(_ enabled: Bool) {
+        upButton.isActionEnabled = enabled
+        downButton.isActionEnabled = enabled
+        scrollButton.isActionEnabled = enabled
+    }
+
+    func setStepButtonsEnabled(_ enabled: Bool) {
+        upButton.isActionEnabled = enabled
+        downButton.isActionEnabled = enabled
+    }
+
+    func setActiveStepDirection(_ direction: ScrollDirection) {
+        upButton.isSteppingHighlighted = (direction == .up)
+        downButton.isSteppingHighlighted = (direction == .down)
+    }
+
+    @objc private func exitClicked() {
+        onExitScrollCapture()
+    }
+}
+
+/// 支持「按下即开始、松手即停止」的步进图标按钮，即使期间短时重置光标坐标也不中断按住状态。
+private final class ScrollStepHoldButton: NSView {
+    private let onPressStart: () -> Void
+    private let onPressEnd: () -> Void
+    private let iconView = NSImageView()
+    private var trackingAreaRef: NSTrackingArea?
+    private var isHovered = false
+    private var isPressed = false
+    private var localMouseUpMonitor: Any?
+    private var globalMouseUpMonitor: Any?
+
+    var isActionEnabled = true {
+        didSet {
+            if !isActionEnabled {
+                isHovered = false
+                endPressIfNeeded()
+            }
+            alphaValue = isActionEnabled ? 1.0 : 0.35
+            updateBackground()
+        }
+    }
+
+    var isSteppingHighlighted = false {
+        didSet { updateBackground() }
+    }
+
+    init(symbol: String,
+         accessibilityTitle: String,
+         onPressStart: @escaping () -> Void,
+         onPressEnd: @escaping () -> Void) {
+        self.onPressStart = onPressStart
+        self.onPressEnd = onPressEnd
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = 5
+
+        let symbolConfig = NSImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
+            .applying(NSImage.SymbolConfiguration(paletteColors: [.white]))
+        iconView.image = NSImage(systemSymbolName: symbol, accessibilityDescription: accessibilityTitle)?
+            .withSymbolConfiguration(symbolConfig)
+        iconView.imageScaling = .scaleNone
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(iconView)
+
+        translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: 26),
+            widthAnchor.constraint(equalToConstant: 30),
+            iconView.centerXAnchor.constraint(equalTo: centerXAnchor),
+            iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+        updateBackground()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    deinit {
+        if let monitor = localMouseUpMonitor {
+            NSEvent.removeMonitor(monitor)
+        }
+        if let monitor = globalMouseUpMonitor {
+            NSEvent.removeMonitor(monitor)
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil {
+            endPressIfNeeded()
+        }
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingAreaRef { removeTrackingArea(existing) }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.activeAlways, .mouseEnteredAndExited],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingAreaRef = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        guard isActionEnabled else { return }
+        isHovered = true
+        updateBackground()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+        updateBackground()
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard isActionEnabled else { return }
+        if isPressed {
+            // 若极端情况下前一次 mouseUp 丢失导致 isPressed 残留，收到新 mouseDown 时立即自愈，绝不卡死按钮
+            endPressIfNeeded()
+        }
+        isPressed = true
+        updateBackground()
+        onPressStart()
+
+        if let existing = localMouseUpMonitor {
+            NSEvent.removeMonitor(existing)
+        }
+        if let existing = globalMouseUpMonitor {
+            NSEvent.removeMonitor(existing)
+        }
+        localMouseUpMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseUp, .otherMouseUp]) { [weak self] ev in
+            self?.endPressIfNeeded()
+            return ev
+        }
+        globalMouseUpMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseUp, .otherMouseUp]) { [weak self] _ in
+            self?.endPressIfNeeded()
+        }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        endPressIfNeeded()
+    }
+
+    private func endPressIfNeeded() {
+        if let monitor = localMouseUpMonitor {
+            NSEvent.removeMonitor(monitor)
+            localMouseUpMonitor = nil
+        }
+        if let monitor = globalMouseUpMonitor {
+            NSEvent.removeMonitor(monitor)
+            globalMouseUpMonitor = nil
+        }
+        guard isPressed else { return }
+        isPressed = false
+        updateBackground()
+        onPressEnd()
+    }
+
+    private func updateBackground() {
+        if isPressed || isSteppingHighlighted {
+            let darkAppearance = NSAppearance(named: .darkAqua)
+            let accent = FRThemeID.current.palette.accent.resolved(for: darkAppearance)
+            layer?.backgroundColor = accent.withAlphaComponent(isPressed ? 0.90 : 0.45).cgColor
+        } else if isActionEnabled && isHovered {
+            layer?.backgroundColor = NSColor.white.withAlphaComponent(0.16).cgColor
+        } else {
+            layer?.backgroundColor = NSColor.clear.cgColor
+        }
+    }
 }
 
 final class SnapshotToolbarView: NSView {
@@ -93,7 +374,10 @@ final class SnapshotToolbarView: NSView {
     private let onCancel: () -> Void
 
     private let stack = NSStackView()
+    private let cancelButton: SnapshotBarButton
+    private let saveButton: SnapshotBarButton
     private let saveDropdownButton: SnapshotBarButton
+    private let copyButton: SnapshotBarButton
 
     init(onCopy: @escaping () -> Void,
          onSave: @escaping () -> Void,
@@ -103,20 +387,21 @@ final class SnapshotToolbarView: NSView {
         self.onSave = onSave
         self.onSaveDropdown = onSaveDropdown
         self.onCancel = onCancel
+        self.cancelButton = SnapshotBarButton(symbol: "xmark", title: nil, minWidth: 28)
+        self.saveButton = SnapshotBarButton(symbol: "square.and.arrow.down", title: NSLocalizedString("保存", comment: ""))
         self.saveDropdownButton = SnapshotBarButton(symbol: "chevron.down", title: nil, minWidth: 22)
-
-        super.init(frame: .zero)
-        configureSnapshotCapsuleStyle(on: self, stack: stack)
-
-        let copyButton = SnapshotBarButton(
+        self.copyButton = SnapshotBarButton(
             symbol: "doc.on.doc",
             title: NSLocalizedString("复制", comment: ""),
             isPrimary: true
         )
+
+        super.init(frame: .zero)
+        configureSnapshotCapsuleStyle(on: self, stack: stack)
+
         copyButton.target = self
         copyButton.action = #selector(copyClicked)
 
-        let saveButton = SnapshotBarButton(symbol: "square.and.arrow.down", title: NSLocalizedString("保存", comment: ""))
         saveButton.target = self
         saveButton.action = #selector(saveClicked)
 
@@ -124,18 +409,17 @@ final class SnapshotToolbarView: NSView {
         saveDropdownButton.action = #selector(saveDropdownClicked)
         saveDropdownButton.toolTip = NSLocalizedString("保存到常用目录", comment: "")
 
-        let cancelButton = SnapshotBarButton(symbol: "xmark", title: nil, minWidth: 28)
         cancelButton.target = self
         cancelButton.action = #selector(cancelClicked)
         cancelButton.toolTip = NSLocalizedString("取消", comment: "")
 
-        let saveGroup = NSStackView(views: [saveButton, makeDivider(alpha: 0.14), saveDropdownButton])
+        let saveGroup = NSStackView(views: [saveButton, makeSnapshotBarDivider(alpha: 0.14), saveDropdownButton])
         saveGroup.orientation = .horizontal
         saveGroup.spacing = 0
         saveGroup.alignment = .centerY
 
         stack.addArrangedSubview(cancelButton)
-        stack.addArrangedSubview(makeDivider(alpha: 0.18))
+        stack.addArrangedSubview(makeSnapshotBarDivider(alpha: 0.18))
         stack.addArrangedSubview(saveGroup)
         stack.addArrangedSubview(copyButton)
     }
@@ -143,25 +427,15 @@ final class SnapshotToolbarView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
-    override func layout() {
-        super.layout()
-        stack.frame = bounds
-    }
-
     override var fittingSize: NSSize {
         stack.fittingSize
     }
 
-    private func makeDivider(alpha: CGFloat) -> NSView {
-        let line = NSView()
-        line.wantsLayer = true
-        line.layer?.backgroundColor = NSColor.white.withAlphaComponent(alpha).cgColor
-        line.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            line.widthAnchor.constraint(equalToConstant: 1),
-            line.heightAnchor.constraint(equalToConstant: 16),
-        ])
-        return line
+    func setActionsEnabled(_ enabled: Bool) {
+        cancelButton.isActionEnabled = enabled
+        saveButton.isActionEnabled = enabled
+        saveDropdownButton.isActionEnabled = enabled
+        copyButton.isActionEnabled = enabled
     }
 
     @objc private func copyClicked() { onCopy() }
@@ -201,11 +475,6 @@ final class SnapshotColorPaletteView: NSView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
-
-    override func layout() {
-        super.layout()
-        stack.frame = bounds
-    }
 
     override var fittingSize: NSSize {
         stack.fittingSize
