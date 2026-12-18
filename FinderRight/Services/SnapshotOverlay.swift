@@ -46,6 +46,10 @@ final class SnapshotOverlayWindow: NSPanel {
         overlayView?.restoreFromScrollCapture(image: image)
     }
 
+    func refreshCursor(force: Bool = false) {
+        overlayView?.refreshCursor(force: force)
+    }
+
     func tearDown() {
         overlayView?.clearResources()
         overlayView = nil
@@ -143,38 +147,45 @@ final class SnapshotOverlayView: NSView {
     }
 
     override func cursorUpdate(with event: NSEvent) {
-        updateCursor(at: convert(event.locationInWindow, from: nil))
+        updateCursor(at: convert(event.locationInWindow, from: nil), force: true)
     }
 
     override func mouseMoved(with event: NSEvent) {
         updateCursor(at: convert(event.locationInWindow, from: nil))
     }
 
-    private func updateCursor(at point: NSPoint) {
+    func refreshCursor(force: Bool = false) {
+        guard let window else { return }
+        updateCursor(at: convert(window.mouseLocationOutsideOfEventStream, from: nil), force: force)
+    }
+
+    private func isPointInVisibleToolbar(_ point: NSPoint) -> Bool {
+        let bars: [NSView?] = [toolbar, annotationBar, colorPalette]
+        return bars.contains { view in
+            guard let view, !view.isHidden else { return false }
+            return view.frame.contains(point)
+        }
+    }
+
+    private func targetCursor(at point: NSPoint) -> NSCursor {
+        if isPointInVisibleToolbar(point) {
+            return .arrow
+        }
         if let rect = selectionRect, toolbar?.isHidden == false {
             if isBrushActive {
-                if rect.contains(point) {
-                    NSCursor.crosshair.set()
-                    return
-                }
-                if let handle = hitHandle(at: point, in: rect) {
-                    handle.cursor.set()
-                    return
-                }
-                NSCursor.arrow.set()
-                return
+                if rect.contains(point) { return .crosshair }
+                if let handle = hitHandle(at: point, in: rect) { return handle.cursor }
+                return .arrow
             } else {
-                if let handle = hitHandle(at: point, in: rect) {
-                    handle.cursor.set()
-                    return
-                }
-                if rect.contains(point) {
-                    NSCursor.openHand.set()
-                    return
-                }
+                if let handle = hitHandle(at: point, in: rect) { return handle.cursor }
+                if rect.contains(point) { return .openHand }
             }
         }
-        NSCursor.crosshair.set()
+        return .crosshair
+    }
+
+    private func updateCursor(at point: NSPoint, force: Bool = false) {
+        SnapshotCaptureController.applyCursor(targetCursor(at: point), force: force)
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -308,7 +319,7 @@ final class SnapshotOverlayView: NSView {
                     return
                 }
                 dragMode = .move(startMouse: point, startRect: rect, startStrokes: strokes)
-                NSCursor.closedHand.set()
+                SnapshotCaptureController.applyCursor(.closedHand)
                 needsDisplay = true
                 return
             }
@@ -371,6 +382,7 @@ final class SnapshotOverlayView: NSView {
                 hideToolbar()
             }
             needsDisplay = true
+            updateCursor(at: clampedToBounds(convert(event.locationInWindow, from: nil)))
             return
         }
     }
@@ -385,6 +397,7 @@ final class SnapshotOverlayView: NSView {
             annotationBar?.setUndoEnabled(false)
             hideToolbar()
             needsDisplay = true
+            updateCursor(at: clampedToBounds(convert(event.locationInWindow, from: nil)))
         } else {
             onDismiss()
         }
@@ -525,9 +538,7 @@ final class SnapshotOverlayView: NSView {
         if let rect = selectionRect {
             showToolbar(below: rect)
         }
-        if let window {
-            updateCursor(at: convert(window.mouseLocationOutsideOfEventStream, from: nil))
-        }
+        refreshCursor(force: true)
         needsDisplay = true
     }
 
@@ -537,9 +548,7 @@ final class SnapshotOverlayView: NSView {
         if let rect = selectionRect {
             showToolbar(below: rect)
         }
-        if let window {
-            updateCursor(at: convert(window.mouseLocationOutsideOfEventStream, from: nil))
-        }
+        refreshCursor()
     }
 
     private func performUndo() {
@@ -652,6 +661,7 @@ final class SnapshotOverlayView: NSView {
         favoriteMenuDelegate = delegate
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: button)
         favoriteMenuDelegate = nil
+        refreshCursor(force: true)
     }
 
     // MARK: 几何辅助

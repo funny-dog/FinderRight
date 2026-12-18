@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import CoreGraphics
+import Darwin
 import FinderRightKit
 import ImageIO
 import ScreenCaptureKit
@@ -64,6 +65,59 @@ final class SnapshotCaptureController {
         }
     }
 
+    private typealias CGSMainConnectionIDFn = @convention(c) () -> Int32
+    private typealias CGSSetConnectionPropertyFn = @convention(c) (Int32, Int32, CFString, CFTypeRef) -> Int32
+
+    private static let backgroundCursorBridge: (getConnection: CGSMainConnectionIDFn, setProperty: CGSSetConnectionPropertyFn)? = {
+        guard let handle = dlopen(nil, RTLD_LAZY),
+              let connSym = dlsym(handle, "CGSMainConnectionID") ?? dlsym(handle, "_CGSDefaultConnection"),
+              let propSym = dlsym(handle, "CGSSetConnectionProperty") else {
+            return nil
+        }
+        return (
+            unsafeBitCast(connSym, to: CGSMainConnectionIDFn.self),
+            unsafeBitCast(propSym, to: CGSSetConnectionPropertyFn.self)
+        )
+    }()
+
+    private static var allowsBackgroundCursorUpdate = false
+
+    /// 静态截图窗采用 `.nonactivatingPanel` 以避免台前调度切走原前台应用，
+    /// 此时进程并非 active app，macOS WindowServer 默认会忽略后台进程的 `NSCursor.set()`。
+    /// 仅在静态定格窗显示期间开启 `SetsCursorInBackground`，隐藏或退出时立即关闭。
+    static func setAllowsBackgroundCursorUpdate(_ enabled: Bool) {
+        guard allowsBackgroundCursorUpdate != enabled else { return }
+        allowsBackgroundCursorUpdate = enabled
+        guard let bridge = backgroundCursorBridge else { return }
+        let cid = bridge.getConnection()
+        _ = bridge.setProperty(
+            cid,
+            cid,
+            "SetsCursorInBackground" as CFString,
+            enabled ? kCFBooleanTrue : kCFBooleanFalse
+        )
+    }
+
+    static func applyCursor(_ cursor: NSCursor, force: Bool = false) {
+        if force,
+           NSCursor.current === cursor,
+           NSCursor.currentSystem?.hotSpot != cursor.hotSpot {
+            // AppKit 会对相同 NSCursor 实例短路，若系统光标已被菜单或原应用重置，先切换一次强制同步给 WindowServer
+            let resetCursor: NSCursor = (cursor === NSCursor.arrow) ? .crosshair : .arrow
+            resetCursor.set()
+        }
+        cursor.set()
+    }
+
+    private static func resetOverlayCursorAndDisableBackgroundUpdates() {
+        if allowsBackgroundCursorUpdate {
+            applyCursor(.arrow, force: true)
+            setAllowsBackgroundCursorUpdate(false)
+        } else {
+            NSCursor.arrow.set()
+        }
+    }
+
     private func clearOverlaySession() -> NSRunningApplication? {
         isCapturing = false
         isReturningToStatic = false
@@ -73,7 +127,7 @@ final class SnapshotCaptureController {
             overlayWindow = nil
             window.tearDown()
         }
-        NSCursor.arrow.set()
+        Self.resetOverlayCursorAndDisableBackgroundUpdates()
         return previousApp
     }
 
@@ -146,6 +200,7 @@ final class SnapshotCaptureController {
         scrollSession = session
         session.start { [weak self] in
             self?.overlayWindow?.orderOut(nil)
+            Self.resetOverlayCursorAndDisableBackgroundUpdates()
         }
     }
 
@@ -195,6 +250,7 @@ final class SnapshotCaptureController {
                 self.scrollSession = nil
             }
 
+            Self.setAllowsBackgroundCursorUpdate(true)
             window.restoreFromScrollCapture(image: freshImage)
             window.orderFrontRegardless()
             window.makeKeyAndOrderFront(nil)
@@ -202,6 +258,7 @@ final class SnapshotCaptureController {
                 window.makeFirstResponder(contentView)
                 window.invalidateCursorRects(for: contentView)
             }
+            window.refreshCursor(force: true)
             session.stopAndReturnToStatic()
         }
     }
@@ -237,6 +294,7 @@ final class SnapshotCaptureController {
             }
         )
         overlayWindow = window
+        Self.setAllowsBackgroundCursorUpdate(true)
         // 不调用 NSApp.activate：SnapshotOverlayWindow 是 .nonactivatingPanel，直接成为 key window 接收键盘与鼠标事件，
         // 同时保持原前台应用（尤其是台前调度下的目标窗口）原位不动，防止切进滚动长截图时露出背后桌面。
         window.orderFrontRegardless()
@@ -245,17 +303,18 @@ final class SnapshotCaptureController {
             window.makeFirstResponder(contentView)
             window.invalidateCursorRects(for: contentView)
         }
-        NSCursor.crosshair.set()
-        // 首次从状态栏菜单切入时，系统菜单收尾会延迟交接键盘焦点，下一轮 RunLoop 再补一次 key 与准星（仍不激活整个 App）
+        Self.applyCursor(.crosshair, force: true)
+        // 首次从状态栏菜单切入时，系统菜单收尾会延迟交接键盘焦点并重置光标，下一轮 RunLoop 再补一次 key 与准星（仍不激活整个 App）
         DispatchQueue.main.async { [weak self, weak window] in
             guard let self, let window, self.overlayWindow === window else { return }
+            Self.setAllowsBackgroundCursorUpdate(true)
             window.orderFrontRegardless()
             window.makeKeyAndOrderFront(nil)
             if let contentView = window.contentView {
                 window.makeFirstResponder(contentView)
                 window.invalidateCursorRects(for: contentView)
             }
-            NSCursor.crosshair.set()
+            Self.applyCursor(.crosshair, force: true)
         }
     }
 
