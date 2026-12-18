@@ -1,5 +1,86 @@
 import Foundation
 
+/// 线程安全的子进程取消令牌：支持在启动前或运行中途任意线程触发取消，
+/// 立即向绑定进程发送 SIGTERM，并在宽限期后升级为 SIGKILL。
+public final class ProcessCancellationToken {
+    private let lock = NSLock()
+    private var cancelled = false
+    private weak var process: Process?
+    private var killWorkItem: DispatchWorkItem?
+    private let killGraceInterval: TimeInterval
+
+    public init(killGraceInterval: TimeInterval = 0.5) {
+        self.killGraceInterval = killGraceInterval
+    }
+
+    public var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancelled
+    }
+
+    /// 请求取消：若已绑定正在运行的子进程则立即终止；若尚未绑定，绑定瞬间会立即终止或跳过启动。
+    public func cancel() {
+        let procToTerminate: Process?
+        lock.lock()
+        let alreadyCancelled = cancelled
+        cancelled = true
+        procToTerminate = process
+        lock.unlock()
+
+        if !alreadyCancelled, let proc = procToTerminate {
+            terminateProcess(proc)
+        }
+    }
+
+    @discardableResult
+    func attach(_ proc: Process) -> Bool {
+        lock.lock()
+        process = proc
+        let shouldTerminate = cancelled
+        lock.unlock()
+        if shouldTerminate {
+            terminateProcess(proc)
+            return false
+        }
+        return true
+    }
+
+    func detach(_ proc: Process) {
+        lock.lock()
+        if process === proc {
+            process = nil
+        }
+        let pendingKill = killWorkItem
+        killWorkItem = nil
+        lock.unlock()
+        pendingKill?.cancel()
+    }
+
+    private func terminateProcess(_ proc: Process) {
+        let pid = proc.processIdentifier
+        guard pid > 0, proc.isRunning else { return }
+        proc.terminate()
+        let killWork = DispatchWorkItem { [weak proc] in
+            guard let proc, proc.isRunning else { return }
+            _ = kill(pid, SIGKILL)
+        }
+        let shouldSchedule: Bool
+        lock.lock()
+        if process === proc && proc.isRunning {
+            killWorkItem?.cancel()
+            killWorkItem = killWork
+            shouldSchedule = true
+        } else {
+            shouldSchedule = false
+        }
+        lock.unlock()
+        if shouldSchedule {
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + killGraceInterval, execute: killWork)
+        }
+    }
+}
+
 /// 同步执行子进程并收集 stderr 的统一入口。
 ///
 /// 必须**先把 stderr 读到 EOF 再 waitUntilExit**：管道内核缓冲约 64KB，子进程 stderr 写满后会阻塞在
@@ -19,11 +100,13 @@ public enum ProcessRunner {
         /// stderr 尾部（已去首尾空白）
         public let stderr: String
         public let timedOut: Bool
+        public let cancelled: Bool
 
-        public init(status: Int32, stderr: String, timedOut: Bool = false) {
+        public init(status: Int32, stderr: String, timedOut: Bool = false, cancelled: Bool = false) {
             self.status = status
             self.stderr = stderr
             self.timedOut = timedOut
+            self.cancelled = cancelled
         }
     }
 
@@ -40,7 +123,12 @@ public enum ProcessRunner {
                            standardOutput: FileHandle? = nil,
                            environment: [String: String]? = nil,
                            timeout: TimeInterval? = nil,
-                           stderrTailLimit: Int = defaultStderrTailLimit) throws -> Result {
+                           stderrTailLimit: Int = defaultStderrTailLimit,
+                           cancellationToken: ProcessCancellationToken? = nil) throws -> Result {
+        if cancellationToken?.isCancelled == true {
+            return Result(status: -1, stderr: "", timedOut: false, cancelled: true)
+        }
+
         let proc = Process()
         proc.executableURL = executableURL
         proc.arguments = arguments
@@ -51,6 +139,9 @@ public enum ProcessRunner {
         let errPipe = Pipe()
         proc.standardError = errPipe
         try proc.run()
+
+        cancellationToken?.attach(proc)
+        defer { cancellationToken?.detach(proc) }
 
         let timer = TimeoutGuard(process: proc, timeout: timeout)
         defer { timer.cancel() }
@@ -69,7 +160,8 @@ public enum ProcessRunner {
         proc.waitUntilExit()
 
         let text = String(decoding: tail, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        return Result(status: proc.terminationStatus, stderr: text, timedOut: timer.didTimeout)
+        let wasCancelled = cancellationToken?.isCancelled == true && proc.terminationStatus != 0
+        return Result(status: proc.terminationStatus, stderr: text, timedOut: timer.didTimeout, cancelled: wasCancelled)
     }
 
     /// 同步执行短时子进程并采集 stdout（带可选超时与 SIGTERM→SIGKILL 升级）。

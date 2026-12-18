@@ -391,5 +391,213 @@ enum ExtractTests {
             try assertTrue(OfficeTemplate(rawValue: "DOCX") == nil, "大小写必须精确匹配")
             try assertTrue(OfficeTemplate(rawValue: "../docx") == nil, "路径片段不会被当作模板 id")
         }
+
+        // MARK: - ArchiveExtractor & ProcessCancellationToken（解压进度与中途取消）
+
+        runTest("ProcessRunner 支持取消令牌即时终止运行中的子进程") {
+            let token = ProcessCancellationToken(killGraceInterval: 0.2)
+            let start = ProcessInfo.processInfo.systemUptime
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.08) {
+                token.cancel()
+            }
+            let result = try ProcessRunner.run(
+                executableURL: URL(fileURLWithPath: "/bin/sleep"),
+                arguments: ["10"],
+                cancellationToken: token
+            )
+            let elapsed = ProcessInfo.processInfo.systemUptime - start
+            try assertTrue(result.cancelled, "被取消的子进程必须标记 cancelled = true")
+            try assertTrue(elapsed < 3.0, "子进程应在取消后迅速退出，实际耗时 \(elapsed)s")
+        }
+
+        runTest("ArchiveExtractor 解压中途取消终止子进程并彻底清理暂存目录与登记表") {
+            let work = makeTempDirectory()
+            let regDir = makeTempDirectory()
+            defer {
+                try? FileManager.default.removeItem(at: work)
+                try? FileManager.default.removeItem(at: regDir)
+            }
+
+            let archiveURL = work.appendingPathComponent("big-bundle.tar.gz")
+            try Data("placeholder-archive".utf8).write(to: archiveURL)
+            let registry = ScratchDirectoryRegistry(registryDirectory: regDir)
+            let token = ProcessCancellationToken(killGraceInterval: 0.2)
+            var observedScratchDir: URL?
+
+            let outcome = ArchiveExtractor.extract(
+                archiveURL: archiveURL,
+                scratchRegistry: registry,
+                cancellationToken: token,
+                runTool: { command, cancelToken in
+                    // 模拟解压工具已向暂存目录写入半成品（含只读子目录与锁定文件）并长时间阻塞
+                    if let outDir = command.currentDirectoryURL {
+                        observedScratchDir = outDir.deletingLastPathComponent()
+                        try Data("half-extracted".utf8).write(to: outDir.appendingPathComponent("partial.bin"))
+                        let roDir = outDir.appendingPathComponent("ro-sub", isDirectory: true)
+                        try FileManager.default.createDirectory(at: roDir, withIntermediateDirectories: true)
+                        let locked = roDir.appendingPathComponent("locked.txt")
+                        try Data("locked".utf8).write(to: locked)
+                        _ = chflags(locked.path, UInt32(UF_IMMUTABLE))
+                        _ = chmod(roDir.path, 0o555)
+                    }
+                    DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.08) {
+                        cancelToken.cancel()
+                    }
+                    return try ProcessRunner.run(
+                        executableURL: URL(fileURLWithPath: "/bin/sleep"),
+                        arguments: ["10"],
+                        currentDirectoryURL: command.currentDirectoryURL,
+                        cancellationToken: cancelToken
+                    )
+                },
+                localize: { $0 }
+            )
+
+            try assertEqual(outcome, .cancelled(.userInterrupted))
+            try assertTrue(observedScratchDir != nil, "应创建并传入暂存目录")
+            if let scratch = observedScratchDir {
+                try assertTrue(!FileManager.default.fileExists(atPath: scratch.path), "取消后暂存目录必须被删除")
+            }
+            try assertEqual(try FileManager.default.contentsOfDirectory(atPath: work.path), ["big-bundle.tar.gz"], "目标目录不应残留半成品文件或暂存目录")
+            try assertTrue(!FileManager.default.fileExists(atPath: regDir.appendingPathComponent(ScratchDirectoryRegistry.fileName).path),
+                           "取消后 ScratchDirectoryRegistry 登记表必须清空")
+        }
+
+        runTest("ArchiveExtractor 裸 .xz 流式解压支持字节进度递增与中途取消清理暂存目录") {
+            let work = makeTempDirectory()
+            let regDir = makeTempDirectory()
+            defer {
+                try? FileManager.default.removeItem(at: work)
+                try? FileManager.default.removeItem(at: regDir)
+            }
+
+            // 生成一个足够跨越多个 64KiB 分块的真实 .xz 压缩文件
+            var rawPayload = Data(capacity: 512 * 1024)
+            var state: UInt64 = 0x1234_5678_9ABC_DEF0
+            for _ in 0..<(512 * 1024 / 8) {
+                state = state &* 6364136223846793005 &+ 1442695040888963407
+                var val = state
+                rawPayload.append(Data(bytes: &val, count: 8))
+            }
+            var compressed = Data()
+            let compressFilter = try OutputFilter(.compress, using: .lzma) { chunk in
+                if let chunk { compressed.append(chunk) }
+            }
+            try compressFilter.write(rawPayload)
+            try compressFilter.finalize()
+            try assertTrue(compressed.count > 128 * 1024, "测试用 .xz 应大于 128KiB 以跨越多个分块")
+
+            let xzURL = work.appendingPathComponent("dump.bin.xz")
+            try compressed.write(to: xzURL)
+            let registry = ScratchDirectoryRegistry(registryDirectory: regDir)
+
+            // 1. 中途取消：收到首个非零进度即取消，验证零产物残留与暂存目录清理
+            let cancelToken = ProcessCancellationToken()
+            var seenBytes: [Int64] = []
+            let cancelOutcome = ArchiveExtractor.extract(
+                archiveURL: xzURL,
+                scratchRegistry: registry,
+                cancellationToken: cancelToken,
+                onStage: { stage in
+                    if case .extracting(let progress?) = stage {
+                        seenBytes.append(progress.completedBytes)
+                        if progress.completedBytes > 0 {
+                            cancelToken.cancel()
+                        }
+                    }
+                },
+                localize: { $0 }
+            )
+            try assertEqual(cancelOutcome, .cancelled(.userInterrupted))
+            try assertTrue(seenBytes.contains(where: { $0 > 0 }), "应上报真实已读字节进度")
+            try assertEqual(try FileManager.default.contentsOfDirectory(atPath: work.path), ["dump.bin.xz"], "取消后不应留下半成品或暂存目录")
+            try assertTrue(!FileManager.default.fileExists(atPath: regDir.appendingPathComponent(ScratchDirectoryRegistry.fileName).path))
+
+            // 2. 完整解压：字节进度单调递增且内容完全一致
+            var fullBytes: [Int64] = []
+            let fullOutcome = ArchiveExtractor.extract(
+                archiveURL: xzURL,
+                scratchRegistry: registry,
+                onStage: { stage in
+                    if case .extracting(let progress?) = stage {
+                        fullBytes.append(progress.completedBytes)
+                    }
+                },
+                localize: { $0 }
+            )
+            guard case .extracted(let placed) = fullOutcome else {
+                throw TestFailure(message: "预期 .xz 完整解压成功，实际 \(fullOutcome)")
+            }
+            try assertEqual(placed.lastPathComponent, "dump.bin")
+            try assertEqual(try Data(contentsOf: placed), rawPayload)
+            try assertEqual(fullBytes.last, Int64(compressed.count))
+        }
+
+        runTest("ArchiveExtractor 区分加密 ZIP 密码框取消与解压中途取消，且清理暂存目录") {
+            let work = makeTempDirectory()
+            let regDir = makeTempDirectory()
+            defer {
+                try? FileManager.default.removeItem(at: work)
+                try? FileManager.default.removeItem(at: regDir)
+            }
+
+            let secretFile = work.appendingPathComponent("secret.txt")
+            try Data("top-secret".utf8).write(to: secretFile)
+            let encryptedZip = work.appendingPathComponent("secret.zip")
+            let zipRes = try ProcessRunner.run(
+                executableURL: URL(fileURLWithPath: "/usr/bin/zip"),
+                arguments: ["-j", "-P", "pass123", encryptedZip.path, secretFile.path]
+            )
+            try assertEqual(zipRes.status, 0, zipRes.stderr)
+            try FileManager.default.removeItem(at: secretFile)
+
+            let registry = ScratchDirectoryRegistry(registryDirectory: regDir)
+
+            // 1. 密码输入框点取消
+            var sawWaitingStage = false
+            let promptCancelled = ArchiveExtractor.extract(
+                archiveURL: encryptedZip,
+                scratchRegistry: registry,
+                askPassword: { _, _ in nil },
+                onStage: { stage in
+                    if stage == .waitingForPassword { sawWaitingStage = true }
+                },
+                localize: { $0 }
+            )
+            try assertTrue(sawWaitingStage, "加密包应通知 waitingForPassword 阶段")
+            try assertEqual(promptCancelled, .cancelled(.passwordPrompt))
+            try assertEqual(try FileManager.default.contentsOfDirectory(atPath: work.path), ["secret.zip"])
+            try assertTrue(!FileManager.default.fileExists(atPath: regDir.appendingPathComponent(ScratchDirectoryRegistry.fileName).path))
+
+            // 2. 输入密码后解压中途取消（在密码返回时触发取消令牌模拟中途取消）
+            let midToken = ProcessCancellationToken()
+            let midCancelled = ArchiveExtractor.extract(
+                archiveURL: encryptedZip,
+                scratchRegistry: registry,
+                cancellationToken: midToken,
+                askPassword: { _, _ in
+                    midToken.cancel()
+                    return "pass123"
+                },
+                localize: { $0 }
+            )
+            try assertEqual(midCancelled, .cancelled(.userInterrupted))
+            try assertEqual(try FileManager.default.contentsOfDirectory(atPath: work.path), ["secret.zip"])
+            try assertTrue(!FileManager.default.fileExists(atPath: regDir.appendingPathComponent(ScratchDirectoryRegistry.fileName).path))
+
+            // 3. 取消记录在操作历史中归为 .cancelled 而非 .failed
+            let record = OperationRecord(
+                kind: .decompress,
+                subject: "secret.zip",
+                failure: nil,
+                results: [],
+                cancelled: true,
+                location: work,
+                note: "已中途取消解压，已清理临时文件"
+            )
+            try assertEqual(OperationHistoryPresentation.Outcome(record), .cancelled)
+            try assertTrue(!OperationHistoryPresentation.Outcome(record).needsAttention)
+            try assertTrue(OperationHistoryPresentation.transferCancelledMessage(record)?.contains("已中途取消解压") == true)
+        }
     }
 }

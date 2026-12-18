@@ -71,8 +71,8 @@ extension AppDelegate {
         if TransferBatchManager.shared.hasAnyTasks {
             let activeCount = TransferBatchManager.shared.activeTaskCount
             let title = activeCount > 0
-                ? String(format: L("批量传输中（%d）…"), activeCount)
-                : L("批量传输详情…")
+                ? String(format: L("传输与解压中（%d）…"), activeCount)
+                : L("传输与解压详情…")
             let transferItem = NSMenuItem(title: title, action: #selector(openTransferProgress), keyEquivalent: "")
             transferItem.target = self
             menu.addItem(transferItem)
@@ -211,6 +211,10 @@ extension AppDelegate {
             return
         }
         if let cancelledMessage = OperationHistoryPresentation.transferCancelledMessage(record) {
+            // 加密包在密码窗口中主动点取消，不再弹出多余的提示条
+            if record.kind == .decompress && TransferBatchManager.shared.isPasswordPromptCancellation(for: record.id) {
+                return
+            }
             let batchId = TransferBatchManager.shared.batchId(for: record.id)
             let style: ClipboardToast.Style = (record.failure != nil && record.results.isEmpty) ? .failure : .partial
             showTransferToast(message: cancelledMessage, style: style, batchId: batchId)
@@ -223,7 +227,7 @@ extension AppDelegate {
                              OperationHistoryPresentation.actionTitle(record.kind),
                              OperationRecord.truncatedSubject(record.subject),
                              OperationHistoryPresentation.failureSummary(record))
-        let batchId = (record.kind == .move || record.kind == .copy)
+        let batchId = (record.kind == .move || record.kind == .copy || record.kind == .decompress)
             ? TransferBatchManager.shared.batchId(for: record.id)
             : nil
         showTransferToast(

@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 import FinderRightKit
 
 // MARK: - 无头集成测试 Stub（仅满足被测服务编译，不触碰真实系统状态、全局剪贴板或桌面窗口）
@@ -22,6 +23,7 @@ final class FinderShortcutInterceptor {
 
 final class FinderRightService {
     static let transferQueue = DispatchQueue(label: "com.finderright.test.transfer", qos: .userInitiated)
+    static let archiveQueue = DispatchQueue(label: "com.finderright.test.archive", qos: .utility)
     static let cutPasteQueue = DispatchQueue(label: "com.finderright.test.cutpaste", qos: .userInitiated)
     static let backgroundJobs = BackgroundJobs()
 
@@ -80,8 +82,9 @@ struct TransferBatchIntegrationChecks {
         try testRejectedEnqueueAndUndoStartFailureNeverDeadlocks(root: root)
         try testSelectionPreservedOnAutoRevealAndEscapeSafety(root: root)
         try testAllMissingAndAllSkippedRecordHistoryWithoutOverwritingUndo(root: root)
+        try testSingleLargeFileMidCopyCancelAndDecompressCancel(root: root)
 
-        print("✓ 批量传输主应用集成检查全部通过")
+        print("✓ 批量传输与解压主应用集成检查全部通过")
     }
 
     /// 场景 1：两个批次并发入队，取消排队中的第 2 批（不排在 transferQueue 后面）-> 零写入；第 1 批正常完成；重复取消幂等。
@@ -557,6 +560,190 @@ struct TransferBatchIntegrationChecks {
         )
         expect(!gapTask.isLastItemRunning && gapTask.canRequestCancel, "两项间隙最后一项未开始时仍可取消")
         gapTask.currentIndex = 1
-        expect(gapTask.isLastItemRunning && !gapTask.canRequestCancel, "最后一项实际开始后不可取消")
+        expect(gapTask.isLastItemRunning && gapTask.canRequestCancel, "最后一项运行中也允许中途取消")
+    }
+
+    /// 场景 7：单大文件复制允许中途取消并上报字节进度；解压中途取消终止子进程并清理暂存目录，
+    /// 区分加密包密码取消与解压中途取消，且操作历史正确记为已取消而非失败。
+    private static func testSingleLargeFileMidCopyCancelAndDecompressCancel(root: URL) throws {
+        let envDir = root.appendingPathComponent("case7", isDirectory: true)
+        let src = envDir.appendingPathComponent("src", isDirectory: true)
+        let dst = envDir.appendingPathComponent("dst", isDirectory: true)
+        let stateDir = envDir.appendingPathComponent("state", isDirectory: true)
+        let regDir = envDir.appendingPathComponent("reg", isDirectory: true)
+        for d in [src, dst, stateDir, regDir] {
+            try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        }
+
+        // 1. 单个大文件复制：单批仅 1 项也允许中途取消
+        let bigFile = src.appendingPathComponent("big.bin")
+        let payload = Data(repeating: 0x5A, count: 512 * 1024)
+        try payload.write(to: bigFile)
+
+        let transferQueue = DispatchQueue(label: "test.transfer.case7.transfer", qos: .userInitiated)
+        let archiveQueue = DispatchQueue(label: "test.transfer.case7.archive", qos: .utility)
+        let undoCenter = UndoCenter(stateDirectory: stateDir)
+        let recent = RecentOperations(capacity: 20, storageURL: nil)
+        let registry = ScratchDirectoryRegistry(registryDirectory: regDir)
+
+        let toolStarted = DispatchSemaphore(value: 0)
+        var capturedScratchDir: URL?
+
+        let manager = TransferBatchManager(
+            transferQueue: transferQueue,
+            archiveQueue: archiveQueue,
+            undoCenter: undoCenter,
+            recentOperations: recent,
+            scratchRegistry: registry,
+            chunkSize: 4 * 1024,
+            revealDelay: 10.0,
+            progressThrottleInterval: 0.0,
+            runGuarded: { q, work in q.async(execute: work); return true },
+            runArchiveTool: { command, token in
+                if let outDir = command.currentDirectoryURL {
+                    capturedScratchDir = outDir.deletingLastPathComponent()
+                    try Data("partial-data".utf8).write(to: outDir.appendingPathComponent("partial.dat"))
+                }
+                toolStarted.signal()
+                return try ProcessRunner.run(
+                    executableURL: URL(fileURLWithPath: "/bin/sleep"),
+                    arguments: ["10"],
+                    currentDirectoryURL: command.currentDirectoryURL,
+                    cancellationToken: token
+                )
+            },
+            finderSnapshotProvider: { nil },
+            scheduleRemovalCheck: {},
+            onToast: { _, _ in },
+            onWarningToast: { _ in },
+            logHandler: { _ in }
+        )
+
+        // 验证单文件任务处于 running 时 canRequestCancel == true
+        let singleRunningTask = TransferBatchTask(
+            id: UUID(),
+            mode: .copy,
+            destination: dst,
+            sourcePaths: [bigFile.path],
+            subject: "big.bin",
+            createdAt: Date(),
+            phase: .running,
+            processedCount: 0,
+            totalCount: 1,
+            completedCount: 0,
+            failedCount: 0,
+            skippedCount: 0,
+            notStartedCount: 0,
+            currentIndex: 0,
+            currentSourcePath: bigFile.path,
+            currentItemBytes: FileTransferByteProgress(completedBytes: 64 * 1024, totalBytes: 512 * 1024),
+            itemResults: [],
+            undoableCount: 0,
+            fingerprintFailedCount: 0,
+            undoState: .none,
+            cancelHint: nil,
+            errorMessage: nil,
+            operationRecordId: nil,
+            finishedAt: nil
+        )
+        expect(singleRunningTask.isLastItemRunning && singleRunningTask.canRequestCancel, "单文件任务进行中必须允许中途取消")
+
+        // 2. 解压中途取消：启动真实 sleep 子进程模拟大包解压 -> 立即取消 -> 子进程终止且清理暂存目录
+        let archiveDir = envDir.appendingPathComponent("archives", isDirectory: true)
+        try FileManager.default.createDirectory(at: archiveDir, withIntermediateDirectories: true)
+        let archiveURL = archiveDir.appendingPathComponent("huge.tar.gz")
+        try Data("stub".utf8).write(to: archiveURL)
+
+        let decompressId = manager.enqueueDecompress(archiveURL: archiveURL)!
+        expect(toolStarted.wait(timeout: .now() + 3) == .success, "解压子进程应已启动")
+        pumpMain { manager.task(for: decompressId)?.phase == .running }
+        expect(manager.task(for: decompressId)?.canRequestCancel == true, "解压进行中必须支持取消")
+
+        expect(manager.requestCancel(batchId: decompressId), "解压中途请求取消应返回 true")
+        pumpMain { manager.task(for: decompressId)?.phase == .cancelled }
+
+        let cancelledDecompress = manager.task(for: decompressId)!
+        expect(cancelledDecompress.decompressCancellationReason == .userInterrupted, "应识别为解压中途取消")
+        expect(cancelledDecompress.cancelledCount == 1, "应统计为 1 项已取消")
+        if let scratch = capturedScratchDir {
+            expect(!FileManager.default.fileExists(atPath: scratch.path), "取消后暂存目录必须已删除")
+        } else {
+            expect(false, "应观测到暂存目录创建")
+        }
+        expect(!FileManager.default.fileExists(atPath: regDir.appendingPathComponent(ScratchDirectoryRegistry.fileName).path),
+               "暂存登记表应已清空")
+        let archiveContents = try FileManager.default.contentsOfDirectory(atPath: archiveDir.path)
+        expect(archiveContents == ["huge.tar.gz"], "解压目录不应残留半成品")
+
+        let decompressRec = recent.records.first(where: { manager.batchId(for: $0.id) == decompressId })!
+        expect(decompressRec.kind == .decompress && decompressRec.cancelled && decompressRec.failure == nil,
+               "解压中途取消应在历史中记为已取消而非失败")
+        expect(!manager.isPasswordPromptCancellation(for: decompressRec.id),
+               "解压中途取消不应被误判为密码框取消")
+
+        // 3. 加密压缩包在密码框中点取消：区分于解压中途取消
+        let encDir = envDir.appendingPathComponent("encrypted", isDirectory: true)
+        try FileManager.default.createDirectory(at: encDir, withIntermediateDirectories: true)
+        let plainFile = encDir.appendingPathComponent("doc.txt")
+        try Data("secret".utf8).write(to: plainFile)
+        let encryptedZip = encDir.appendingPathComponent("locked.zip")
+        let zipOut = try ProcessRunner.run(
+            executableURL: URL(fileURLWithPath: "/usr/bin/zip"),
+            arguments: ["-j", "-P", "pw123", encryptedZip.path, plainFile.path]
+        )
+        expect(zipOut.status == 0, "构造测试加密 zip 失败：\(zipOut.stderr)")
+        try FileManager.default.removeItem(at: plainFile)
+
+        let promptCancelId = manager.enqueueDecompress(
+            archiveURL: encryptedZip,
+            askPassword: { _, _ in nil }
+        )!
+        pumpMain { manager.task(for: promptCancelId)?.phase == .cancelled }
+        let promptTask = manager.task(for: promptCancelId)!
+        expect(promptTask.decompressCancellationReason == .passwordPrompt, "密码框取消应明确标记为 .passwordPrompt")
+        let promptRec = recent.records.first(where: { manager.batchId(for: $0.id) == promptCancelId })!
+        expect(promptRec.cancelled && promptRec.failure == nil, "密码框取消也应记为已取消而非失败")
+        expect(manager.isPasswordPromptCancellation(for: promptRec.id), "应识别为密码框取消以便静默不弹多余 Toast")
+        let encContents = try FileManager.default.contentsOfDirectory(atPath: encDir.path)
+        expect(encContents == ["locked.zip"], "密码取消后不应残留暂存目录")
+
+        // 4. 真实入队单个大文件复制并验证字节进度上报与中途取消清理（单批 1 项，结合 Combine 确定性触发）
+        let copyDst = envDir.appendingPathComponent("copy-dst", isDirectory: true)
+        try FileManager.default.createDirectory(at: copyDst, withIntermediateDirectories: true)
+        let largePayload = Data(repeating: 0x3C, count: 32 * 1024 * 1024)
+        let largeSource = src.appendingPathComponent("large-copy.bin")
+        try largePayload.write(to: largeSource)
+
+        var triggeredMidCancel = false
+        var sawByteProgress = false
+        var singleCopyId: UUID?
+        let cancellable = manager.$tasks.sink { taskList in
+            guard let id = singleCopyId,
+                  !triggeredMidCancel,
+                  let task = taskList.first(where: { $0.id == id }),
+                  task.phase == .running,
+                  let bytes = task.currentItemBytes,
+                  bytes.completedBytes > 0,
+                  let total = bytes.totalBytes,
+                  bytes.completedBytes < total else { return }
+            sawByteProgress = true
+            expect(task.canRequestCancel, "单文件进行中必须可取消")
+            triggeredMidCancel = manager.requestCancel(batchId: id)
+        }
+        defer { cancellable.cancel() }
+
+        singleCopyId = manager.enqueue(sourcePaths: [largeSource.path], destDir: copyDst, mode: .copy)!
+        pumpMain {
+            guard let id = singleCopyId, let t = manager.task(for: id) else { return false }
+            return !t.phase.isActive
+        }
+        expect(sawByteProgress, "单大文件复制必须上报真实字节进度")
+        expect(triggeredMidCancel, "单大文件复制中途取消必须确定性触发")
+        let cancelledCopy = manager.task(for: singleCopyId!)!
+        expect(cancelledCopy.phase == .cancelled, "单文件复制取消后终态应为 .cancelled")
+        expect(cancelledCopy.cancelledCount == 1 && cancelledCopy.completedCount == 0, "单文件取消后应统计为 1 项已取消")
+        let copyDstContents = try FileManager.default.contentsOfDirectory(atPath: copyDst.path)
+        expect(copyDstContents.isEmpty, "单文件复制取消后目标目录必须无半成品残留")
+        expect(FileManager.default.fileExists(atPath: largeSource.path), "源文件必须保持完好")
     }
 }

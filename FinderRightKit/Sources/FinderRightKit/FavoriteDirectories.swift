@@ -180,6 +180,8 @@ public enum FileTransferItemOutcome: Equatable {
     case failed(reason: String, isMissing: Bool)
     /// 移动时源文件已在目标目录，无需改动。
     case skippedAlreadyInDestination
+    /// 传输该项过程中被用户中途取消；未完成的目标产物已清理，源文件保持完好。
+    case cancelled
     /// 用户取消批次后，在开始处理该项前即停止，未做任何磁盘写入。
     case notStarted
 }
@@ -209,12 +211,13 @@ public struct FileTransferItemResult: Equatable {
     }
 }
 
-/// 批量移动 / 复制过程中的实时进度快照（按项目数统计，不伪造字节百分比或剩余时间）。
+/// 批量移动 / 复制过程中的实时进度快照（包含整体项目数与当前项真实字节进度）。
 public struct FileTransferBatchProgress: Equatable {
     public let processedCount: Int
     public let totalCount: Int
     public let currentIndex: Int?
     public let currentSourcePath: String?
+    public let currentItemBytes: FileTransferByteProgress?
     public let completedCount: Int
     public let failedCount: Int
     public let skippedCount: Int
@@ -225,6 +228,7 @@ public struct FileTransferBatchProgress: Equatable {
         totalCount: Int,
         currentIndex: Int?,
         currentSourcePath: String?,
+        currentItemBytes: FileTransferByteProgress? = nil,
         completedCount: Int,
         failedCount: Int,
         skippedCount: Int,
@@ -234,6 +238,7 @@ public struct FileTransferBatchProgress: Equatable {
         self.totalCount = totalCount
         self.currentIndex = currentIndex
         self.currentSourcePath = currentSourcePath
+        self.currentItemBytes = currentItemBytes
         self.completedCount = completedCount
         self.failedCount = failedCount
         self.skippedCount = skippedCount
@@ -241,7 +246,7 @@ public struct FileTransferBatchProgress: Equatable {
     }
 }
 
-/// 批量移动 / 复制结果：严格互斥区分已完成、失败（含缺失源）、已跳过与未开始，保留编号后路径、原路径及逐项即时指纹。
+/// 批量移动 / 复制结果：严格互斥区分已完成、失败（含缺失源）、已跳过、中途取消与未开始，保留编号后路径、原路径及逐项即时指纹。
 public struct FileTransferBatchResult: Equatable {
     public struct Pair: Equatable {
         public let current: URL
@@ -260,6 +265,7 @@ public struct FileTransferBatchResult: Equatable {
     public var failed: Int = 0
     public var missing: Int = 0
     public var alreadyInDestination: Int = 0
+    public var cancelledInFlight: Int = 0
     public var notStarted: Int = 0
     public var fingerprintFailedCount: Int = 0
     public var cancelled: Bool = false
@@ -276,9 +282,9 @@ public struct FileTransferBatchResult: Equatable {
         return result
     }
 
-    /// 是否全部源文件均不存在（无成功、无已在目标目录、无未开始、且所有项均因源缺失失败）
+    /// 是否全部源文件均不存在（无成功、无已在目标目录、无中途取消、无未开始、且所有项均因源缺失失败）
     public func allSourcesMissing(totalCount: Int) -> Bool {
-        done.isEmpty && alreadyInDestination == 0 && notStarted == 0 && missing == totalCount && missing == failed
+        done.isEmpty && alreadyInDestination == 0 && cancelledInFlight == 0 && notStarted == 0 && missing == totalCount && missing == failed
     }
 }
 
@@ -306,11 +312,13 @@ public enum FileTransferBatch {
         )
     }
 
-    /// 执行批量移动到 / 复制到目标目录，支持单项边界取消、逐项完成即采指纹与按项目数进度回调。
+    /// 执行批量移动到 / 复制到目标目录，支持单项内分块字节进度与中途取消、逐项完成即采指纹与整体进度回调。
     ///
-    /// 取消语义：仅在每个源项目开始前检查 `isCancelled()`。
+    /// 取消语义：
     /// - 取消发生在某项开始前：当前项及后续所有项标记为 `.notStarted`，置 `cancelled = true` 并立刻停止；
-    /// - 取消发生在最后一项执行期间：最后一项仍完整落地并自然结束，`cancelled` 保持 `false`，不把已完成批次误报为取消。
+    /// - 取消发生在某项分块复制或跨卷移动途中：立即清理未完成的半成品目标并保持源文件完好，当前项标记为 `.cancelled`，
+    ///   后续所有项标记为 `.notStarted`，置 `cancelled = true` 并立刻停止；此前已完成项仍保留且可安全撤销；
+    /// - 取消信号在最后一项落盘完成后才到达：最后一项已落地且无未完成项，`cancelled` 保持 `false`。
     public static func execute(
         sourcePaths: [String],
         destDir: URL,
@@ -318,6 +326,9 @@ public enum FileTransferBatch {
         missingSourceMessage: String,
         destinationInsideSourceMessage: String,
         fileManager: FileManager = .default,
+        chunkSize: Int = FileTransferExecutor.defaultChunkSize,
+        scratchRegistry: ScratchDirectoryRegistry = ScratchDirectoryRegistry(),
+        forceCrossVolumeMove: Bool = false,
         isCancelled: () -> Bool = { false },
         captureFingerprint: ((URL) -> FileFingerprint?)? = FileFingerprint.capture,
         onProgress: ((FileTransferBatchProgress) -> Void)? = nil
@@ -327,7 +338,7 @@ public enum FileTransferBatch {
         var result = FileTransferBatchResult()
         result.itemResults.reserveCapacity(totalCount)
 
-        for index in 0..<totalCount {
+        itemLoop: for index in 0..<totalCount {
             if isCancelled() {
                 result.cancelled = true
                 for remainingIndex in index..<totalCount {
@@ -336,7 +347,7 @@ public enum FileTransferBatch {
                         FileTransferItemResult(sourcePath: sourcePaths[remainingIndex], outcome: .notStarted)
                     )
                 }
-                break
+                break itemLoop
             }
 
             let sourcePath = sourcePaths[index]
@@ -346,6 +357,7 @@ public enum FileTransferBatch {
                 totalCount: totalCount,
                 currentIndex: index,
                 currentSourcePath: sourcePath,
+                currentItemBytes: nil,
                 completedCount: result.done.count,
                 failedCount: result.failed,
                 skippedCount: result.alreadyInDestination,
@@ -384,21 +396,30 @@ public enum FileTransferBatch {
                         outcome: .failed(reason: destinationInsideSourceMessage, isMissing: false)
                     )
                 case .ok:
-                    // 重名时自动编号，非包目录保留完整目录名
-                    let (baseName, ext) = UniqueName.splitName(for: sourceURL, fileManager: fileManager)
-                    let destURL = UniqueName.fileURL(
-                        baseName: baseName,
-                        ext: ext,
-                        in: destDir,
-                        fileManager: fileManager
-                    )
                     do {
-                        if mode == .move {
-                            try fileManager.moveItem(at: sourceURL, to: destURL)
-                        } else {
-                            // APFS 上 copyItem 为克隆，大文件也几乎瞬间完成
-                            try fileManager.copyItem(at: sourceURL, to: destURL)
-                        }
+                        let destURL = try FileTransferExecutor.transferItem(
+                            from: sourceURL,
+                            into: destDir,
+                            mode: mode,
+                            chunkSize: chunkSize,
+                            fileManager: fileManager,
+                            scratchRegistry: scratchRegistry,
+                            forceCrossVolumeMove: forceCrossVolumeMove,
+                            isCancelled: isCancelled,
+                            onProgress: { byteProgress in
+                                onProgress?(FileTransferBatchProgress(
+                                    processedCount: processedBefore,
+                                    totalCount: totalCount,
+                                    currentIndex: index,
+                                    currentSourcePath: sourcePath,
+                                    currentItemBytes: byteProgress,
+                                    completedCount: result.done.count,
+                                    failedCount: result.failed,
+                                    skippedCount: result.alreadyInDestination,
+                                    latestResult: nil
+                                ))
+                            }
+                        )
                         let originalURL: URL? = mode == .move ? sourceURL : nil
                         let fingerprint = captureFingerprint?(destURL)
                         if let fingerprint {
@@ -414,6 +435,21 @@ public enum FileTransferBatch {
                             sourcePath: sourcePath,
                             outcome: .completed(destination: destURL, original: originalURL, fingerprint: fingerprint)
                         )
+                    } catch FileTransferExecutor.Failure.cancelled {
+                        result.cancelled = true
+                        result.cancelledInFlight += 1
+                        result.itemResults.append(
+                            FileTransferItemResult(sourcePath: sourcePath, outcome: .cancelled)
+                        )
+                        if index + 1 < totalCount {
+                            for remainingIndex in (index + 1)..<totalCount {
+                                result.notStarted += 1
+                                result.itemResults.append(
+                                    FileTransferItemResult(sourcePath: sourcePaths[remainingIndex], outcome: .notStarted)
+                                )
+                            }
+                        }
+                        break itemLoop
                     } catch {
                         result.failed += 1
                         let message = error.localizedDescription
@@ -433,6 +469,7 @@ public enum FileTransferBatch {
                 totalCount: totalCount,
                 currentIndex: nil,
                 currentSourcePath: nil,
+                currentItemBytes: nil,
                 completedCount: result.done.count,
                 failedCount: result.failed,
                 skippedCount: result.alreadyInDestination,

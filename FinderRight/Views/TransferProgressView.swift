@@ -11,6 +11,7 @@ private enum TransferDetailFilter: String, CaseIterable, Identifiable {
     case completed
     case failed
     case skipped
+    case cancelled
     case notStarted
 
     var id: String { rawValue }
@@ -21,6 +22,7 @@ private enum TransferDetailFilter: String, CaseIterable, Identifiable {
         case .completed: return "已完成"
         case .failed: return "失败"
         case .skipped: return "已跳过"
+        case .cancelled: return "已取消"
         case .notStarted: return "未开始"
         }
     }
@@ -35,6 +37,7 @@ private enum TransferDetailFilter: String, CaseIterable, Identifiable {
         case (.completed, .completed): return true
         case (.failed, .failed): return true
         case (.skipped, .skippedAlreadyInDestination): return true
+        case (.cancelled, .cancelled): return true
         case (.notStarted, .notStarted): return true
         default: return false
         }
@@ -43,7 +46,7 @@ private enum TransferDetailFilter: String, CaseIterable, Identifiable {
 
 // MARK: - 局部 Esc 支持的非激活面板
 
-/// 批量传输进度与结果面板：
+/// 传输与解压进度与结果面板：
 /// - 继承 `FRTransientPanel`（`.nonactivatingPanel`），不抢占常规应用前台；
 /// - 仅在本面板获得键盘焦点时响应 `Esc`：若选中任务可取消则请求取消，否则仅隐藏窗口（不取消后台任务）。
 final class TransferProgressPanel: FRTransientPanel {
@@ -65,6 +68,14 @@ struct TransferProgressView: View {
     let onHide: () -> Void
     @FRState private var detailFilter: TransferDetailFilter = .all
     @AppStorage(FRThemeID.storageKey) private var themeRaw = FRThemeID.midnight.rawValue
+
+    private static let byteFormatter: ByteCountFormatter = {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        formatter.allowedUnits = [.useBytes, .useKB, .useMB, .useGB, .useTB]
+        formatter.includesUnit = true
+        return formatter
+    }()
 
     private var selectedTask: TransferBatchTask? {
         manager.selectedTask
@@ -108,7 +119,7 @@ struct TransferProgressView: View {
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(L("批量传输"))
+                Text(L("传输与解压"))
                     .font(.system(size: 15, weight: .bold))
                     .foregroundColor(FRTheme.text)
                 Text(verbatim: headerSubtitle)
@@ -132,7 +143,11 @@ struct TransferProgressView: View {
 
     private var headerSymbol: String {
         if let task = selectedTask {
-            return task.mode == .move ? "folder.badge.gearshape" : "doc.on.doc"
+            switch task.operation {
+            case .move: return "folder.badge.gearshape"
+            case .copy: return "doc.on.doc"
+            case .decompress: return "shippingbox.and.arrow.backward"
+            }
         }
         return "arrow.left.arrow.right.square"
     }
@@ -140,12 +155,12 @@ struct TransferProgressView: View {
     private var headerSubtitle: String {
         let active = manager.activeTaskCount
         if active > 0 {
-            return String(format: L("%d 个任务进行中，共 %d 个批次"), active, manager.tasks.count)
+            return String(format: L("%d 个任务进行中，共 %d 个任务"), active, manager.tasks.count)
         }
         if manager.tasks.isEmpty {
-            return L("当前没有进行中或最近的批量传输任务")
+            return L("当前没有进行中或最近的传输与解压任务")
         }
-        return String(format: L("本会话共 %d 个传输批次"), manager.tasks.count)
+        return String(format: L("本会话共 %d 个任务"), manager.tasks.count)
     }
 
     // MARK: - 多任务切换条
@@ -167,7 +182,7 @@ struct TransferProgressView: View {
                                 .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
                                 .foregroundColor(isSelected ? FRTheme.accentText : FRTheme.text)
                                 .lineLimit(1)
-                            Text(verbatim: "\(task.processedCount)/\(task.totalCount)")
+                            Text(verbatim: switcherBadgeText(task))
                                 .font(.system(size: 11))
                                 .monospacedDigit()
                                 .foregroundColor(isSelected ? FRTheme.accentText.opacity(0.8) : FRTheme.mute)
@@ -229,17 +244,9 @@ struct TransferProgressView: View {
                     .accessibilityIdentifier("transfer.status")
             }
 
-            // 项目数进度条（不估算百分比速度或剩余时间）
+            // 进度条（单大文件与多项目实时字节进度；不确定总字节的解压使用不确定进度条）
             VStack(alignment: .leading, spacing: 5) {
-                ProgressView(
-                    value: Double(min(task.processedCount, max(1, task.totalCount))),
-                    total: Double(max(1, task.totalCount))
-                )
-                .progressViewStyle(.linear)
-                .tint(phaseAccentColor(task.phase))
-                .accessibilityIdentifier("transfer.progress")
-                .accessibilityLabel(Text(L("传输进度")))
-                .accessibilityValue(Text(verbatim: progressDescription(task)))
+                progressBar(for: task)
 
                 HStack(spacing: 8) {
                     Text(verbatim: progressDescription(task))
@@ -247,9 +254,10 @@ struct TransferProgressView: View {
                         .monospacedDigit()
                         .foregroundColor(FRTheme.text)
                     Spacer(minLength: 8)
-                    if let currentName = task.currentItemName, task.phase.isActive {
-                        Text(String(format: L("当前：%@"), currentName))
+                    if let currentDetail = activeCurrentDetail(task) {
+                        Text(verbatim: currentDetail)
                             .font(.system(size: 11.5))
+                            .monospacedDigit()
                             .foregroundColor(FRTheme.mute)
                             .lineLimit(1)
                             .truncationMode(.middle)
@@ -293,7 +301,7 @@ struct TransferProgressView: View {
                     .disabled(!task.canRequestCancel)
                     .accessibilityIdentifier("transfer.cancel")
                     .accessibilityLabel(Text(verbatim: cancelButtonTitle(task)))
-                    .accessibilityHint(Text(L("在下一项开始前停止，不中断当前正在写入的项目")))
+                    .accessibilityHint(Text(cancelAccessibilityHint(task)))
                 } else {
                     undoControl(for: task)
                 }
@@ -319,15 +327,45 @@ struct TransferProgressView: View {
     }
 
     @ViewBuilder
+    private func progressBar(for task: TransferBatchTask) -> some View {
+        let isIndeterminate = ((task.phase == .running && !task.waitingForPassword) || task.phase == .cancelling)
+            && task.currentItemBytes?.fractionCompleted == nil
+            && (task.isDecompress || task.totalCount == 1)
+        if isIndeterminate {
+            ProgressView()
+                .progressViewStyle(.linear)
+                .tint(phaseAccentColor(task.phase))
+                .accessibilityIdentifier("transfer.progress")
+                .accessibilityLabel(Text(task.isDecompress ? L("解压进度") : L("传输进度")))
+                .accessibilityValue(Text(verbatim: progressDescription(task)))
+        } else {
+            let progressValue = overallProgressValue(task)
+            let progressTotal = Double(max(1, task.totalCount))
+            ProgressView(
+                value: min(progressValue, progressTotal),
+                total: progressTotal
+            )
+            .progressViewStyle(.linear)
+            .tint(phaseAccentColor(task.phase))
+            .accessibilityIdentifier("transfer.progress")
+            .accessibilityLabel(Text(task.isDecompress ? L("解压进度") : L("传输进度")))
+            .accessibilityValue(Text(verbatim: progressDescription(task)))
+        }
+    }
+
+    @ViewBuilder
     private func undoControl(for task: TransferBatchTask) -> some View {
         switch task.undoState {
         case .available(let count):
-            Button(String(format: L("撤销本批 %d 项"), count)) {
+            let buttonTitle = task.isDecompress
+                ? L("撤销解压")
+                : String(format: L("撤销本批 %d 项"), count)
+            Button(buttonTitle) {
                 manager.undoBatch(batchId: task.id)
             }
             .buttonStyle(.frPrimary)
             .accessibilityIdentifier("transfer.undo")
-            .accessibilityHint(Text(L("仅撤销当前批次中可安全恢复的项目")))
+            .accessibilityHint(Text(L("仅撤销当前任务中可安全恢复的项目")))
 
         case .undoing:
             Button(L("正在撤销…")) {}
@@ -395,7 +433,11 @@ struct TransferProgressView: View {
         return ScrollView {
             LazyVStack(spacing: 0) {
                 ForEach(Array(filtered.enumerated()), id: \.offset) { idx, item in
-                    TransferItemDetailRow(item: item, mode: task.mode)
+                    TransferItemDetailRow(
+                        item: item,
+                        operation: task.operation,
+                        decompressCancellationReason: task.decompressCancellationReason
+                    )
                     if idx + 1 < filtered.count {
                         FRDivider()
                     }
@@ -417,9 +459,7 @@ struct TransferProgressView: View {
     private func activePlaceholder(_ task: TransferBatchTask) -> some View {
         VStack(spacing: 6) {
             Spacer(minLength: 8)
-            Text(task.phase == .queued
-                 ? L("等待前一批传输完成后自动开始；现在取消不会改动任何文件。")
-                 : L("正在按项目顺序处理。取消操作会在当前项完成后停止后续项目。"))
+            Text(activePlaceholderText(task))
                 .font(.system(size: 12))
                 .foregroundColor(FRTheme.mute)
                 .multilineTextAlignment(.center)
@@ -435,10 +475,10 @@ struct TransferProgressView: View {
                 .font(.system(size: 26))
                 .foregroundColor(FRTheme.mute)
                 .accessibilityHidden(true)
-            Text(L("请选择上方批次查看详情"))
+            Text(L("请选择上方任务查看详情"))
                 .font(.system(size: 13, weight: .medium))
                 .foregroundColor(FRTheme.text)
-            Text(L("当前没有选中的传输批次；按 Esc 仅隐藏窗口，不会取消后台传输"))
+            Text(L("当前没有选中的任务；按 Esc 仅隐藏窗口，不会取消后台任务"))
                 .font(.system(size: 12))
                 .foregroundColor(FRTheme.mute)
                 .multilineTextAlignment(.center)
@@ -453,10 +493,10 @@ struct TransferProgressView: View {
                 .font(.system(size: 30))
                 .foregroundColor(FRTheme.mute)
                 .accessibilityHidden(true)
-            Text(L("暂无批量传输任务"))
+            Text(L("暂无传输或解压任务"))
                 .font(.system(size: 13, weight: .medium))
                 .foregroundColor(FRTheme.text)
-            Text(L("使用「移动到」或「复制到」常用目录时，耗时批次会在这里显示进度与详情"))
+            Text(L("使用「移动到」「复制到」常用目录或解压压缩包时，耗时任务会在这里显示进度与详情"))
                 .font(.system(size: 12))
                 .foregroundColor(FRTheme.mute)
                 .multilineTextAlignment(.center)
@@ -470,8 +510,8 @@ struct TransferProgressView: View {
     private var footerBar: some View {
         HStack(spacing: 8) {
             Text(manager.hasActiveTasks
-                 ? L("隐藏窗口不会取消后台传输，可从菜单栏重新打开")
-                 : L("按 Esc 隐藏窗口；任务进行中时按 Esc 取消当前选中批次"))
+                 ? L("隐藏窗口不会取消后台任务，可从菜单栏重新打开")
+                 : L("按 Esc 隐藏窗口；任务进行中时按 Esc 取消当前选中任务"))
                 .font(.system(size: 11.5))
                 .foregroundColor(FRTheme.mute)
                 .lineLimit(1)
@@ -489,13 +529,34 @@ struct TransferProgressView: View {
     // MARK: - 文案与颜色派生
 
     private func taskShortTitle(_ task: TransferBatchTask) -> String {
-        let verb = task.mode == .move ? L("移动到") : L("复制到")
-        return "\(verb) \(OperationRecord.truncatedSubject(task.destinationName, maxWidth: 18))"
+        switch task.operation {
+        case .move:
+            return "\(L("移动到")) \(OperationRecord.truncatedSubject(task.destinationName, maxWidth: 18))"
+        case .copy:
+            return "\(L("复制到")) \(OperationRecord.truncatedSubject(task.destinationName, maxWidth: 18))"
+        case .decompress:
+            return "\(L("解压")) \(OperationRecord.truncatedSubject(task.subject, maxWidth: 18))"
+        }
+    }
+
+    private func switcherBadgeText(_ task: TransferBatchTask) -> String {
+        if task.phase.isActive,
+           task.totalCount == 1,
+           let fraction = task.currentItemBytes?.fractionCompleted {
+            return "\(Int((fraction * 100).rounded()))%"
+        }
+        return "\(task.processedCount)/\(task.totalCount)"
     }
 
     private func actionHeading(_ task: TransferBatchTask) -> String {
-        let fmt = task.mode == .move ? L("移动到“%@” · %@") : L("复制到“%@” · %@")
-        return String(format: fmt, task.destinationName, task.subject)
+        switch task.operation {
+        case .move:
+            return String(format: L("移动到“%@” · %@"), task.destinationName, task.subject)
+        case .copy:
+            return String(format: L("复制到“%@” · %@"), task.destinationName, task.subject)
+        case .decompress:
+            return String(format: L("解压“%@”到“%@”"), task.subject, task.destinationName)
+        }
     }
 
     private func phaseTitle(_ phase: TransferBatchTask.Phase) -> String {
@@ -528,21 +589,94 @@ struct TransferProgressView: View {
         }
     }
 
+    private func overallProgressValue(_ task: TransferBatchTask) -> Double {
+        if task.phase.isActive, let fraction = task.currentItemBytes?.fractionCompleted {
+            return Double(task.processedCount) + fraction
+        }
+        return Double(min(task.processedCount, max(1, task.totalCount)))
+    }
+
+    private func formatByteProgress(_ progress: FileTransferByteProgress) -> String {
+        let doneText = Self.byteFormatter.string(fromByteCount: progress.completedBytes)
+        if let totalBytes = progress.totalBytes, totalBytes > 0 {
+            let effectiveTotal = max(totalBytes, progress.completedBytes)
+            let totalText = Self.byteFormatter.string(fromByteCount: effectiveTotal)
+            let percent = Int(((progress.fractionCompleted ?? 0) * 100).rounded())
+            return "\(doneText) / \(totalText) (\(percent)%)"
+        }
+        return String(format: L("已传输 %@"), doneText)
+    }
+
     private func progressDescription(_ task: TransferBatchTask) -> String {
-        String(format: L("已处理 %d / %d 项"), task.processedCount, task.totalCount)
+        if task.isDecompress {
+            if task.phase == .queued {
+                return L("等待前一项归档任务完成…")
+            }
+            if task.waitingForPassword {
+                return L("等待输入解压密码…")
+            }
+            if task.phase == .cancelling {
+                return L("正在停止解压并清理临时文件…")
+            }
+            if task.phase.isActive {
+                if let bytes = task.currentItemBytes, bytes.totalBytes != nil || bytes.completedBytes > 0 {
+                    return formatByteProgress(bytes)
+                }
+                return L("正在解压压缩包…")
+            }
+            return task.completedCount > 0 ? L("已完成解压") : phaseTitle(task.phase)
+        }
+
+        let itemText = String(format: L("已处理 %d / %d 项"), task.processedCount, task.totalCount)
+        if task.phase.isActive, let bytes = task.currentItemBytes,
+           bytes.totalBytes != nil || bytes.completedBytes > 0 {
+            return "\(itemText) · \(formatByteProgress(bytes))"
+        }
+        return itemText
+    }
+
+    private func activeCurrentDetail(_ task: TransferBatchTask) -> String? {
+        guard task.phase.isActive else { return nil }
+        guard let currentName = task.currentItemName else { return nil }
+        return String(format: L("当前：%@"), currentName)
+    }
+
+    private func activePlaceholderText(_ task: TransferBatchTask) -> String {
+        if task.isDecompress {
+            if task.phase == .queued {
+                return L("等待前一项归档任务完成后自动开始；现在取消不会改动任何文件。")
+            }
+            if task.waitingForPassword {
+                return L("请在密码输入窗口中填写解压密码，或点击密码窗口中的取消。")
+            }
+            return L("正在解压到同卷临时目录，完成后原子放回当前文件夹；中途取消会自动清理临时文件。")
+        }
+        if task.phase == .queued {
+            return L("等待前一批传输完成后自动开始；现在取消不会改动任何文件。")
+        }
+        return L("支持中途取消：已完成的项会保留并可撤销，正在写入的半成品目标会自动清理且源文件完好。")
     }
 
     private func terminalCountsSummary(_ task: TransferBatchTask) -> String {
         var parts: [String] = []
         if task.completedCount > 0 {
-            let fmt = task.mode == .move ? L("已移动 %d") : L("已复制 %d")
-            parts.append(String(format: fmt, task.completedCount))
+            switch task.operation {
+            case .move:
+                parts.append(String(format: L("已移动 %d"), task.completedCount))
+            case .copy:
+                parts.append(String(format: L("已复制 %d"), task.completedCount))
+            case .decompress:
+                parts.append(String(format: L("已解压 %d"), task.completedCount))
+            }
         }
         if task.failedCount > 0 {
             parts.append(String(format: L("失败 %d"), task.failedCount))
         }
         if task.skippedCount > 0 {
             parts.append(String(format: L("已跳过 %d"), task.skippedCount))
+        }
+        if task.cancelledCount > 0 {
+            parts.append(String(format: L("已取消 %d"), task.cancelledCount))
         }
         if task.notStartedCount > 0 {
             parts.append(String(format: L("未开始 %d"), task.notStartedCount))
@@ -557,10 +691,20 @@ struct TransferProgressView: View {
         case .cancelling:
             return L("正在停止…")
         case .running:
-            return task.isLastItemRunning ? L("当前为最后一项") : L("取消后续项")
+            if task.waitingForPassword {
+                return L("等待输入密码")
+            }
+            return task.isDecompress ? L("取消解压") : L("取消传输")
         default:
             return L("取消")
         }
+    }
+
+    private func cancelAccessibilityHint(_ task: TransferBatchTask) -> String {
+        if task.isDecompress {
+            return L("立即终止解压进程并清理临时目录")
+        }
+        return L("立即停止当前传输，清理未完成的目标文件并保留已完成项目")
     }
 
     private struct BannerInfo {
@@ -579,10 +723,10 @@ struct TransferProgressView: View {
                 background: FRTheme.warnBackground
             )
         }
-        if task.phase == .running && task.isLastItemRunning {
+        if task.phase == .running && task.waitingForPassword {
             return BannerInfo(
-                symbol: "info.circle.fill",
-                text: L("当前正在处理最后一项，无后续项目可取消"),
+                symbol: "lock.fill",
+                text: L("请在弹出的密码窗口中输入解压密码或取消"),
                 color: FRTheme.mute,
                 background: FRTheme.hover
             )
@@ -594,6 +738,54 @@ struct TransferProgressView: View {
                 color: FRTheme.warnText,
                 background: FRTheme.warnBackground
             )
+        }
+        if task.phase == .cancelled {
+            if task.isDecompress {
+                let text: String
+                if task.decompressCancellationReason == .passwordPrompt {
+                    text = L("已取消输入解压密码，未改动磁盘")
+                } else if task.notStartedCount > 0 && task.cancelledCount == 0 {
+                    text = L("排队中已取消，未开始解压")
+                } else {
+                    text = L("已取消解压，未完成的临时目录已清理")
+                }
+                return BannerInfo(
+                    symbol: "info.circle.fill",
+                    text: text,
+                    color: FRTheme.mute,
+                    background: FRTheme.hover
+                )
+            }
+            let unfinished = task.cancelledCount + task.notStartedCount
+            if task.completedCount > 0 {
+                let text: String
+                if task.undoableCount > 0 {
+                    text = String(
+                        format: L("已取消：已完成 %d 项（可撤销），未完成 %d 项且源文件保持完好"),
+                        task.completedCount,
+                        unfinished
+                    )
+                } else {
+                    text = String(
+                        format: L("已取消：已完成 %d 项，未完成 %d 项且源文件保持完好"),
+                        task.completedCount,
+                        unfinished
+                    )
+                }
+                return BannerInfo(
+                    symbol: "info.circle.fill",
+                    text: text,
+                    color: FRTheme.mute,
+                    background: FRTheme.hover
+                )
+            } else if task.cancelledCount > 0 {
+                return BannerInfo(
+                    symbol: "info.circle.fill",
+                    text: L("已中途取消，未完成的目标文件已清理，源文件保持完好"),
+                    color: FRTheme.mute,
+                    background: FRTheme.hover
+                )
+            }
         }
         if !task.phase.isActive && task.fingerprintFailedCount > 0 {
             let text: String
@@ -630,6 +822,7 @@ struct TransferProgressView: View {
         case .completed: return task.completedCount
         case .failed: return task.failedCount
         case .skipped: return task.skippedCount
+        case .cancelled: return task.cancelledCount
         case .notStarted: return task.notStartedCount
         }
     }
@@ -648,7 +841,8 @@ struct TransferProgressView: View {
 
 private struct TransferItemDetailRow: View {
     let item: FileTransferItemResult
-    let mode: FileTransferCheck.Mode
+    let operation: TransferBatchTask.Operation
+    let decompressCancellationReason: ArchiveExtractor.CancellationReason?
 
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
@@ -709,6 +903,14 @@ private struct TransferItemDetailRow: View {
         case .skippedAlreadyInDestination:
             return L("项目已在目标文件夹中，未改动")
 
+        case .cancelled:
+            if operation == .decompress {
+                return decompressCancellationReason == .passwordPrompt
+                    ? L("已取消输入解压密码，未改动磁盘")
+                    : L("已中途取消解压，临时目录已清理")
+            }
+            return L("已中途取消，未完成目标已清理，源文件完好")
+
         case .notStarted:
             return L("取消前尚未开始，未改动磁盘")
         }
@@ -719,6 +921,7 @@ private struct TransferItemDetailRow: View {
         case .completed: return "checkmark.circle.fill"
         case .failed: return "exclamationmark.triangle.fill"
         case .skippedAlreadyInDestination: return "arrow.uturn.right.circle"
+        case .cancelled: return "xmark.circle"
         case .notStarted: return "minus.circle"
         }
     }
@@ -727,15 +930,21 @@ private struct TransferItemDetailRow: View {
         switch item.outcome {
         case .completed: return FRTheme.okText
         case .failed: return FRTheme.warnText
-        case .skippedAlreadyInDestination, .notStarted: return FRTheme.mute
+        case .skippedAlreadyInDestination, .cancelled, .notStarted: return FRTheme.mute
         }
     }
 
     private var statusText: String {
         switch item.outcome {
-        case .completed: return mode == .move ? L("已移动") : L("已复制")
+        case .completed:
+            switch operation {
+            case .move: return L("已移动")
+            case .copy: return L("已复制")
+            case .decompress: return L("已解压")
+            }
         case .failed: return L("失败")
         case .skippedAlreadyInDestination: return L("已跳过")
+        case .cancelled: return L("已取消")
         case .notStarted: return L("未开始")
         }
     }
@@ -744,7 +953,7 @@ private struct TransferItemDetailRow: View {
         switch item.outcome {
         case .completed: return .ok
         case .failed: return .warn
-        case .skippedAlreadyInDestination, .notStarted: return .neutral
+        case .skippedAlreadyInDestination, .cancelled, .notStarted: return .neutral
         }
     }
 }
@@ -771,7 +980,7 @@ final class TransferProgressController: NSObject, NSWindowDelegate {
         }
     }
 
-    /// 显示传输进度与详情面板。
+    /// 显示传输与解压进度面板。
     /// - focusPanel:
     ///   - `false`（自动延迟弹出）：若面板已可见且用户已有有效选择，严格保留原选择、筛选与键盘焦点；
     ///   - `true`（用户主动点击菜单栏或「查看详情」）：按显式目标定位并聚焦面板。
@@ -791,7 +1000,7 @@ final class TransferProgressController: NSObject, NSWindowDelegate {
                 minSize: Self.minimumSize,
                 autosaveKey: "transferProgress"
             )
-            panel.title = L("批量传输")
+            panel.title = L("传输与解压")
             panel.delegate = self
             panel.onEscapePressed = { [weak self] in
                 self?.handleEscape()
@@ -816,7 +1025,7 @@ final class TransferProgressController: NSObject, NSWindowDelegate {
         }
     }
 
-    /// 仅隐藏/关闭窗口，绝不取消任何正在进行的后台传输任务。
+    /// 仅隐藏/关闭窗口，绝不取消任何正在进行的后台任务。
     func hide() {
         manager.setPanelVisible(false)
         panel?.close()

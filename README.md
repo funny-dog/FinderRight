@@ -34,12 +34,12 @@
 - 🔗 **复制适应性链接** —— 为选中的本地文件或文件夹创建适应性链接（默认快捷键 ⌃H），粘贴到 Obsidian、Apple 备忘录等笔记应用即可点击打开，文件移动或重命名后仍保持有效。
 - 💾 **查看磁盘占用** —— 在右键菜单顶部实时显示文件或文件夹大小，点击可查看子项占用排行，大目录扫描时逐批即时展示已统计项与扫描中目录，并支持逐级进入子目录查看。
 - 🔍 **快速搜索** —— 默认按 ⇧⌘G 替代系统「前往文件夹」，支持本机文件名实时搜索、路径直达与 Tab 补全、固定窗口与全局唤起。
-- 📁 **移动到 / 复制到** —— 一键将选中项送到常用目录，支持按最近使用排序。
+- 📁 **移动到 / 复制到** —— 一键将选中项送到常用目录，支持按最近使用排序，耗时传输实时展示字节进度、支持中途取消并清理半成品，已完成项可按批撤销。
 - 🛠 **开发者工具** —— 集成复制哈希、符号链接、项目相对路径、目录树、文件比较、本地 Git 状态和自定义命令，可单独开关与排序。
 - 🖼️ **图片快速转换 / 缩放** —— 选中图片时可批量转换格式（PNG / JPEG / HEIC）或按常用尺寸等比缩放，并支持撤销。
 - 🖨️ **右键打印** —— 选中文件且本机存在可用打印机时自动出现（默认快捷键 ⌘P），支持在「默认应用直接打印」与「打印设置弹窗（支持实时预览、方向、缩放、页边距、九宫格与拖拽定位、页码范围、纸张、色彩、份数与双面）」之间切换，也支持在快速搜索动作菜单中调用。
 - ✏️ **批量重命名** —— 多选后按查找替换、前后缀、序号、日期或大小写批量改名，预览提供字符级增删差异高亮并可展开核对完整长文件名，确认后执行并支持撤销。
-- 📦 **压缩 / 解压** —— 快速打包含 UTF-8 文件名的 ZIP 压缩包，或直接解压常见归档文件。
+- 📦 **压缩 / 解压** —— 快速打包含 UTF-8 文件名的 ZIP 压缩包，或直接解压常见归档文件（耗时解压支持进度查看与中途取消并自动清理临时目录）。
 - 👀 **扩展空格预览** —— 增强系统快速查看，按空格即可预览文件夹、压缩包、源码配置和渲染后的 Markdown。
 - 👁 **切换隐藏文件** —— 一键显示或隐藏隐藏文件，即时生效无需重启 Finder。
 - ↩️ **撤销** —— 按 ⌘Z 即可撤销上一次移动、剪切、新建或压缩等操作。
@@ -197,7 +197,7 @@ iCloud Drive、Google Drive、OneDrive、Dropbox 等云盘是 macOS 的 File Pro
 <summary>其他已知行为</summary>
 
 - **加密 / 分卷压缩包**：加密 ZIP 会弹密码框；加密的 7z / RAR 和分卷包无法解压，会提示失败并自动清理临时文件。
-- **撤销**：只支持单级撤销，与访达自己的撤销按先后顺序共存；文件被改过或原位置有同名项时跳过，删除一律进废纸篓。批量移动／复制取消发生在项目之间，不中断当前正在写入的单个文件／文件夹；若本批已完成且未被后续操作覆盖，可在进度面板中直接撤销本批可安全恢复的项目。
+- **撤销与中断取消**：只支持单级撤销，与访达自己的撤销按先后顺序共存；文件被改过或原位置有同名项时跳过，删除一律进废纸篓。移动到 / 复制到常用目录与解压均支持中途取消：正在写入的单个大文件、跨卷移动或解压子进程会立即停止并清理半成品/临时目录，保持源文件完好；本批已完成项保留明细并可在进度面板中直接撤销（直到被后续操作覆盖）。
 - **新建文件**：桌面新建不弹出访达窗口，其他目录仍自动选中新文件。
 - **轻量剪贴板**：默认跳过「密码」等系统密码应用及带有敏感或临时标记的剪贴板内容，可在「设置 → 扩展功能 → 剪贴板」中开启「记录密码等敏感内容」以允许存储。
 - **剪贴板新建**：文件名默认 `untitled`，可修改；文本类型从下拉框选择，最后一项「自定义」可填写后缀；图片可选 PNG、JPEG 或 HEIC，JPEG 的透明区域会铺白底。文本和图片分别记住上次成功创建时的格式，包括自定义文本后缀；取消或创建失败不更新记忆。
@@ -255,12 +255,12 @@ bash scripts/build.sh          # 产出 .app 与 DMG / ZIP
 - 🔗 **Copy Adaptive Link** — Create resilient local file or folder links (default shortcut ⌃H) for Obsidian, Apple Notes, and other note apps that stay valid even after moving or renaming.
 - 💾 **Disk Usage** — View file or folder sizes right at the top of Finder’s right-click menu, with a drill-down breakdown that streams scanned items incrementally for large folders while showing pending subfolders.
 - 🔍 **Quick Search** — Replace Go to Folder (⇧⌘G by default) to search local files by name, jump to paths with Tab completion, pin the window, or invoke it globally.
-- 📁 **Move To / Copy To** — Send selected items to favorite folders in one click with optional recent-first sorting.
+- 📁 **Move To / Copy To** — Send selected items to favorite folders in one click with optional recent-first sorting, real-time byte progress, mid-transfer cancellation with automatic cleanup, and per-batch undo.
 - 🛠 **Developer Tools** — Copy hashes, create symlinks, copy relative paths or directory trees, compare files, manage local Git status, and run custom commands, each toggleable and reorderable.
 - 🖼️ **Image Convert / Scale** — Batch convert selected images (PNG / JPEG / HEIC) or resize them proportionally to preset dimensions, with undo support.
 - 🖨️ **Right-Click Print** — Shown automatically when files are selected and a local printer is available (default shortcut ⌘P). Choose between direct default-app printing or FinderRight’s print dialog (with live preview, orientation, scale, margins, 9-grid or drag positioning, page range, plus printer-aware paper size, color, and duplex options), also available from Quick Search actions.
 - ✏️ **Batch Rename** — Rename multiple selected items by find & replace, prefix/suffix, numbering, date, or letter case, with character-level diff highlights in preview, expandable full names, and undo.
-- 📦 **Compress / Extract** — Create UTF-8 ZIP archives or extract common archive formats directly from the menu.
+- 📦 **Compress / Extract** — Create UTF-8 ZIP archives or extract common archive formats directly from the menu, with progress tracking and mid-extraction cancellation that cleans up staging files.
 - 👀 **Extended Quick Look Previews** — Enhance Space-bar Quick Look to inspect folders, archives, source/config files, and rendered Markdown.
 - 👁 **Toggle Hidden Files** — Show or hide hidden files instantly without restarting Finder.
 - ↩️ **Undo** — Press ⌘Z to undo your last move, cut, new file, or compression action.
@@ -420,7 +420,7 @@ In these places FinderRight's actions are available under **right-click → Serv
 <summary>Other known behavior</summary>
 
 - **Encrypted / multi-volume archives**: encrypted ZIPs prompt for a password; encrypted 7z / RAR and split archives fail with a message, and temporary files are cleaned up.
-- **Undo**: single-level only, interleaved with Finder's own undo; items that changed or whose original location is taken are skipped, and deletions always go to the Trash. Batch move/copy cancellation takes effect between items without interrupting an in-flight item; completed items from the latest batch can be undone directly from the transfer panel until replaced by a newer action.
+- **Undo & cancellation**: single-level only, interleaved with Finder's own undo; items that changed or whose original location is taken are skipped, and deletions always go to the Trash. Move To / Copy To and archive extraction can be cancelled mid-way: in-flight large file copies, cross-volume moves, and extraction subprocesses stop immediately and clean up incomplete outputs/staging folders while keeping source files intact; completed items from the latest batch remain undoable directly from the progress panel until replaced by a newer action.
 - **New File**: creating a file on the desktop does not open a Finder window; other folders still select the new file automatically.
 - **Lightweight clipboard**: items from built-in password apps (such as Passwords) or marked as sensitive or transient are skipped by default; enable "Save Passwords & Sensitive Items" in Settings → Extras → Clipboard to allow storing them.
 - **Create from Clipboard**: the file name defaults to `untitled` and can be changed. Select a text file type from the dropdown, or use its final Custom option to enter an extension. Images can be saved as PNG, JPEG or HEIC; transparent areas are filled white for JPEG. Text and images separately remember the last successfully used format, including custom text extensions; cancelling or a failed creation keeps the previous choice.

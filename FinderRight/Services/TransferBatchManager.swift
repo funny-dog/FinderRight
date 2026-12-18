@@ -4,8 +4,37 @@ import FinderRightKit
 
 private func L(_ key: String) -> String { NSLocalizedString(key, comment: "transfer") }
 
-/// 单批「移动到 / 复制到常用目录」在当前会话中的进度、结果与撤销状态。
+/// 单批「移动到 / 复制到常用目录」或「解压」在当前会话中的进度、结果与撤销状态。
 struct TransferBatchTask: Identifiable, Equatable {
+    enum Operation: Equatable {
+        case move
+        case copy
+        case decompress
+
+        init(_ mode: FileTransferCheck.Mode) {
+            switch mode {
+            case .move: self = .move
+            case .copy: self = .copy
+            }
+        }
+
+        var transferMode: FileTransferCheck.Mode? {
+            switch self {
+            case .move: return .move
+            case .copy: return .copy
+            case .decompress: return nil
+            }
+        }
+
+        var recordKind: OperationRecord.Kind {
+            switch self {
+            case .move: return .move
+            case .copy: return .copy
+            case .decompress: return .decompress
+            }
+        }
+    }
+
     enum Phase: Equatable {
         case queued
         case running
@@ -34,7 +63,7 @@ struct TransferBatchTask: Identifiable, Equatable {
     }
 
     let id: UUID
-    let mode: FileTransferCheck.Mode
+    let operation: Operation
     let destination: URL
     let sourcePaths: [String]
     let subject: String
@@ -46,9 +75,13 @@ struct TransferBatchTask: Identifiable, Equatable {
     var completedCount: Int
     var failedCount: Int
     var skippedCount: Int
+    var cancelledCount: Int
     var notStartedCount: Int
     var currentIndex: Int?
     var currentSourcePath: String?
+    var currentItemBytes: FileTransferByteProgress?
+    var waitingForPassword: Bool
+    var decompressCancellationReason: ArchiveExtractor.CancellationReason?
     var itemResults: [FileTransferItemResult]
     var undoableCount: Int
     var fingerprintFailedCount: Int
@@ -57,6 +90,130 @@ struct TransferBatchTask: Identifiable, Equatable {
     var errorMessage: String?
     var operationRecordId: UUID?
     var finishedAt: Date?
+
+    init(
+        id: UUID,
+        operation: Operation,
+        destination: URL,
+        sourcePaths: [String],
+        subject: String,
+        createdAt: Date,
+        phase: Phase,
+        processedCount: Int,
+        totalCount: Int,
+        completedCount: Int,
+        failedCount: Int,
+        skippedCount: Int,
+        cancelledCount: Int = 0,
+        notStartedCount: Int,
+        currentIndex: Int?,
+        currentSourcePath: String?,
+        currentItemBytes: FileTransferByteProgress? = nil,
+        waitingForPassword: Bool = false,
+        decompressCancellationReason: ArchiveExtractor.CancellationReason? = nil,
+        itemResults: [FileTransferItemResult],
+        undoableCount: Int,
+        fingerprintFailedCount: Int,
+        undoState: UndoState,
+        cancelHint: String?,
+        errorMessage: String?,
+        operationRecordId: UUID?,
+        finishedAt: Date?
+    ) {
+        self.id = id
+        self.operation = operation
+        self.destination = destination
+        self.sourcePaths = sourcePaths
+        self.subject = subject
+        self.createdAt = createdAt
+        self.phase = phase
+        self.processedCount = processedCount
+        self.totalCount = totalCount
+        self.completedCount = completedCount
+        self.failedCount = failedCount
+        self.skippedCount = skippedCount
+        self.cancelledCount = cancelledCount
+        self.notStartedCount = notStartedCount
+        self.currentIndex = currentIndex
+        self.currentSourcePath = currentSourcePath
+        self.currentItemBytes = currentItemBytes
+        self.waitingForPassword = waitingForPassword
+        self.decompressCancellationReason = decompressCancellationReason
+        self.itemResults = itemResults
+        self.undoableCount = undoableCount
+        self.fingerprintFailedCount = fingerprintFailedCount
+        self.undoState = undoState
+        self.cancelHint = cancelHint
+        self.errorMessage = errorMessage
+        self.operationRecordId = operationRecordId
+        self.finishedAt = finishedAt
+    }
+
+    init(
+        id: UUID,
+        mode: FileTransferCheck.Mode,
+        destination: URL,
+        sourcePaths: [String],
+        subject: String,
+        createdAt: Date,
+        phase: Phase,
+        processedCount: Int,
+        totalCount: Int,
+        completedCount: Int,
+        failedCount: Int,
+        skippedCount: Int,
+        cancelledCount: Int = 0,
+        notStartedCount: Int,
+        currentIndex: Int?,
+        currentSourcePath: String?,
+        currentItemBytes: FileTransferByteProgress? = nil,
+        itemResults: [FileTransferItemResult],
+        undoableCount: Int,
+        fingerprintFailedCount: Int,
+        undoState: UndoState,
+        cancelHint: String?,
+        errorMessage: String?,
+        operationRecordId: UUID?,
+        finishedAt: Date?
+    ) {
+        self.init(
+            id: id,
+            operation: Operation(mode),
+            destination: destination,
+            sourcePaths: sourcePaths,
+            subject: subject,
+            createdAt: createdAt,
+            phase: phase,
+            processedCount: processedCount,
+            totalCount: totalCount,
+            completedCount: completedCount,
+            failedCount: failedCount,
+            skippedCount: skippedCount,
+            cancelledCount: cancelledCount,
+            notStartedCount: notStartedCount,
+            currentIndex: currentIndex,
+            currentSourcePath: currentSourcePath,
+            currentItemBytes: currentItemBytes,
+            waitingForPassword: false,
+            decompressCancellationReason: nil,
+            itemResults: itemResults,
+            undoableCount: undoableCount,
+            fingerprintFailedCount: fingerprintFailedCount,
+            undoState: undoState,
+            cancelHint: cancelHint,
+            errorMessage: errorMessage,
+            operationRecordId: operationRecordId,
+            finishedAt: finishedAt
+        )
+    }
+
+    var mode: FileTransferCheck.Mode {
+        operation.transferMode ?? .copy
+    }
+
+    var isDecompress: Bool {
+        operation == .decompress
+    }
 
     var isLastItemRunning: Bool {
         guard phase == .running || phase == .cancelling,
@@ -72,7 +229,8 @@ struct TransferBatchTask: Identifiable, Equatable {
         case .queued:
             return true
         case .running:
-            return !isLastItemRunning
+            // 单大文件与最后一项均支持中途取消；仅加密压缩包等待密码输入时由密码窗口本身处理取消。
+            return !waitingForPassword
         case .cancelling, .completed, .partialFailure, .failed, .cancelled:
             return false
         }
@@ -87,10 +245,11 @@ struct TransferBatchTask: Identifiable, Equatable {
     }
 }
 
-/// 批量移动 / 复制任务调度器与会话内状态中心。
+/// 批量移动 / 复制与压缩包解压任务调度器及会话内状态中心。
 ///
-/// - 取消状态由独立 `stateLock` 实时读写，绝不排在忙碌的 `transferQueue` 后方；
+/// - 取消状态由独立 `stateLock` 实时读写，绝不排在忙碌的 `transferQueue` / `archiveQueue` 后方；
 /// - 排队中的任务取消后直接终结（零磁盘写入），队列轮到时直接跳过；
+/// - 运行中的单大文件复制、跨卷移动或压缩包解压均支持中途取消并清理半成品/暂存目录；
 /// - 进度回调按轻量时间窗节流，终态直通主线程并按批次 ID 精确更新，跨批次不串台；
 /// - 撤销按钮严格绑定批次 ID，在 `UndoCenter` 锁内原子校验后领取。
 final class TransferBatchManager: ObservableObject {
@@ -113,29 +272,37 @@ final class TransferBatchManager: ObservableObject {
             case finalized
         }
 
-        let mode: FileTransferCheck.Mode
+        let operation: TransferBatchTask.Operation
         let destination: URL
         let sourcePaths: [String]
         let subject: String
         let initialTask: TransferBatchTask
         var lifecycle: Lifecycle
         var cancelRequested: Bool
+        var waitingForPassword: Bool
         var processedCount: Int
         var totalCount: Int
         var currentIndex: Int?
         var lastProgressEmitUptime: TimeInterval
         var recordId: UUID?
         var revealWorkItem: DispatchWorkItem?
+        var cancellationToken: ProcessCancellationToken?
+        var decompressCancellationReason: ArchiveExtractor.CancellationReason?
     }
 
     private let transferQueue: DispatchQueue
+    private let archiveQueue: DispatchQueue
     private let undoCenter: UndoCenter
     private let recentOperations: RecentOperations
     private let fileManager: FileManager
+    private let scratchRegistry: ScratchDirectoryRegistry
+    private let chunkSize: Int
+    private let forceCrossVolumeMove: Bool
     private let revealDelay: TimeInterval
     private let progressThrottleInterval: TimeInterval
     private let maxRetainedFinishedTasks: Int
     private let runGuarded: (DispatchQueue, @escaping () -> Void) -> Bool
+    private let runArchiveTool: ((ArchiveExtractor.ToolCommand, ProcessCancellationToken) throws -> ProcessRunner.Result)?
     private let captureFingerprint: (URL) -> FileFingerprint?
     private let finderSnapshotProvider: () -> FinderUndoSnapshot?
     private let scheduleRemovalCheck: () -> Void
@@ -156,15 +323,20 @@ final class TransferBatchManager: ObservableObject {
 
     init(
         transferQueue: DispatchQueue = FinderRightService.transferQueue,
+        archiveQueue: DispatchQueue = FinderRightService.archiveQueue,
         undoCenter: UndoCenter = .shared,
         recentOperations: RecentOperations = .shared,
         fileManager: FileManager = .default,
+        scratchRegistry: ScratchDirectoryRegistry = ScratchDirectoryRegistry(),
+        chunkSize: Int = FileTransferExecutor.defaultChunkSize,
+        forceCrossVolumeMove: Bool = false,
         revealDelay: TimeInterval = 0.35,
         progressThrottleInterval: TimeInterval = 0.08,
         maxRetainedFinishedTasks: Int = 20,
         runGuarded: @escaping (DispatchQueue, @escaping () -> Void) -> Bool = { queue, work in
             FinderRightService.runGuarded(on: queue, work: work)
         },
+        runArchiveTool: ((ArchiveExtractor.ToolCommand, ProcessCancellationToken) throws -> ProcessRunner.Result)? = nil,
         captureFingerprint: @escaping (URL) -> FileFingerprint? = FileFingerprint.capture,
         finderSnapshotProvider: @escaping () -> FinderUndoSnapshot? = { FinderUndoMenu.snapshot() },
         scheduleRemovalCheck: @escaping () -> Void = { FinderRightService.scheduleRemovalCheck() },
@@ -174,13 +346,18 @@ final class TransferBatchManager: ObservableObject {
         logHandler: @escaping (String) -> Void = { NSLog("[TransferBatchManager] %@", LogRedaction.redactPaths($0)) }
     ) {
         self.transferQueue = transferQueue
+        self.archiveQueue = archiveQueue
         self.undoCenter = undoCenter
         self.recentOperations = recentOperations
         self.fileManager = fileManager
+        self.scratchRegistry = scratchRegistry
+        self.chunkSize = chunkSize
+        self.forceCrossVolumeMove = forceCrossVolumeMove
         self.revealDelay = revealDelay
         self.progressThrottleInterval = progressThrottleInterval
         self.maxRetainedFinishedTasks = maxRetainedFinishedTasks
         self.runGuarded = runGuarded
+        self.runArchiveTool = runArchiveTool
         self.captureFingerprint = captureFingerprint
         self.finderSnapshotProvider = finderSnapshotProvider
         self.scheduleRemovalCheck = scheduleRemovalCheck
@@ -280,12 +457,20 @@ final class TransferBatchManager: ObservableObject {
         }
     }
 
+    /// 是否属于「加密压缩包密码输入框点取消」产生的取消记录：用户刚刚主动关闭密码框，无需再弹多余 Toast。
+    func isPasswordPromptCancellation(for recordId: UUID) -> Bool {
+        withStateLock {
+            guard let batchId = recordToBatchId[recordId] else { return false }
+            return entries[batchId]?.decompressCancellationReason == .passwordPrompt
+        }
+    }
+
     /// 供取消 / 失败 Toast 的「查看详情」按钮或菜单栏入口重新定位到指定任务。
     func batchId(for recordId: UUID) -> UUID? {
         withStateLock { recordToBatchId[recordId] }
     }
 
-    // MARK: - 入队与执行
+    // MARK: - 入队与执行（移动到 / 复制到常用目录）
 
     /// 提交一批移动或复制任务。若应用正在退出（`runGuarded` 拒绝），返回 nil 且不留下排队任务。
     @discardableResult
@@ -300,7 +485,7 @@ final class TransferBatchManager: ObservableObject {
 
         let initialTask = TransferBatchTask(
             id: batchId,
-            mode: mode,
+            operation: .init(mode),
             destination: destDir,
             sourcePaths: sourcePaths,
             subject: subject,
@@ -311,9 +496,13 @@ final class TransferBatchManager: ObservableObject {
             completedCount: 0,
             failedCount: 0,
             skippedCount: 0,
+            cancelledCount: 0,
             notStartedCount: 0,
             currentIndex: nil,
             currentSourcePath: nil,
+            currentItemBytes: nil,
+            waitingForPassword: false,
+            decompressCancellationReason: nil,
             itemResults: [],
             undoableCount: 0,
             fingerprintFailedCount: 0,
@@ -326,24 +515,27 @@ final class TransferBatchManager: ObservableObject {
 
         withStateLock {
             entries[batchId] = ControlEntry(
-                mode: mode,
+                operation: .init(mode),
                 destination: destDir,
                 sourcePaths: sourcePaths,
                 subject: subject,
                 initialTask: initialTask,
                 lifecycle: .queued,
                 cancelRequested: false,
+                waitingForPassword: false,
                 processedCount: 0,
                 totalCount: sourcePaths.count,
                 currentIndex: nil,
                 lastProgressEmitUptime: 0,
                 recordId: nil,
-                revealWorkItem: nil
+                revealWorkItem: nil,
+                cancellationToken: nil,
+                decompressCancellationReason: nil
             )
         }
 
         let accepted = runGuarded(transferQueue) { [weak self] in
-            self?.runBatchOnQueue(batchId: batchId)
+            self?.runTransferBatchOnQueue(batchId: batchId, mode: mode)
         }
 
         guard accepted else {
@@ -362,18 +554,110 @@ final class TransferBatchManager: ObservableObject {
         return batchId
     }
 
-    // MARK: - 实时取消（不排在 transferQueue 后面）
+    // MARK: - 入队与执行（解压压缩包）
 
-    /// 请求取消指定批次。
+    /// 提交一个解压任务到 `archiveQueue`，支持实时取消子进程、清理暂存目录与进度面板展示。
+    @discardableResult
+    func enqueueDecompress(
+        archiveURL: URL,
+        askPassword: ((String, Bool) -> String?)? = nil,
+        onRevealOutput: ((URL) -> Void)? = nil
+    ) -> UUID? {
+        let batchId = UUID()
+        let destDir = archiveURL.deletingLastPathComponent()
+        let subject = archiveURL.lastPathComponent
+        let now = Date()
+        let token = ProcessCancellationToken()
+
+        let initialTask = TransferBatchTask(
+            id: batchId,
+            operation: .decompress,
+            destination: destDir,
+            sourcePaths: [archiveURL.path],
+            subject: subject,
+            createdAt: now,
+            phase: .queued,
+            processedCount: 0,
+            totalCount: 1,
+            completedCount: 0,
+            failedCount: 0,
+            skippedCount: 0,
+            cancelledCount: 0,
+            notStartedCount: 0,
+            currentIndex: nil,
+            currentSourcePath: archiveURL.path,
+            currentItemBytes: nil,
+            waitingForPassword: false,
+            decompressCancellationReason: nil,
+            itemResults: [],
+            undoableCount: 0,
+            fingerprintFailedCount: 0,
+            undoState: .none,
+            cancelHint: nil,
+            errorMessage: nil,
+            operationRecordId: nil,
+            finishedAt: nil
+        )
+
+        withStateLock {
+            entries[batchId] = ControlEntry(
+                operation: .decompress,
+                destination: destDir,
+                sourcePaths: [archiveURL.path],
+                subject: subject,
+                initialTask: initialTask,
+                lifecycle: .queued,
+                cancelRequested: false,
+                waitingForPassword: false,
+                processedCount: 0,
+                totalCount: 1,
+                currentIndex: nil,
+                lastProgressEmitUptime: 0,
+                recordId: nil,
+                revealWorkItem: nil,
+                cancellationToken: token,
+                decompressCancellationReason: nil
+            )
+        }
+
+        let accepted = runGuarded(archiveQueue) { [weak self] in
+            self?.runDecompressOnQueue(
+                batchId: batchId,
+                archiveURL: archiveURL,
+                token: token,
+                askPassword: askPassword,
+                onRevealOutput: onRevealOutput
+            )
+        }
+
+        guard accepted else {
+            withStateLock {
+                entries.removeValue(forKey: batchId)
+            }
+            return nil
+        }
+
+        dispatchToMain { [weak self] in
+            guard let self else { return }
+            self.ensureTaskInsertedOnMain(initialTask)
+            self.scheduleAutoReveal(for: batchId)
+        }
+
+        return batchId
+    }
+
+    // MARK: - 实时取消（不排在工作队列后面）
+
+    /// 请求取消指定任务。
     /// - 排队中：立即终结为已取消（全部未开始，零磁盘写入）；
-    /// - 运行中：立即置取消标志并更新状态提示，于下一项开始前停止；若已在最后一项则明确提示无后续项可取消；
-    /// - 已终结或已请求取消：幂等无副作用，绝不将已完成批次改为已取消。
+    /// - 运行中：立即置取消标志；解压任务立刻终止子进程，传输任务在当前分块边界立刻中止并清理未完成文件；
+    /// - 已终结、正在等待加密包密码或已请求取消：幂等无副作用，绝不将已完成任务改为已取消。
     @discardableResult
     func requestCancel(batchId: UUID) -> Bool {
         enum Action {
             case ignore
             case cancelQueued(ControlEntry)
-            case markCancelling(isLastItem: Bool)
+            case markCancelling(operation: TransferBatchTask.Operation, token: ProcessCancellationToken?)
         }
 
         let action: Action = withStateLock {
@@ -386,17 +670,18 @@ final class TransferBatchManager: ObservableObject {
                 entry.cancelRequested = true
                 entry.revealWorkItem?.cancel()
                 entry.revealWorkItem = nil
+                if entry.operation == .decompress {
+                    entry.decompressCancellationReason = .userInterrupted
+                }
                 entries[batchId] = entry
                 return .cancelQueued(entry)
             case .running:
-                if entry.cancelRequested {
+                if entry.cancelRequested || entry.waitingForPassword {
                     return .ignore
                 }
                 entry.cancelRequested = true
-                let isLastItem = entry.totalCount > 0
-                    && entry.currentIndex.map { $0 + 1 >= entry.totalCount } == true
                 entries[batchId] = entry
-                return .markCancelling(isLastItem: isLastItem)
+                return .markCancelling(operation: entry.operation, token: entry.cancellationToken)
             }
         }
 
@@ -405,9 +690,15 @@ final class TransferBatchManager: ObservableObject {
             return false
 
         case .cancelQueued(let entry):
+            entry.cancellationToken?.cancel()
             let result = FileTransferBatchResult.cancelledBeforeStart(sourcePaths: entry.sourcePaths)
-            let kind: OperationRecord.Kind = entry.mode == .move ? .move : .copy
-            let note = OperationHistoryPresentation.transferBatchNote(mode: entry.mode, result: result)
+            let kind = entry.operation.recordKind
+            let note: String?
+            if let mode = entry.operation.transferMode {
+                note = OperationHistoryPresentation.transferBatchNote(mode: mode, result: result)
+            } else {
+                note = L("排队中已取消，未开始解压")
+            }
             let record = OperationRecord(
                 kind: kind,
                 subject: entry.subject,
@@ -422,7 +713,7 @@ final class TransferBatchManager: ObservableObject {
                 recordToBatchId[record.id] = batchId
             }
             recentOperations.record(record)
-            logHandler("transferItems(\(entry.mode.rawValue)) cancelled while queued: \(entry.sourcePaths.count) notStarted")
+            logHandler("task(\(kind.rawValue)) cancelled while queued: \(entry.sourcePaths.count) notStarted")
 
             dispatchToMain { [weak self] in
                 self?.applyTerminalState(
@@ -430,15 +721,17 @@ final class TransferBatchManager: ObservableObject {
                     phase: .cancelled,
                     result: result,
                     errorMessage: nil,
-                    recordId: record.id
+                    recordId: record.id,
+                    decompressCancellationReason: entry.decompressCancellationReason
                 )
             }
             return true
 
-        case .markCancelling(let isLastItem):
-            let hint = isLastItem
-                ? L("当前为最后一项，无后续项目可取消")
-                : L("正在完成当前项，随后停止")
+        case .markCancelling(let operation, let token):
+            token?.cancel()
+            let hint = operation == .decompress
+                ? L("正在停止解压并清理临时文件…")
+                : L("正在停止传输并清理未完成文件…")
             let initial = withStateLock { entries[batchId]?.initialTask }
             dispatchToMain { [weak self] in
                 guard let self else { return }
@@ -561,9 +854,9 @@ final class TransferBatchManager: ObservableObject {
         }
     }
 
-    // MARK: - 后台执行主逻辑
+    // MARK: - 后台执行主逻辑（移动 / 复制）
 
-    private func runBatchOnQueue(batchId: UUID) {
+    private func runTransferBatchOnQueue(batchId: UUID, mode: FileTransferCheck.Mode) {
         let entry: ControlEntry? = withStateLock {
             guard var existing = entries[batchId], existing.lifecycle == .queued else {
                 return nil
@@ -582,7 +875,7 @@ final class TransferBatchManager: ObservableObject {
             self.tasks[index].phase = .running
         }
 
-        let kind: OperationRecord.Kind = entry.mode == .move ? .move : .copy
+        let kind: OperationRecord.Kind = mode == .move ? .move : .copy
         var isDir: ObjCBool = false
         guard fileManager.fileExists(atPath: entry.destination.path, isDirectory: &isDir), isDir.boolValue else {
             let failureText = String(format: L("常用目录不存在：%@"), entry.destination.path)
@@ -618,10 +911,13 @@ final class TransferBatchManager: ObservableObject {
         let result = FileTransferBatch.execute(
             sourcePaths: entry.sourcePaths,
             destDir: entry.destination,
-            mode: entry.mode,
+            mode: mode,
             missingSourceMessage: L("源文件不存在"),
             destinationInsideSourceMessage: L("不能放进它自身内部"),
             fileManager: fileManager,
+            chunkSize: chunkSize,
+            scratchRegistry: scratchRegistry,
+            forceCrossVolumeMove: forceCrossVolumeMove,
             isCancelled: { [weak self] in
                 self?.isCancelRequested(batchId: batchId) ?? false
             },
@@ -639,7 +935,7 @@ final class TransferBatchManager: ObservableObject {
             let snapshot = finderSnapshotProvider()
             undoCenter.register(
                 UndoRecord(
-                    kind: entry.mode == .move ? .move : .copy,
+                    kind: mode == .move ? .move : .copy,
                     name: entry.destination.lastPathComponent,
                     items: result.undoableItems,
                     cutQueueBefore: nil,
@@ -647,13 +943,13 @@ final class TransferBatchManager: ObservableObject {
                     batchId: batchId
                 )
             )
-            logHandler("undo registered: \(entry.mode.rawValue) batch=\(batchId.uuidString.prefix(8)) undoable=\(result.undoableItems.count) fpFailed=\(result.fingerprintFailedCount)")
+            logHandler("undo registered: \(mode.rawValue) batch=\(batchId.uuidString.prefix(8)) undoable=\(result.undoableItems.count) fpFailed=\(result.fingerprintFailedCount)")
             scheduleRemovalCheck()
         }
 
-        let note = OperationHistoryPresentation.transferBatchNote(mode: entry.mode, result: result)
+        let note = OperationHistoryPresentation.transferBatchNote(mode: mode, result: result)
         let failureMessage: String? = result.firstError.map { firstError in
-            let format = entry.mode == .move ? L("%d 项未能移动：%@") : L("%d 项未能复制：%@")
+            let format = mode == .move ? L("%d 项未能移动：%@") : L("%d 项未能复制：%@")
             return String(format: format, result.failed, firstError)
         }
 
@@ -672,7 +968,7 @@ final class TransferBatchManager: ObservableObject {
             recordCancelled = true
             recordNote = note
             panelErrorMessage = failureMessage
-            logMessage = "transferItems(\(entry.mode.rawValue)) cancelled: done=\(result.done.count) failed=\(result.failed) skipped=\(result.alreadyInDestination) notStarted=\(result.notStarted)"
+            logMessage = "transferItems(\(mode.rawValue)) cancelled: done=\(result.done.count) failed=\(result.failed) skipped=\(result.alreadyInDestination) cancelledInFlight=\(result.cancelledInFlight) notStarted=\(result.notStarted)"
         } else if result.allSourcesMissing(totalCount: entry.sourcePaths.count) {
             terminalPhase = .failed
             let missingText = L("选中的文件均不存在")
@@ -681,7 +977,7 @@ final class TransferBatchManager: ObservableObject {
             recordCancelled = false
             recordNote = nil
             panelErrorMessage = missingText
-            logMessage = "transferItems(\(entry.mode.rawValue)) failed: all \(entry.sourcePaths.count) source(s) missing"
+            logMessage = "transferItems(\(mode.rawValue)) failed: all \(entry.sourcePaths.count) source(s) missing"
         } else if let failureMessage {
             terminalPhase = result.done.isEmpty ? .failed : .partialFailure
             recordFailure = failureMessage
@@ -689,7 +985,7 @@ final class TransferBatchManager: ObservableObject {
             recordCancelled = false
             recordNote = note
             panelErrorMessage = failureMessage
-            logMessage = "transferItems(\(entry.mode.rawValue)) completed with \(result.failed) failure(s): \(result.firstError ?? "")"
+            logMessage = "transferItems(\(mode.rawValue)) completed with \(result.failed) failure(s): \(result.firstError ?? "")"
         } else if !result.done.isEmpty {
             terminalPhase = .completed
             recordFailure = nil
@@ -697,7 +993,7 @@ final class TransferBatchManager: ObservableObject {
             recordCancelled = false
             recordNote = note
             panelErrorMessage = nil
-            logMessage = "transferItems(\(entry.mode.rawValue)) succeeded: \(result.done.count) item(s)"
+            logMessage = "transferItems(\(mode.rawValue)) succeeded: \(result.done.count) item(s)"
         } else {
             // 全部已在目标目录跳过（或空输入）：记一条带明确跳过说明的最终历史，绝不误报成功移动文件，不覆盖旧撤销
             let allSkipped = result.alreadyInDestination > 0
@@ -708,7 +1004,7 @@ final class TransferBatchManager: ObservableObject {
             recordCancelled = false
             recordNote = allSkipped ? notice : nil
             panelErrorMessage = notice
-            logMessage = "transferItems(\(entry.mode.rawValue)) finished with 0 transferred: skipped=\(result.alreadyInDestination)"
+            logMessage = "transferItems(\(mode.rawValue)) finished with 0 transferred: skipped=\(result.alreadyInDestination)"
         }
 
         let record = OperationRecord(
@@ -736,6 +1032,174 @@ final class TransferBatchManager: ObservableObject {
         }
     }
 
+    // MARK: - 后台执行主逻辑（解压压缩包）
+
+    private func runDecompressOnQueue(
+        batchId: UUID,
+        archiveURL: URL,
+        token: ProcessCancellationToken,
+        askPassword: ((String, Bool) -> String?)?,
+        onRevealOutput: ((URL) -> Void)?
+    ) {
+        let entry: ControlEntry? = withStateLock {
+            guard var existing = entries[batchId], existing.lifecycle == .queued else {
+                return nil
+            }
+            existing.lifecycle = .running
+            existing.currentIndex = 0
+            entries[batchId] = existing
+            return existing
+        }
+        guard let entry else { return }
+
+        dispatchToMain { [weak self] in
+            guard let self else { return }
+            self.ensureTaskInsertedOnMain(entry.initialTask)
+            guard let index = self.tasks.firstIndex(where: { $0.id == batchId }),
+                  self.tasks[index].phase == .queued else { return }
+            self.tasks[index].phase = .running
+            self.tasks[index].currentIndex = 0
+            self.tasks[index].currentSourcePath = archiveURL.path
+        }
+
+        let outcome = ArchiveExtractor.extract(
+            archiveURL: archiveURL,
+            fileManager: fileManager,
+            scratchRegistry: scratchRegistry,
+            cancellationToken: token,
+            askPassword: askPassword,
+            runTool: runArchiveTool,
+            onStage: { [weak self] stage in
+                self?.handleDecompressStage(batchId: batchId, stage: stage)
+            },
+            logHandler: logHandler,
+            localize: L
+        )
+
+        markFinalized(batchId: batchId, recordId: nil)
+
+        switch outcome {
+        case .extracted(let placed):
+            var result = FileTransferBatchResult()
+            let fp = captureFingerprint(placed)
+            if let fp {
+                result.undoableItems.append(UndoRecord.Item(current: placed, original: nil, fingerprint: fp))
+            } else {
+                result.fingerprintFailedCount = 1
+            }
+            result.done = [placed]
+            result.transferred = [.init(current: placed, original: nil)]
+            result.itemResults = [
+                FileTransferItemResult(
+                    sourcePath: archiveURL.path,
+                    outcome: .completed(destination: placed, original: nil, fingerprint: fp)
+                )
+            ]
+
+            if !result.undoableItems.isEmpty {
+                let snapshot = finderSnapshotProvider()
+                undoCenter.register(
+                    UndoRecord(
+                        kind: .decompress,
+                        name: placed.lastPathComponent,
+                        items: result.undoableItems,
+                        cutQueueBefore: nil,
+                        finderSnapshot: snapshot,
+                        batchId: batchId
+                    )
+                )
+                scheduleRemovalCheck()
+            }
+            onRevealOutput?(placed)
+
+            let record = OperationRecord(
+                kind: .decompress,
+                subject: entry.subject,
+                results: [placed],
+                location: entry.destination
+            )
+            setRecordId(batchId: batchId, recordId: record.id)
+            recentOperations.record(record)
+            dispatchToMain { [weak self] in
+                self?.applyTerminalState(
+                    batchId: batchId,
+                    phase: .completed,
+                    result: result,
+                    errorMessage: nil,
+                    recordId: record.id
+                )
+            }
+
+        case .cancelled(let reason):
+            var result = FileTransferBatchResult()
+            result.cancelled = true
+            result.cancelledInFlight = 1
+            result.itemResults = [
+                FileTransferItemResult(sourcePath: archiveURL.path, outcome: .cancelled)
+            ]
+            let note = reason == .passwordPrompt
+                ? L("已取消输入解压密码")
+                : L("已中途取消解压，已清理临时文件")
+
+            let record = OperationRecord(
+                kind: .decompress,
+                subject: entry.subject,
+                failure: nil,
+                results: [],
+                cancelled: true,
+                location: entry.destination,
+                note: note
+            )
+            withStateLock {
+                entries[batchId]?.decompressCancellationReason = reason
+                entries[batchId]?.recordId = record.id
+                recordToBatchId[record.id] = batchId
+            }
+            logHandler("decompress cancelled (\(reason)): \(archiveURL.lastPathComponent)")
+            recentOperations.record(record)
+            dispatchToMain { [weak self] in
+                self?.applyTerminalState(
+                    batchId: batchId,
+                    phase: .cancelled,
+                    result: result,
+                    errorMessage: nil,
+                    recordId: record.id,
+                    decompressCancellationReason: reason
+                )
+            }
+
+        case .failed(let message):
+            var result = FileTransferBatchResult()
+            result.failed = 1
+            result.firstError = message
+            result.itemResults = [
+                FileTransferItemResult(
+                    sourcePath: archiveURL.path,
+                    outcome: .failed(reason: message, isMissing: false)
+                )
+            ]
+            let record = OperationRecord(
+                kind: .decompress,
+                subject: entry.subject,
+                failure: message,
+                results: [],
+                cancelled: false,
+                location: entry.destination
+            )
+            setRecordId(batchId: batchId, recordId: record.id)
+            recentOperations.record(record)
+            dispatchToMain { [weak self] in
+                self?.applyTerminalState(
+                    batchId: batchId,
+                    phase: .failed,
+                    result: result,
+                    errorMessage: message,
+                    recordId: record.id
+                )
+            }
+        }
+    }
+
     // MARK: - 内部状态同步
 
     private func isCancelRequested(batchId: UUID) -> Bool {
@@ -746,6 +1210,7 @@ final class TransferBatchManager: ObservableObject {
         withStateLock {
             if var entry = entries[batchId] {
                 entry.lifecycle = .finalized
+                entry.waitingForPassword = false
                 entry.revealWorkItem?.cancel()
                 entry.revealWorkItem = nil
                 if let recordId {
@@ -768,11 +1233,11 @@ final class TransferBatchManager: ObservableObject {
         let now = ProcessInfo.processInfo.systemUptime
         let shouldEmit: Bool = withStateLock {
             guard var entry = entries[batchId], entry.lifecycle == .running else { return false }
+            let itemChanged = entry.currentIndex != progress.currentIndex || progress.latestResult != nil
             entry.processedCount = progress.processedCount
             entry.currentIndex = progress.currentIndex
             let isFirst = entry.lastProgressEmitUptime == 0
-            let isLastStart = progress.currentIndex.map { $0 + 1 >= progress.totalCount } ?? false
-            let due = isFirst || isLastStart || (now - entry.lastProgressEmitUptime >= progressThrottleInterval)
+            let due = isFirst || itemChanged || (now - entry.lastProgressEmitUptime >= progressThrottleInterval)
             if due {
                 entry.lastProgressEmitUptime = now
             }
@@ -795,8 +1260,67 @@ final class TransferBatchManager: ObservableObject {
             self.tasks[index].skippedCount = progress.skippedCount
             self.tasks[index].currentIndex = progress.currentIndex
             self.tasks[index].currentSourcePath = progress.currentSourcePath
-            if self.tasks[index].phase == .cancelling && self.tasks[index].isLastItemRunning {
-                self.tasks[index].cancelHint = L("当前为最后一项，无后续项目可取消")
+            self.tasks[index].currentItemBytes = progress.currentItemBytes
+        }
+    }
+
+    private func handleDecompressStage(batchId: UUID, stage: ArchiveExtractor.Stage) {
+        let now = ProcessInfo.processInfo.systemUptime
+        switch stage {
+        case .waitingForPassword:
+            withStateLock {
+                if var entry = entries[batchId], entry.lifecycle == .running {
+                    entry.waitingForPassword = true
+                    entry.revealWorkItem?.cancel()
+                    entry.revealWorkItem = nil
+                    entries[batchId] = entry
+                }
+            }
+            dispatchToMain { [weak self] in
+                guard let self,
+                      let index = self.tasks.firstIndex(where: { $0.id == batchId }),
+                      self.tasks[index].phase.isActive else { return }
+                self.tasks[index].waitingForPassword = true
+            }
+
+        case .extracting(let byteProgress):
+            let (shouldEmit, resumedFromPassword): (Bool, Bool) = withStateLock {
+                guard var entry = entries[batchId], entry.lifecycle == .running else { return (false, false) }
+                let wasWaiting = entry.waitingForPassword
+                entry.waitingForPassword = false
+                let isFirst = entry.lastProgressEmitUptime == 0
+                let due = wasWaiting || isFirst || byteProgress == nil
+                    || (now - entry.lastProgressEmitUptime >= progressThrottleInterval)
+                if due {
+                    entry.lastProgressEmitUptime = now
+                }
+                entries[batchId] = entry
+                return (due, wasWaiting)
+            }
+            guard shouldEmit else { return }
+            dispatchToMain { [weak self] in
+                guard let self,
+                      let index = self.tasks.firstIndex(where: { $0.id == batchId }),
+                      self.tasks[index].phase.isActive else { return }
+                self.tasks[index].waitingForPassword = false
+                self.tasks[index].currentItemBytes = byteProgress
+                if resumedFromPassword {
+                    self.scheduleAutoReveal(for: batchId)
+                }
+            }
+
+        case .finalizing:
+            withStateLock {
+                if var entry = entries[batchId], entry.lifecycle == .running {
+                    entry.waitingForPassword = false
+                    entries[batchId] = entry
+                }
+            }
+            dispatchToMain { [weak self] in
+                guard let self,
+                      let index = self.tasks.firstIndex(where: { $0.id == batchId }),
+                      self.tasks[index].phase.isActive else { return }
+                self.tasks[index].waitingForPassword = false
             }
         }
     }
@@ -806,7 +1330,8 @@ final class TransferBatchManager: ObservableObject {
         phase: TransferBatchTask.Phase,
         result: FileTransferBatchResult,
         errorMessage: String?,
-        recordId: UUID?
+        recordId: UUID?,
+        decompressCancellationReason: ArchiveExtractor.CancellationReason? = nil
     ) {
         if let initial = withStateLock({ entries[batchId]?.initialTask }) {
             ensureTaskInsertedOnMain(initial)
@@ -818,9 +1343,13 @@ final class TransferBatchManager: ObservableObject {
         task.completedCount = result.done.count
         task.failedCount = result.failed
         task.skippedCount = result.alreadyInDestination
+        task.cancelledCount = result.cancelledInFlight
         task.notStartedCount = result.notStarted
         task.currentIndex = nil
         task.currentSourcePath = nil
+        task.currentItemBytes = nil
+        task.waitingForPassword = false
+        task.decompressCancellationReason = decompressCancellationReason
         task.itemResults = result.itemResults
         task.undoableCount = result.undoableItems.count
         task.fingerprintFailedCount = result.fingerprintFailedCount
@@ -877,14 +1406,15 @@ final class TransferBatchManager: ObservableObject {
             guard let self else { return }
             let stillActive: Bool = self.withStateLock {
                 guard let entry = self.entries[batchId] else { return false }
-                return entry.lifecycle != .finalized
+                return entry.lifecycle != .finalized && !entry.waitingForPassword
             }
             guard stillActive else { return }
             self.onAutoReveal?(batchId)
         }
 
         withStateLock {
-            if var entry = entries[batchId], entry.lifecycle != .finalized {
+            if var entry = entries[batchId], entry.lifecycle != .finalized, !entry.waitingForPassword {
+                entry.revealWorkItem?.cancel()
                 entry.revealWorkItem = workItem
                 entries[batchId] = entry
             } else {

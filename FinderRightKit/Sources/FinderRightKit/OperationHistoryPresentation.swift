@@ -93,9 +93,10 @@ public enum OperationHistoryPresentation {
         return note
     }
 
-    /// 已取消的批量移动 / 复制提示文案：供后台完成或面板隐藏时给出准确摘要，不误报为成功。
+    /// 已取消的批量移动 / 复制 / 解压提示文案：供后台完成或面板隐藏时给出准确摘要，不误报为成功。
     public static func transferCancelledMessage(_ record: OperationRecord) -> String? {
-        guard record.cancelled, record.kind == .move || record.kind == .copy else { return nil }
+        guard record.cancelled,
+              record.kind == .move || record.kind == .copy || record.kind == .decompress else { return nil }
         let action = actionTitle(record.kind)
         if let note = record.note, !note.isEmpty {
             return String(format: L("已取消%@：%@"), action, note)
@@ -123,6 +124,9 @@ public enum OperationHistoryPresentation {
         }
         if result.alreadyInDestination > 0 {
             parts.append(String(format: localize("已跳过 %d 项"), result.alreadyInDestination))
+        }
+        if result.cancelledInFlight > 0 {
+            parts.append(String(format: localize("已取消 %d 项"), result.cancelledInFlight))
         }
         if result.notStarted > 0 {
             parts.append(String(format: localize("未开始 %d 项"), result.notStarted))

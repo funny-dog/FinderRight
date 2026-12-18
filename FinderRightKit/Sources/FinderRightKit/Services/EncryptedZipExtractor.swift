@@ -11,6 +11,8 @@ public enum EncryptedZipExtractor {
         case extracted
         /// 密码错误：输出目录已清空，可让用户重输后再调一次
         case wrongPassword
+        /// 解压中途被用户取消：输出目录已清空
+        case cancelled
         case failed(status: Int32, stderr: String)
     }
 
@@ -19,12 +21,26 @@ public enum EncryptedZipExtractor {
     ///   - legacyNames: 包里有未声明编码的非 UTF-8 文件名（见 `ZipProbe`）时按 CP936 解码，
     ///     否则 bsdtar 报 Illegal byte sequence
     /// - Throws: 无法启动 bsdtar，或清空输出目录失败
-    public static func extract(_ archive: URL, into output: URL, password: String, legacyNames: Bool) throws -> Outcome {
+    public static func extract(
+        _ archive: URL,
+        into output: URL,
+        password: String,
+        legacyNames: Bool,
+        cancellationToken: ProcessCancellationToken? = nil
+    ) throws -> Outcome {
+        if cancellationToken?.isCancelled == true {
+            return .cancelled
+        }
         var arguments = ["-xf", archive.path, "-C", output.path, "--passphrase", password]
         if legacyNames { arguments += ["--options", "hdrcharset=CP936"] }
         let result = try ProcessRunner.run(executableURL: URL(fileURLWithPath: "/usr/bin/tar"),
                                            arguments: arguments,
-                                           currentDirectoryURL: output)
+                                           currentDirectoryURL: output,
+                                           cancellationToken: cancellationToken)
+        if result.cancelled || cancellationToken?.isCancelled == true {
+            try? emptyDirectory(output)
+            return .cancelled
+        }
         if result.status == 0 { return .extracted }
 
         // bsdtar 失败时已经建好了空壳文件：清掉，重试从空目录开始，放弃时也不会被当成产物
@@ -42,11 +58,14 @@ public enum EncryptedZipExtractor {
     }
 
     private static func emptyDirectory(_ directory: URL) throws {
-        let fm = FileManager.default
-        // 用 POSIX 列目录：FileManager 会把 ._ 开头的文件藏起来，清不干净
+        // 用 POSIX 列目录：FileManager 会把 ._ 开头的文件藏起来，清不干净；
+        // 对只读子目录或锁定文件使用可靠删除，避免重试或取消时残留半成品。
         guard let names = try? DirectoryEntries.names(in: directory) else { return }
         for name in names {
-            try fm.removeItem(at: directory.appendingPathComponent(name))
+            let item = directory.appendingPathComponent(name)
+            if !ScratchDirectoryRegistry.removeItemReliably(at: item), UniqueName.itemExists(atPath: item.path) {
+                try FileManager.default.removeItem(at: item)
+            }
         }
     }
 }
