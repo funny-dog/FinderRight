@@ -134,7 +134,7 @@ final class SnapshotAnnotationBarView: NSView {
 }
 
 /// 滚动长截图模式下的左侧步进控制胶囊：`[↑] [↓] | [长截图(激活态)]`，
-/// 支持短按单步步进与长按连续匀速步进（松手即停），与静态模式左侧胶囊位置和宽度无缝衔接。
+/// 支持点按单步与长按连续滚动（松手即停），与静态模式左侧胶囊位置和宽度无缝衔接。
 final class ScrollStepBarView: NSView {
     private let onStepPressStart: (ScrollDirection) -> Void
     private let onStepPressEnd: (ScrollDirection) -> Void
@@ -206,12 +206,27 @@ final class ScrollStepBarView: NSView {
         downButton.isSteppingHighlighted = (direction == .down)
     }
 
+    func setPressedStepDirection(_ direction: ScrollDirection) {
+        upButton.setExternalPressed(direction == .up)
+        downButton.setExternalPressed(direction == .down)
+    }
+
+    func stepButtonScreenRects(in window: NSWindow) -> (up: CGRect, down: CGRect) {
+        layoutSubtreeIfNeeded()
+        let upInWindow = upButton.convert(upButton.bounds, to: nil)
+        let downInWindow = downButton.convert(downButton.bounds, to: nil)
+        return (
+            up: window.convertToScreen(upInWindow),
+            down: window.convertToScreen(downInWindow)
+        )
+    }
+
     @objc private func exitClicked() {
         onExitScrollCapture()
     }
 }
 
-/// 支持「按下即开始、松手即停止」的步进图标按钮，即使期间短时重置光标坐标也不中断按住状态。
+/// 支持「按下即开始、松手即停止」的步进图标按钮（作为 `ScrollInputEventTap` 不可用时的 AppKit 兜底）。
 private final class ScrollStepHoldButton: NSView {
     private let onPressStart: () -> Void
     private let onPressEnd: () -> Void
@@ -226,11 +241,19 @@ private final class ScrollStepHoldButton: NSView {
         didSet {
             if !isActionEnabled {
                 isHovered = false
+                isPressed = false
                 endPressIfNeeded()
             }
             alphaValue = isActionEnabled ? 1.0 : 0.35
             updateBackground()
         }
+    }
+
+    func setExternalPressed(_ pressed: Bool) {
+        let next = isActionEnabled && pressed
+        guard isPressed != next else { return }
+        isPressed = next
+        updateBackground()
     }
 
     var isSteppingHighlighted = false {
@@ -284,6 +307,12 @@ private final class ScrollStepHoldButton: NSView {
         }
     }
 
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard !isHidden, alphaValue > 0 else { return nil }
+        let local = convert(point, from: superview)
+        return bounds.contains(local) ? self : nil
+    }
+
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func updateTrackingAreas() {
@@ -313,7 +342,6 @@ private final class ScrollStepHoldButton: NSView {
     override func mouseDown(with event: NSEvent) {
         guard isActionEnabled else { return }
         if isPressed {
-            // 若极端情况下前一次 mouseUp 丢失导致 isPressed 残留，收到新 mouseDown 时立即自愈，绝不卡死按钮
             endPressIfNeeded()
         }
         isPressed = true

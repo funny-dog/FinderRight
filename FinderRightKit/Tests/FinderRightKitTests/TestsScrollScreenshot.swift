@@ -308,7 +308,7 @@ enum ScrollScreenshotTests {
             try assertEqual(stitcher.totalHeight, viewHeight + 120)
 
             // 5. 滚太快无重叠 -> unmatched，保留现有内容
-            try assertEqual(stitcher.ingest(makeFrame(580, false), expectedDeltaY: 210), .unmatched)
+            try assertEqual(stitcher.ingest(makeFrame(580, false)), .unmatched)
             try assertEqual(stitcher.totalHeight, viewHeight + 120)
 
             // 6. 240..<640 与暂存的 580..<980 重叠 60 行，应同时补回整段，视口仍停在 240。
@@ -978,42 +978,6 @@ enum ScrollScreenshotTests {
             try assertEqual(quartzSecondary, CGRect(x: -1280, y: 520, width: 800, height: 500))
         }
 
-        runTest("滚动长截图拼接：位移先验在周期性重复纹理中优先命中真实大位移") {
-            let width = 480
-            let viewHeight = 460
-            let period = 92 // 同时为 4 与 23 的整数倍，使相邻周期像素纹理严格对齐
-            var doc = Data(repeating: 248, count: width * 660 * 4)
-            for rowGroup in 0..<(560 / period + 1) {
-                let baseY = rowGroup * period
-                paintTextBar(into: &doc, width: width, y: baseY + 8, height: 14, barWidth: 260, seed: 42)
-                paintTextBar(into: &doc, width: width, y: baseY + 36, height: 12, barWidth: 190, seed: 99)
-                paintTextBar(into: &doc, width: width, y: baseY + 62, height: 10, barWidth: 310, seed: 123)
-            }
-            // 仅在 doc[560..<644]（对应 frame1 最底部 84px）放置独特新内容，保证两帧有差异但 dy=92 与 dy=184 重叠区误差均为 0
-            for extraY in stride(from: 564, to: 636, by: 20) {
-                paintTextBar(into: &doc, width: width, y: extraY, height: 12, barWidth: 340, seed: extraY)
-            }
-
-            let makeFrame: (Int) -> ScrollFramePixels = { y in
-                let slice = cropDocumentData(doc, width: width, yRange: y..<(y + viewHeight))
-                return slice.withUnsafeBytes { raw in
-                    ScrollFramePixels(baseAddress: raw.baseAddress!, width: width, height: viewHeight, bytesPerRow: width * 4)!
-                }
-            }
-
-            // 不传先验时，dy=92 与 dy=184 在重叠区误差均为 0，平局消歧保守取较小位移 92px
-            let withoutPrior = ScrollScreenshotStitcher(minCommitDeltaY: 4)
-            try assertEqual(withoutPrior.ingest(makeFrame(0)), .initialized(totalHeight: viewHeight))
-            let outcomeWithout = withoutPrior.ingest(makeFrame(184))
-            try assertEqual(outcomeWithout, .appended(deltaY: 92, totalHeight: viewHeight + 92))
-
-            // 传入估算位移先验 186px 后，消歧应精准命中真实大位移 184px
-            let withPrior = ScrollScreenshotStitcher(minCommitDeltaY: 4)
-            try assertEqual(withPrior.ingest(makeFrame(0)), .initialized(totalHeight: viewHeight))
-            let outcomeWith = withPrior.ingest(makeFrame(184), expectedDeltaY: 186)
-            try assertEqual(outcomeWith, .appended(deltaY: 184, totalHeight: viewHeight + 184))
-        }
-
         runTest("滚动长截图防重：向下模式上下反复滚动（含相似重复模板）绝不重复拼接") {
             let width = 480
             let viewHeight = 440
@@ -1432,7 +1396,7 @@ enum ScrollScreenshotTests {
             try assertEqual(stitcher.ingest(makeCorruptFrame(2), timestamp: 1.10), .unmatched)
             try assertEqual(stitcher.ingest(makeCorruptFrame(3), timestamp: 1.12), .unmatched)
             try assertEqual(stitcher.ingest(makeCorruptFrame(4), timestamp: 1.14), .unmatched)
-            try assertEqual(stitcher.trackingState, .awaitingConfirmation)
+            try assertEqual(stitcher.trackingState, .temporarilyLost)
             try assertEqual(stitcher.diagnostics.confirmedGapCount, 0)
 
             try assertEqual(stitcher.ingest(makeFrame(380), timestamp: 1.16), .appended(deltaY: 110, totalHeight: viewHeight + 380))
@@ -1616,7 +1580,7 @@ enum ScrollScreenshotTests {
             }
             try assertEqual(stitcher.totalHeight, viewHeight + 100)
             try assertTrue(stitcher.diagnostics.confirmedGapCount >= 1)
-            if case .gapConfirmed(let recoveryDir, _) = stitcher.trackingState {
+            if case .gapConfirmed(let recoveryDir) = stitcher.trackingState {
                 try assertEqual(recoveryDir, .up, "向下跳脱后应明确指引用户向上回滚接上")
             } else {
                 try assertTrue(false, "持续无重叠滚动应进入 gapConfirmed 状态，实际为 \(stitcher.trackingState)")
@@ -1699,7 +1663,6 @@ enum ScrollScreenshotTests {
                 maxCapacity: 5,
                 pixelPool: pool
             )
-            try assertEqual(buffer.effectiveCapacity(forFrameBytes: frameBytes), 5)
 
             let makeCaptured: (UInt64, Double, Int) -> ScrollCapturedFrame = { id, ts, offsetY in
                 let slice = cropDocumentData(doc, width: width, yRange: offsetY..<(offsetY + viewHeight))
@@ -1718,15 +1681,16 @@ enum ScrollScreenshotTests {
             // 模拟采集远快于拼接：一口气高频推入 12 帧（每步 60px，远超容量 5）
             let offsets = (0..<12).map { $0 * 60 } // 0, 60, 120, ..., 660
             for (idx, offsetY) in offsets.enumerated() {
-                let res = buffer.push(makeCaptured(UInt64(idx + 1), 1.0 + Double(idx) * 0.016, offsetY))
-                try assertTrue(res.enqueued)
+                buffer.push(makeCaptured(UInt64(idx + 1), 1.0 + Double(idx) * 0.016, offsetY))
             }
-            let metrics = buffer.metricsSnapshot
-            try assertEqual(metrics.peakCount, 5, "有界缓冲区不得超过上限容量")
-            try assertEqual(metrics.evictedMiddle, 7, "超出容量时应执行中间帧稀疏抽稀")
+            try assertEqual(buffer.peakCount, 5, "有界缓冲区不得超过上限容量")
+            try assertEqual(buffer.evictedMiddleCount, 7, "超出容量时应执行中间帧稀疏抽稀")
 
             // 排空后首帧必须是 id=1（衔接最初状态），尾帧必须是 id=12（不丢最后几帧！）
-            let drained = buffer.drainAll()
+            var drained: [ScrollCapturedFrame] = []
+            while let item = buffer.popNext() {
+                drained.append(item)
+            }
             try assertEqual(drained.count, 5)
             try assertEqual(drained.first?.id, 1)
             try assertEqual(drained.last?.id, 12)
@@ -2582,6 +2546,195 @@ enum ScrollScreenshotTests {
             if case .gapConfirmed = stitcher.trackingState {
                 try assertTrue(false, "150ms 内不应提前进入 gapConfirmed 状态")
             }
+        }
+
+        runTest("滚动长截图步进控制：首次未锁定锚点全探测失败后自动归零，再次触发重新从中心锚点起测") {
+            let anchors = ScrollStepController.candidateAnchors
+            let ctrl = ScrollStepController(
+                selectionHeightPoints: 300,
+                selectionHeightPixels: 600,
+                targetOverlapFraction: 0.56,
+                lockedAnchorEdgeConfirmProbes: 2
+            )
+            var t = 1.0
+            let first = ctrl.beginHold(direction: .down, at: t)!
+            try assertEqual(first.anchorIndex, 0)
+
+            var probed = [first.anchorIndex]
+            var sawEdge = false
+            for _ in 0..<(anchors.count + 1) {
+                t += 0.26
+                guard let comp = ctrl.evaluateTick(at: t) else { continue }
+                switch comp {
+                case .retryWithNextAnchor(let cmd):
+                    probed.append(cmd.anchorIndex)
+                case .reachedEdge(let dir):
+                    try assertEqual(dir, .down)
+                    sawEdge = true
+                case .completed:
+                    try assertTrue(false, "全程无位移不应返回 completed")
+                }
+                if sawEdge { break }
+            }
+            try assertTrue(sawEdge)
+            try assertEqual(probed, Array(0..<anchors.count))
+            try assertNil(ctrl.lockedAnchorIndex)
+            try assertEqual(ctrl.currentAnchorIndex, 0, "未锁定锚点全探测失败后必须归零，避免卡死在最后一个角落点")
+
+            // 再次点击应重新从中心锚点 0 起测并能正常锁定
+            t += 0.20
+            let second = ctrl.beginHold(direction: .down, at: t)!
+            try assertEqual(second.anchorIndex, 0)
+            ctrl.observeVisualMotion(signedDeltaY: 160, at: t + 0.04)
+            t += 0.16
+            let done = ctrl.evaluateTick(at: t)
+            try assertEqual(done, .completed(direction: .down, actualDeltaY: 160, shouldContinue: true))
+            try assertEqual(ctrl.lockedAnchorIndex, 0)
+        }
+
+        runTest("滚动长截图步进控制：快速连点有界排队（最多 3 步）、反方向立刻覆盖与触边清空") {
+            let ctrl = ScrollStepController(selectionHeightPoints: 240, selectionHeightPixels: 480)
+            var t = 1.0
+            let first = ctrl.beginHold(direction: .down, at: t)!
+            ctrl.endHold(direction: .down)
+            try assertEqual(first.direction, .down)
+
+            // 在第 1 步在途期间连续快速短按 5 次（beginHold + endHold，应封顶排队 maxQueuedSingleSteps == 3 次，总计执行 1 + 3 = 4 步）
+            for i in 1...5 {
+                let ts = t + Double(i) * 0.015
+                try assertNil(ctrl.beginHold(direction: .down, at: ts))
+                ctrl.endHold(direction: .down)
+            }
+
+            var executedCount = 1
+            for _ in 0..<6 {
+                ctrl.observeVisualMotion(signedDeltaY: 160, at: t + 0.04)
+                t += 0.16
+                guard case .completed(let dir, _, let shouldContinue) = ctrl.evaluateTick(at: t) else {
+                    try assertTrue(false, "步进应正常完成")
+                    return
+                }
+                try assertEqual(dir, .down)
+                if shouldContinue {
+                    let next = ctrl.issueNextHeldStepIfNeeded(at: t)
+                    try assertTrue(next != nil && next!.direction == .down)
+                    executedCount += 1
+                } else {
+                    try assertNil(ctrl.issueNextHeldStepIfNeeded(at: t + 0.01))
+                    break
+                }
+            }
+            try assertEqual(executedCount, 1 + ScrollStepController.maxQueuedSingleSteps,
+                            "连点排队必须有界封顶，避免积压失控")
+
+            // 排队多次向下期间反方向点击一次向上：应立刻替换为 1 步向上，执行后干净停止
+            t += 0.20
+            _ = ctrl.triggerSingleStep(direction: .down, at: t)!
+            try assertNil(ctrl.triggerSingleStep(direction: .down, at: t + 0.02))
+            try assertNil(ctrl.triggerSingleStep(direction: .down, at: t + 0.04))
+            try assertNil(ctrl.triggerSingleStep(direction: .up, at: t + 0.06))
+            ctrl.observeVisualMotion(signedDeltaY: 160, at: t + 0.07)
+            t += 0.18
+            try assertEqual(ctrl.evaluateTick(at: t), .completed(direction: .down, actualDeltaY: 160, shouldContinue: true))
+            let reversed = ctrl.issueNextHeldStepIfNeeded(at: t)
+            try assertTrue(reversed != nil && reversed!.direction == .up)
+            ctrl.observeVisualMotion(signedDeltaY: -160, at: t + 0.04)
+            t += 0.16
+            try assertEqual(ctrl.evaluateTick(at: t), .completed(direction: .up, actualDeltaY: -160, shouldContinue: false))
+            try assertNil(ctrl.issueNextHeldStepIfNeeded(at: t + 0.01))
+        }
+
+        runTest("滚动长截图工具条按钮事件拦截：按下即开始、全程吞噬拖拽、松手即停、区外放行与异常释放") {
+            let upRect = CGRect(x: 100, y: 500, width: 30, height: 26)
+            let downRect = CGRect(x: 134, y: 500, width: 30, height: 26)
+            var tracker = ScrollStepButtonClickTracker(upButtonRect: upRect, downButtonRect: downRect)
+
+            // 1. 点击按钮外（如“长截图”退出按钮或页面区域）绝不吞噬
+            try assertTrue(!tracker.containsStepButton(at: CGPoint(x: 200, y: 512)))
+            try assertTrue(tracker.containsStepButton(at: CGPoint(x: 112, y: 512)))
+            try assertTrue(tracker.containsStepButton(at: CGPoint(x: 148, y: 512)))
+            try assertTrue(!tracker.isSwallowingPress)
+            let outsideDown = tracker.handleMouseDown(at: CGPoint(x: 200, y: 512))
+            try assertEqual(outsideDown, .init(shouldSwallow: false, pressStartDirection: nil, pressedHighlight: nil))
+            try assertTrue(!tracker.isSwallowingPress)
+            let outsideUp = tracker.handleMouseUp(at: CGPoint(x: 200, y: 512))
+            try assertEqual(outsideUp, .init(shouldSwallow: false, pressEndDirection: nil, pressedHighlight: nil))
+
+            // 2. 按下向下按钮立即触发 pressStart，松手触发 pressEnd
+            let downPress = tracker.handleMouseDown(at: CGPoint(x: 148, y: 512))
+            try assertEqual(downPress, .init(shouldSwallow: true, pressStartDirection: .down, pressedHighlight: .down))
+            try assertTrue(tracker.isSwallowingPress)
+            let downRelease = tracker.handleMouseUp(at: CGPoint(x: 148, y: 512))
+            try assertEqual(downRelease, .init(shouldSwallow: true, pressEndDirection: .down, pressedHighlight: .undecided))
+            try assertTrue(!tracker.isSwallowingPress)
+
+            // 3. 按住向上按钮期间拖出再松手：全程吞噬拖拽不中断长按，松手时触发 pressEnd 停止
+            let upPress = tracker.handleMouseDown(at: CGPoint(x: 112, y: 512))
+            try assertEqual(upPress, .init(shouldSwallow: true, pressStartDirection: .up, pressedHighlight: .up))
+            let dragOut = tracker.handleMouseDragged(at: CGPoint(x: 50, y: 512))
+            try assertEqual(dragOut, .init(shouldSwallow: true))
+            let releaseOut = tracker.handleMouseUp(at: CGPoint(x: 50, y: 512))
+            try assertEqual(releaseOut, .init(shouldSwallow: true, pressEndDirection: .up, pressedHighlight: .undecided))
+
+            // 4. 按住途中弹出菜单暂停：立即释放按住态与高亮，仍吞掉配对 mouseUp，之后新点击放行给菜单
+            _ = tracker.handleMouseDown(at: CGPoint(x: 148, y: 512))
+            try assertEqual(tracker.setPaused(true), .init(pressEndDirection: .down, pressedHighlight: .undecided))
+            let pausedUp = tracker.handleMouseUp(at: CGPoint(x: 148, y: 512))
+            try assertEqual(pausedUp, .init(shouldSwallow: true, pressEndDirection: nil, pressedHighlight: nil))
+            let whilePausedDown = tracker.handleMouseDown(at: CGPoint(x: 148, y: 512))
+            try assertEqual(whilePausedDown, .init(shouldSwallow: false, pressStartDirection: nil, pressedHighlight: nil))
+            try assertEqual(tracker.setPaused(false), .init(pressEndDirection: nil, pressedHighlight: nil))
+
+            // 5. 按住途中 Tap 超时重置：释放按住态与高亮，不吞噬孤立 mouseUp
+            _ = tracker.handleMouseDown(at: CGPoint(x: 148, y: 512))
+            try assertEqual(tracker.resetForTapDisabled(), .init(pressEndDirection: .down, pressedHighlight: .undecided))
+            let strayUp = tracker.handleMouseUp(at: CGPoint(x: 148, y: 512))
+            try assertEqual(strayUp, .init(shouldSwallow: false, pressEndDirection: nil, pressedHighlight: nil))
+
+            // 6. 禁用按钮途中释放按住态；禁用后不再吞噬新点击
+            _ = tracker.handleMouseDown(at: CGPoint(x: 112, y: 512))
+            try assertEqual(tracker.setEnabled(false), .init(pressEndDirection: .up, pressedHighlight: .undecided))
+            try assertEqual(tracker.handleMouseUp(at: CGPoint(x: 112, y: 512)), .init(shouldSwallow: true, pressEndDirection: nil, pressedHighlight: nil))
+            try assertEqual(tracker.handleMouseDown(at: CGPoint(x: 148, y: 512)), .init(shouldSwallow: false, pressStartDirection: nil, pressedHighlight: nil))
+        }
+
+        runTest("滚动长截图步进指令：连续手势相位序列完整闭合且位移总和守恒") {
+            let multi = ScrollStepCommand(
+                direction: .down,
+                totalWheelDeltaPixels: -90,
+                subPulseCount: 4,
+                subPulseIntervalSeconds: 0.015,
+                normalizedAnchorPoint: CGPoint(x: 0.5, y: 0.5)
+            )
+            let multiPulses = multi.phasedPulses
+            try assertEqual(multiPulses.count, 5, "4 段子脉冲后应追加 1 个零位移 ended 闭合事件")
+            try assertEqual(multiPulses.first?.phaseRawValue, CGScrollPhase.began.rawValue)
+            try assertEqual(multiPulses[1].phaseRawValue, CGScrollPhase.changed.rawValue)
+            try assertEqual(multiPulses[2].phaseRawValue, CGScrollPhase.changed.rawValue)
+            try assertEqual(multiPulses[3].phaseRawValue, CGScrollPhase.changed.rawValue)
+            try assertEqual(multiPulses.last, ScrollStepPulse(delta: 0, phaseRawValue: CGScrollPhase.ended.rawValue))
+            try assertEqual(multiPulses.map(\.delta).reduce(0, +), -90)
+
+            let single = ScrollStepCommand(
+                direction: .up,
+                totalWheelDeltaPixels: 12,
+                subPulseCount: 1,
+                subPulseIntervalSeconds: 0.012,
+                normalizedAnchorPoint: CGPoint(x: 0.5, y: 0.5)
+            )
+            try assertEqual(single.phasedPulses, [
+                ScrollStepPulse(delta: 12, phaseRawValue: CGScrollPhase.began.rawValue),
+                ScrollStepPulse(delta: 0, phaseRawValue: CGScrollPhase.ended.rawValue),
+            ])
+
+            let empty = ScrollStepCommand(
+                direction: .down,
+                totalWheelDeltaPixels: 0,
+                subPulseCount: 4,
+                subPulseIntervalSeconds: 0.015,
+                normalizedAnchorPoint: CGPoint(x: 0.5, y: 0.5)
+            )
+            try assertEqual(empty.phasedPulses, [])
         }
     }
 

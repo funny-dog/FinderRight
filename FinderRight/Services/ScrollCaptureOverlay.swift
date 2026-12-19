@@ -363,6 +363,7 @@ private final class ScrollSizeBadgeView: NSView {
 
 final class ScrollFloatingBarPanel: NSPanel {
     private let onCancel: () -> Void
+    var allowsBecomingKey = false
 
     init(frame: CGRect, contentView: NSView, onCancel: @escaping () -> Void) {
         self.onCancel = onCancel
@@ -388,7 +389,7 @@ final class ScrollFloatingBarPanel: NSPanel {
         self.contentView = contentView
     }
 
-    override var canBecomeKey: Bool { true }
+    override var canBecomeKey: Bool { allowsBecomingKey }
     override var canBecomeMain: Bool { false }
 
     override func cancelOperation(_ sender: Any?) {

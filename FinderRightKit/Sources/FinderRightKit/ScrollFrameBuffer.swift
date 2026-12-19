@@ -1,36 +1,25 @@
-import Accelerate
 import Foundation
 
-/// 采集层产出的单帧封装：携带帧序号、真实时间戳、紧凑像素以及输入层弱先验。
+/// 采集层产出的单帧封装：携带帧序号、真实时间戳、紧凑像素以及输入层方向弱先验。
 public struct ScrollCapturedFrame {
     public let id: UInt64
     public let timestamp: Double
     public let pixels: ScrollFramePixels
-    public let motionHint: ScrollMotionHint
+    public let preferredDirection: ScrollDirection
 
     public init(id: UInt64,
                 timestamp: Double,
                 pixels: ScrollFramePixels,
-                motionHint: ScrollMotionHint = ScrollMotionHint()) {
+                preferredDirection: ScrollDirection = .undecided) {
         self.id = id
         self.timestamp = timestamp
         self.pixels = pixels
-        self.motionHint = motionHint
+        self.preferredDirection = preferredDirection
     }
 }
 
 /// 线程安全的有界连续帧缓冲区（连接独立采集层与实时运动追踪层）。
-///
-/// 当上游采集速度阶段性快于追踪或拼接时，缓冲区按内存预算动态限容，
-/// 并优先保留能够衔接前后区域的头/尾及关键间隔帧（稀疏抽稀），而非粗暴只留最新一帧。
 public final class ScrollFrameBuffer: @unchecked Sendable {
-    public struct PushResult: Equatable, Sendable {
-        public let enqueued: Bool
-        public let evictedMiddleFrame: Bool
-        public let currentCount: Int
-        public let currentBytes: Int
-    }
-
     private let lock = NSLock()
     private let maxMemoryBytes: Int
     private let minCapacity: Int
@@ -39,10 +28,8 @@ public final class ScrollFrameBuffer: @unchecked Sendable {
 
     private var queue: [ScrollCapturedFrame] = []
     private var currentBytes: Int = 0
-    private var peakCount: Int = 0
-    private var peakBytes: Int = 0
-    private var evictedMiddleCount: Int = 0
-    private var rejectedFullCount: Int = 0
+    public private(set) var peakCount: Int = 0
+    public private(set) var evictedMiddleCount: Int = 0
 
     public init(maxMemoryBytes: Int = 48 * 1024 * 1024,
                 minCapacity: Int = 4,
@@ -55,72 +42,47 @@ public final class ScrollFrameBuffer: @unchecked Sendable {
     }
 
     /// 依据单帧像素字节数动态计算当前允许的最大缓冲帧数。
-    public func effectiveCapacity(forFrameBytes frameBytes: Int) -> Int {
+    private func capacity(forFrameBytes frameBytes: Int) -> Int {
         guard frameBytes > 0 else { return minCapacity }
-        let byMemory = maxMemoryBytes / frameBytes
-        return min(maxCapacity, max(minCapacity, byMemory))
+        return min(maxCapacity, max(minCapacity, maxMemoryBytes / frameBytes))
     }
 
-    /// 推入新采集帧。队列满时执行「保留首尾、抽稀最密集的中间冗余帧」策略以保住前后重叠链路。
-    @discardableResult
-    public func push(_ frame: ScrollCapturedFrame) -> PushResult {
+    /// 推入新采集帧。队列满时保留首尾并抽稀最密集的中间冗余帧。
+    public func push(_ frame: ScrollCapturedFrame) {
         let frameBytes = frame.pixels.data.count
-        let limit = effectiveCapacity(forFrameBytes: frameBytes)
-
-        var evictedData: Data?
-        var evictedMiddle = false
+        let limit = capacity(forFrameBytes: frameBytes)
+        var evictedData: [Data] = []
 
         lock.lock()
         while queue.count >= limit {
+            let victimIndex: Int
             if queue.count >= 3 {
-                // 在中间帧 [1 ..< count-1] 中挑选与前后相邻帧时间跨度最小的那一帧淘汰，
-                // 尽量保持相邻保留帧之间的时间/位移跨度均匀，避免前后断链。
-                var victimIndex = 1
+                var best = 1
                 var minSpan = Double.greatestFiniteMagnitude
                 for idx in 1..<(queue.count - 1) {
                     let span = queue[idx + 1].timestamp - queue[idx - 1].timestamp
                     if span < minSpan {
                         minSpan = span
-                        victimIndex = idx
+                        best = idx
                     }
                 }
-                let removed = queue.remove(at: victimIndex)
-                currentBytes = max(0, currentBytes - removed.pixels.data.count)
-                evictedData = removed.pixels.data
-                evictedMiddle = true
-                evictedMiddleCount += 1
-            } else if !queue.isEmpty {
-                // 极端小容量（limit == 2）时保留 queue[0]（最靠近已追踪前沿）并替换尾部，避免丢失衔接帧
-                let removed = queue.removeLast()
-                currentBytes = max(0, currentBytes - removed.pixels.data.count)
-                evictedData = removed.pixels.data
-                evictedMiddle = true
-                evictedMiddleCount += 1
+                victimIndex = best
             } else {
-                rejectedFullCount += 1
-                let result = PushResult(enqueued: false, evictedMiddleFrame: false, currentCount: 0, currentBytes: 0)
-                lock.unlock()
-                return result
+                victimIndex = queue.count - 1
             }
+            let removed = queue.remove(at: victimIndex)
+            currentBytes = max(0, currentBytes - removed.pixels.data.count)
+            evictedData.append(removed.pixels.data)
+            evictedMiddleCount += 1
         }
-
         queue.append(frame)
         currentBytes += frameBytes
         if queue.count > peakCount { peakCount = queue.count }
-        if currentBytes > peakBytes { peakBytes = currentBytes }
-        let snapshotCount = queue.count
-        let snapshotBytes = currentBytes
         lock.unlock()
 
-        if let evictedData {
-            pixelPool?.recycle(evictedData)
+        for data in evictedData {
+            pixelPool?.recycle(data)
         }
-        return PushResult(
-            enqueued: true,
-            evictedMiddleFrame: evictedMiddle,
-            currentCount: snapshotCount,
-            currentBytes: snapshotBytes
-        )
     }
 
     public func popNext() -> ScrollCapturedFrame? {
@@ -132,17 +94,12 @@ public final class ScrollFrameBuffer: @unchecked Sendable {
         return frame
     }
 
-    public func drainAll() -> [ScrollCapturedFrame] {
+    public func clear() {
         lock.lock()
         let items = queue
         queue.removeAll(keepingCapacity: false)
         currentBytes = 0
         lock.unlock()
-        return items
-    }
-
-    public func clear() {
-        let items = drainAll()
         if let pixelPool {
             for item in items {
                 pixelPool.recycle(item.pixels.data)
@@ -154,12 +111,6 @@ public final class ScrollFrameBuffer: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return queue.count
-    }
-
-    public var metricsSnapshot: (peakCount: Int, peakBytes: Int, evictedMiddle: Int, rejectedFull: Int) {
-        lock.lock()
-        defer { lock.unlock() }
-        return (peakCount, peakBytes, evictedMiddleCount, rejectedFullCount)
     }
 }
 
@@ -181,9 +132,8 @@ public struct ScrollFrameFeatures {
     public let isInformative: [Bool]
     public let pyrInformative: [Bool]
     public let pyrShiftedInformative: [Bool]
-    /// 金字塔行均值 1D 向量，用于 128 关键帧全量微秒级 vDSP 粗筛。
+    /// 金字塔行均值 1D 向量，用于关键帧粗筛。
     public let pyrRowMean: [Float]
-    public let pyrShiftedRowMean: [Float]
     /// 每行三分区均值 + 梯度量化签名，用于抗轻微抖动的快速位移投票。
     public let rowQuantizedKey: [UInt64]
     /// 极轻量粗指纹（固定 64 个采样点），用于 0.02ms 内识别完全静止帧。
@@ -295,20 +245,7 @@ public struct ScrollFrameFeatures {
             rowQuantizedKey[y] = (q1 << 28) | (q2 << 21) | (q3 << 14) | (qGrad << 7) | qMean
         }
 
-        let sortedMeans = rowMean.sorted()
-        let medianLuma = sortedMeans[h / 2]
-
-        var isInformative = [Bool](repeating: false, count: h)
-        for y in 0..<h {
-            let diffPrev = y > 0 ? abs(rowMean[y] - rowMean[y - 1]) : 0
-            let diffNext = (y + 1 < h) ? abs(rowMean[y] - rowMean[y + 1]) : 0
-            if rowGrad[y] > 1.0
-                || diffPrev > 1.0
-                || diffNext > 1.0
-                || abs(rowMean[y] - medianLuma) > 15.0 {
-                isInformative[y] = true
-            }
-        }
+        let isInformative = computeRowInformativeness(means: rowMean, grads: rowGrad)
 
         // 自适应抗混叠金字塔缩放：
         // - 高选区（>=480px）用 4x（相位 0 和 2）
@@ -362,9 +299,6 @@ public struct ScrollFrameFeatures {
             ? buildPyramidInformativeness(from: isInformative, pyrHeight: pyrShiftedH, pyrScaleY: pyrScaleY, yOffset: pyrPhaseOffset)
             : []
         let pyrRowMean = buildPyramidRowMean(from: rowMean, pyrHeight: pyrH, pyrScaleY: pyrScaleY, yOffset: 0)
-        let pyrShiftedRowMean = pyrShiftedH > 0
-            ? buildPyramidRowMean(from: rowMean, pyrHeight: pyrShiftedH, pyrScaleY: pyrScaleY, yOffset: pyrPhaseOffset)
-            : []
 
         var fingerprint = [Float](repeating: 0, count: 64)
         for i in 0..<64 {
@@ -391,7 +325,6 @@ public struct ScrollFrameFeatures {
             pyrInformative: pyrInformative,
             pyrShiftedInformative: pyrShiftedInformative,
             pyrRowMean: pyrRowMean,
-            pyrShiftedRowMean: pyrShiftedRowMean,
             rowQuantizedKey: rowQuantizedKey,
             quickFingerprint: fingerprint
         )
@@ -555,8 +488,13 @@ public struct ScrollFrameFeatures {
             }
         }
 
-        let sortedMeans = means.sorted()
-        let medianLuma = sortedMeans[h / 2]
+        return computeRowInformativeness(means: means, grads: grads)
+    }
+
+    static func computeRowInformativeness(means: [Float], grads: [Float]) -> [Bool] {
+        let h = means.count
+        guard h > 0 else { return [] }
+        let medianLuma = means.sorted()[h / 2]
         var info = [Bool](repeating: false, count: h)
         for y in 0..<h {
             let diffPrev = y > 0 ? abs(means[y] - means[y - 1]) : 0

@@ -1,4 +1,3 @@
-import Accelerate
 import CoreGraphics
 import Foundation
 
@@ -255,56 +254,6 @@ public struct ScrollFramePixels {
         }
     }
 
-    /// 将任意 `CGImage` 渲染为统一紧凑 `BGRA8` 帧（供测试或初始兜底图使用）。
-    public init?(cgImage: CGImage) {
-        let width = cgImage.width
-        let height = cgImage.height
-        guard width > 0, height > 0 else { return nil }
-
-        let targetSpace: CGColorSpace
-        if let imageSpace = cgImage.colorSpace, imageSpace.model == .rgb {
-            targetSpace = imageSpace
-        } else {
-            targetSpace = Self.defaultColorSpace
-        }
-
-        let tightRowBytes = width * 4
-        var buffer = Data(count: tightRowBytes * height)
-        let bitmapInfo = CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-
-        let rendered: Bool = buffer.withUnsafeMutableBytes { raw in
-            guard let base = raw.baseAddress,
-                  let context = CGContext(
-                      data: base,
-                      width: width,
-                      height: height,
-                      bitsPerComponent: 8,
-                      bytesPerRow: tightRowBytes,
-                      space: targetSpace,
-                      bitmapInfo: bitmapInfo
-                  ) ?? CGContext(
-                      data: base,
-                      width: width,
-                      height: height,
-                      bitsPerComponent: 8,
-                      bytesPerRow: tightRowBytes,
-                      space: Self.defaultColorSpace,
-                      bitmapInfo: bitmapInfo
-                  ) else {
-                return false
-            }
-            context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
-            return true
-        }
-        guard rendered else { return nil }
-
-        self.width = width
-        self.height = height
-        self.bytesPerRow = tightRowBytes
-        self.data = buffer
-        self.colorSpace = targetSpace
-    }
-
     func sliceRows(_ rowRange: Range<Int>) -> Data {
         guard rowRange.lowerBound >= 0,
               rowRange.upperBound <= height,
@@ -366,198 +315,34 @@ public enum ScrollDirection: Equatable, Sendable {
     case up
 }
 
-/// 单帧输入拼接引擎后的同步结果（供单测与简洁调用使用）。
-public enum ScrollStitchOutcome: Equatable, Sendable {
-    case initialized(totalHeight: Int)
-    case appended(deltaY: Int, totalHeight: Int)
-    case unchanged
-    case scrolledUp
-    case scrolledDown
-    case unmatched
-    case reachedMaxHeight(totalHeight: Int)
-}
-
-/// 实时运动追踪状态机状态：区分正常追踪、短暂失配、待确认、重定位与确凿缺口。
+/// 实时运动追踪状态机状态：区分正常追踪、短暂失配、重定位与确凿缺口。
 public enum ScrollTrackingState: Equatable, Sendable {
     case idle
     case tracking
     case temporarilyLost
-    case awaitingConfirmation
     case relocalized
-    case gapConfirmed(recoveryDirection: ScrollDirection, estimatedDistance: Int?)
+    case gapConfirmed(recoveryDirection: ScrollDirection)
 }
 
-/// 统一文档坐标系覆盖状态（以首帧顶端为原点 `0`，向上为负、向下为正）。
-public struct ScrollDocumentCoverage: Equatable, Sendable {
-    public let confirmedRange: Range<Int>
-    public let viewportRange: Range<Int>
-
-    public init(confirmedRange: Range<Int>, viewportRange: Range<Int>) {
-        self.confirmedRange = confirmedRange
-        self.viewportRange = viewportRange
-    }
-
-    /// 当前视口在已确认文档范围内的归一化区间（`0.0...1.0`，从上到下）。
-    public var normalizedViewportRange: ClosedRange<Double>? {
-        let total = confirmedRange.count
-        guard total > 0, !viewportRange.isEmpty else { return nil }
-        let start = Double(viewportRange.lowerBound - confirmedRange.lowerBound) / Double(total)
-        let end = Double(viewportRange.upperBound - confirmedRange.lowerBound) / Double(total)
-        let clampedStart = min(1.0, max(0.0, start))
-        let clampedEnd = min(1.0, max(clampedStart, end))
-        return clampedStart...clampedEnd
-    }
-}
-
-/// 来自输入事件层的弱运动先验（仅作方向趋势和周期纹理消歧参考，不作为真实像素位移）。
-public struct ScrollMotionHint: Equatable, Sendable {
-    /// 估算幅度（像素，非负，可为空）
-    public let approximateMagnitudePixels: Int?
-    /// 滚轮原始符号（`+1` / `-1` / `0`）
-    public let rawWheelSign: Int
-    /// 若已建立滚轮符号与文档位移的映射，给出预测的文档方向
-    public let predictedDirection: ScrollDirection
-    /// 距离最近一次有效输入事件的时间（秒）
-    public let ageSeconds: Double
-
-    public init(approximateMagnitudePixels: Int? = nil,
-                rawWheelSign: Int = 0,
-                predictedDirection: ScrollDirection = .undecided,
-                ageSeconds: Double = .infinity) {
-        self.approximateMagnitudePixels = approximateMagnitudePixels
-        self.rawWheelSign = rawWheelSign
-        self.predictedDirection = predictedDirection
-        self.ageSeconds = ageSeconds
-    }
-}
-
-/// 帧丢弃原因分类，用于精准定位采集、排队或状态层瓶颈。
-public enum ScrollDropReason: String, CaseIterable, Sendable {
-    case incompleteStatus
-    case duplicateTimestamp
-    case pixelCopyFailed
-    case bufferEvictedMiddle
-    case bufferFullRejected
-    case stitchQueueOverflow
-    case sessionPausedOrStopped
-}
-
-/// 轻量诊断指标：区分暂时失配自动恢复与真正内容缺口，不含任何用户屏幕内容或敏感信息。
+/// 轻量诊断指标：记录步进长截图会话关键计数，不含任何用户屏幕内容或敏感信息。
 public struct ScrollCaptureDiagnostics: Sendable {
-    public var callbackFrames: Int = 0
     public var validFrames: Int = 0
     public var duplicateSkippedFrames: Int = 0
-
-    public var frameIntervalCount: Int = 0
-    public var minFrameIntervalMs: Double = .infinity
-    public var maxFrameIntervalMs: Double = 0
-    public var totalFrameIntervalMs: Double = 0
-    public var exceededRefreshIntervalCount: Int = 0
-
-    public var bufferPeakCount: Int = 0
-    public var bufferPeakBytes: Int = 0
-    public var droppedByReason: [ScrollDropReason: Int] = [:]
-
     public var trackingSuccessCount: Int = 0
     public var transientMismatchCount: Int = 0
-    public var maxConsecutiveMismatchMs: Double = 0
-    public var multiFrameRecoveryCount: Int = 0
-    public var keyframeRelocalizationCount: Int = 0
     public var confirmedGapCount: Int = 0
-
-    public var committedStripCount: Int = 0
     public var committedAppendCount: Int = 0
     public var rejectedStitchCount: Int = 0
-
-    public var maxCaptureCopyMs: Double = 0
-    public var maxTrackingMs: Double = 0
-    public var totalTrackingMs: Double = 0
-    public var trackingSamples: Int = 0
-    public var maxStitchMs: Double = 0
-    public var totalStitchMs: Double = 0
-    public var stitchSamples: Int = 0
-    public var maxPreviewMs: Double = 0
-    public var previewUpdates: Int = 0
-
+    public var committedStripCount: Int = 0
     public var outputWidth: Int = 0
     public var outputHeight: Int = 0
 
     public init() {}
 
-    public mutating func recordDrop(_ reason: ScrollDropReason) {
-        droppedByReason[reason, default: 0] += 1
-    }
-
-    public mutating func recordFrameInterval(deltaSeconds: Double, expectedIntervalSeconds: Double) {
-        guard deltaSeconds > 0, deltaSeconds < 5.0 else { return }
-        let ms = deltaSeconds * 1000.0
-        frameIntervalCount += 1
-        totalFrameIntervalMs += ms
-        if ms < minFrameIntervalMs { minFrameIntervalMs = ms }
-        if ms > maxFrameIntervalMs { maxFrameIntervalMs = ms }
-        if deltaSeconds > expectedIntervalSeconds * 1.5 {
-            exceededRefreshIntervalCount += 1
-        }
-    }
-
-    public mutating func recordTrackingDuration(ms: Double) {
-        trackingSamples += 1
-        totalTrackingMs += ms
-        if ms > maxTrackingMs { maxTrackingMs = ms }
-    }
-
-    public mutating func recordStitchDuration(ms: Double) {
-        stitchSamples += 1
-        totalStitchMs += ms
-        if ms > maxStitchMs { maxStitchMs = ms }
-    }
-
-    public mutating func recordPreviewDuration(ms: Double) {
-        previewUpdates += 1
-        if ms > maxPreviewMs { maxPreviewMs = ms }
-    }
-
-    public var averageFrameIntervalMs: Double {
-        frameIntervalCount > 0 ? totalFrameIntervalMs / Double(frameIntervalCount) : 0
-    }
-
-    public var averageTrackingMs: Double {
-        trackingSamples > 0 ? totalTrackingMs / Double(trackingSamples) : 0
-    }
-
-    public var averageStitchMs: Double {
-        stitchSamples > 0 ? totalStitchMs / Double(stitchSamples) : 0
-    }
-
-    public var totalDroppedFrames: Int {
-        droppedByReason.values.reduce(0, +)
-    }
-
     public func formattedSummary(targetFPS: Int) -> String {
-        let minIntStr = minFrameIntervalMs.isFinite ? String(format: "%.1f", minFrameIntervalMs) : "-"
-        let avgIntStr = String(format: "%.1f", averageFrameIntervalMs)
-        let maxIntStr = String(format: "%.1f", maxFrameIntervalMs)
-        let capMs = String(format: "%.2f", maxCaptureCopyMs)
-        let trkAvg = String(format: "%.2f", averageTrackingMs)
-        let trkMax = String(format: "%.1f", maxTrackingMs)
-        let stAvg = String(format: "%.2f", averageStitchMs)
-        let stMax = String(format: "%.1f", maxStitchMs)
-        let pvMax = String(format: "%.1f", maxPreviewMs)
-        let mismatchMs = String(format: "%.0f", maxConsecutiveMismatchMs)
-        let peakMB = String(format: "%.1f", Double(bufferPeakBytes) / (1024.0 * 1024.0))
-        let dropParts = ScrollDropReason.allCases.compactMap { reason -> String? in
-            guard let n = droppedByReason[reason], n > 0 else { return nil }
-            return "\(reason.rawValue)=\(n)"
-        }.joined(separator: ",")
-        let dropsDesc = dropParts.isEmpty ? "0" : dropParts
-
-        return "fps=\(targetFPS) cb=\(callbackFrames) valid=\(validFrames) dupSkip=\(duplicateSkippedFrames) "
-            + "dtMs=\(minIntStr)/\(avgIntStr)/\(maxIntStr)(over=\(exceededRefreshIntervalCount)) "
-            + "bufPeak=\(bufferPeakCount)(\(peakMB)MB) drops=[\(dropsDesc)] "
-            + "trackOK=\(trackingSuccessCount) mismatch=\(transientMismatchCount)(maxMs=\(mismatchMs)) "
-            + "mfRecover=\(multiFrameRecoveryCount) kfReloc=\(keyframeRelocalizationCount) gaps=\(confirmedGapCount) "
+        "fps=\(targetFPS) valid=\(validFrames) dupSkip=\(duplicateSkippedFrames) "
+            + "trackOK=\(trackingSuccessCount) mismatch=\(transientMismatchCount) gaps=\(confirmedGapCount) "
             + "appends=\(committedAppendCount) rejected=\(rejectedStitchCount) strips=\(committedStripCount) "
-            + "ms[capMax=\(capMs) trk=\(trkAvg)/\(trkMax) st=\(stAvg)/\(stMax) pvMax=\(pvMax)(n=\(previewUpdates))] "
             + "size=\(outputWidth)x\(outputHeight)"
     }
 }

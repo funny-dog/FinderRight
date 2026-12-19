@@ -89,6 +89,13 @@ for pid in "$pid_app" "$pid_sync" "$pid_preview" "$pid_markdown"; do
   wait "$pid"
 done
 
+# 签名前剥离本地与 STAB 调试符号，保留外部/全局符号以便崩溃日志可读
+strip -x \
+  "$APP_DIR/Contents/MacOS/FinderRight" \
+  "$APPEX_DIR/Contents/MacOS/FinderRightSync" \
+  "$PREVIEW_DIR/Contents/MacOS/FinderRightPreview" \
+  "$MARKDOWN_DIR/Contents/MacOS/FinderRightMarkdown"
+
 echo "=== 4. 组装与替换 Plist 变量 ==="
 # 主 App Info.plist
 sed \

@@ -2,6 +2,27 @@ import Compression
 import CoreGraphics
 import Foundation
 
+/// 追踪线程产出并投递给异步拼接线程的待提交作业。
+public struct ScrollStitchJob {
+    public let frameID: UInt64
+    public let timestamp: Double
+    public let estimatedY: Int
+    public let features: ScrollFrameFeatures
+    public let pixels: ScrollFramePixels
+
+    public init(frameID: UInt64,
+                timestamp: Double,
+                estimatedY: Int,
+                features: ScrollFrameFeatures,
+                pixels: ScrollFramePixels) {
+        self.frameID = frameID
+        self.timestamp = timestamp
+        self.estimatedY = estimatedY
+        self.features = features
+        self.pixels = pixels
+    }
+}
+
 /// 异步高精度拼接提交结果。
 public enum ScrollCanvasCommitResult: Equatable, Sendable {
     case initialized(totalHeight: Int)
@@ -37,7 +58,6 @@ public struct ScrollPreviewSnapshot {
 /// - 维护增量低分辨率双向预览缓存，避免重建整张长图。
 public final class ScrollCanvasStitcher {
     private struct CommittedStrip {
-        let rowCount: Int
         let rawByteCount: Int
         let isCompressed: Bool
         let payload: Data
@@ -45,7 +65,6 @@ public final class ScrollCanvasStitcher {
 
     private struct PreviewStrip {
         let scaledRows: Int
-        let docRows: Int
         let data: Data
     }
 
@@ -57,8 +76,6 @@ public final class ScrollCanvasStitcher {
 
     public private(set) var storedStripBytes: Int = 0
     public private(set) var committedStripCount: Int = 0
-    /// 首次扩展确定的主方向（用于兼容旧接口与默认锚定），但画布本身始终支持双向自由扩展。
-    public private(set) var primaryDirection: ScrollDirection = .undecided
     /// 最近一次实际扩展的方向（决定侧边预览默认贴顶或贴底）。
     public private(set) var lastExtendedDirection: ScrollDirection = .undecided
 
@@ -80,9 +97,7 @@ public final class ScrollCanvasStitcher {
     private var bottomEdgeStartY: Int = 0
 
     private var upperStrips: [CommittedStrip] = []
-    private var upperStripsHeight: Int = 0
     private var lowerStrips: [CommittedStrip] = []
-    private var lowerStripsHeight: Int = 0
 
     private var previewWidth: Int = 0
     private var upperPreviewStrips: [PreviewStrip] = []
@@ -128,6 +143,7 @@ public final class ScrollCanvasStitcher {
     /// 用首帧初始化画布 `[0, frame.height)`。
     @discardableResult
     public func initialize(with frame: ScrollFramePixels, features: ScrollFrameFeatures) -> ScrollCanvasCommitResult {
+        reset()
         frameWidth = frame.width
         frameHeight = frame.height
         colorSpace = frame.colorSpace
@@ -135,32 +151,12 @@ public final class ScrollCanvasStitcher {
 
         confirmedTopY = 0
         confirmedBottomY = frame.height
-        hasExpanded = false
-        primaryDirection = .undecided
-        lastExtendedDirection = .undecided
-
         topEdgeFrame = frame
         topEdgeFeatures = features
         topEdgeEndY = frame.height
-
         bottomEdgeFrame = frame
         bottomEdgeFeatures = features
         bottomEdgeStartY = frame.height
-
-        upperStrips.removeAll(keepingCapacity: false)
-        lowerStrips.removeAll(keepingCapacity: false)
-        upperStripsHeight = 0
-        lowerStripsHeight = 0
-        storedStripBytes = 0
-        committedStripCount = 0
-
-        upperPreviewStrips.removeAll(keepingCapacity: false)
-        lowerPreviewStrips.removeAll(keepingCapacity: false)
-        upperPreviewHeight = 0
-        lowerPreviewHeight = 0
-        upperPreviewAccumulator = 0
-        lowerPreviewAccumulator = 0
-
         return .initialized(totalHeight: frame.height)
     }
 
@@ -281,20 +277,43 @@ public final class ScrollCanvasStitcher {
         lowerPreviewStrips.removeAll(keepingCapacity: false)
         frameWidth = 0
         frameHeight = 0
+        previewWidth = 0
         confirmedTopY = 0
         confirmedBottomY = 0
-        upperStripsHeight = 0
-        lowerStripsHeight = 0
+        topEdgeEndY = 0
+        bottomEdgeStartY = 0
         upperPreviewHeight = 0
         lowerPreviewHeight = 0
+        upperPreviewAccumulator = 0
+        lowerPreviewAccumulator = 0
         storedStripBytes = 0
         committedStripCount = 0
         hasExpanded = false
-        primaryDirection = .undecided
         lastExtendedDirection = .undecided
     }
 
     // MARK: - 双向高精度边缘对齐与接缝提交
+
+    private func exceedsCapacity(addingHeight deltaY: Int) -> Bool {
+        let nextHeight = totalHeight + deltaY
+        let nextRawBytes = Int64(nextHeight) * Int64(frameWidth) * 4
+        return nextHeight > maxOutputHeight
+            || nextRawBytes > Int64(maxRawBytes)
+            || storedStripBytes > maxCompressedBytes
+    }
+
+    private func commitStrip(from frame: ScrollFramePixels, range: Range<Int>, isUpper: Bool) {
+        guard !range.isEmpty else { return }
+        let compressed = Self.compressStrip(frame.sliceRows(range))
+        if isUpper {
+            upperStrips.append(compressed)
+        } else {
+            lowerStrips.append(compressed)
+        }
+        storedStripBytes += compressed.payload.count
+        committedStripCount += 1
+        appendPreviewStrip(from: frame, rowRange: range, isUpper: isUpper)
+    }
 
     private func commitDownward(bestDy: Int,
                                 activeTop: Int,
@@ -307,12 +326,8 @@ public final class ScrollCanvasStitcher {
         let overlapHeight = H - bestDy
         guard overlapHeight > 0 else { return .rejected }
 
-        let matchErr = matcher.computeExactRowErrors(
-            dy: bestDy,
-            prev: prevFeat,
-            curr: currFeat,
-            columns: movingCols,
-            overlapHeight: overlapHeight
+        let matchErr = matcher.computeRowDifferences(
+            prev: prevFeat, curr: currFeat, columns: movingCols, dy: bestDy, overlapHeight: overlapHeight
         )
         let currentStartY = hasExpanded ? bottomEdgeStartY : 0
         let seamBounds = Self.resolveOverlapBounds(
@@ -326,37 +341,18 @@ public final class ScrollCanvasStitcher {
         let upperBound = min(H, max(currentStartY, seamBounds.bottom + bestDy))
         guard lowerBound <= upperBound else { return .rejected }
 
-        let overlapSpan = upperBound - lowerBound
-        let idealSeam = seamBounds.top + bestDy + min(overlapSpan / 2, 48)
+        let idealSeam = seamBounds.top + bestDy + min((upperBound - lowerBound) / 2, 48)
         let seamInPrev = min(upperBound, max(lowerBound, idealSeam))
         let nextBottomStartY = seamInPrev - bestDy
-
-        let nextTotalHeight = totalHeight + bestDy
-        let nextTotalRawBytes = Int64(nextTotalHeight) * Int64(frameWidth) * 4
-        if nextTotalHeight > maxOutputHeight
-            || nextTotalRawBytes > Int64(maxRawBytes)
-            || storedStripBytes > maxCompressedBytes {
+        if exceedsCapacity(addingHeight: bestDy) {
             return .reachedMaxHeight(totalHeight: totalHeight)
         }
 
         if !hasExpanded {
-            // 首次向下扩展：topEdgeFrame 保留为初始帧 [0..<seamInPrev]，bottomEdgeFrame 切换为新帧 [nextBottomStartY..<H]
             hasExpanded = true
             topEdgeEndY = seamInPrev
-            if primaryDirection == .undecided { primaryDirection = .down }
-        } else {
-            let commitRows = seamInPrev - bottomEdgeStartY
-            if commitRows > 0 {
-                let stripRange = bottomEdgeStartY..<seamInPrev
-                let rawStrip = prevFrame.sliceRows(stripRange)
-                let compressedStrip = Self.compressStrip(rawStrip, rowCount: commitRows)
-                lowerStrips.append(compressedStrip)
-                lowerStripsHeight += commitRows
-                storedStripBytes += compressedStrip.payload.count
-                committedStripCount += 1
-
-                appendPreviewStrip(from: prevFrame, rowRange: stripRange, isUpper: false)
-            }
+        } else if seamInPrev > bottomEdgeStartY {
+            commitStrip(from: prevFrame, range: bottomEdgeStartY..<seamInPrev, isUpper: false)
         }
 
         bottomEdgeFrame = currFrame
@@ -364,7 +360,6 @@ public final class ScrollCanvasStitcher {
         bottomEdgeStartY = nextBottomStartY
         confirmedBottomY += bestDy
         lastExtendedDirection = .down
-
         return .extended(direction: .down, deltaY: bestDy, exactEdgeY: bottomEdgeY, totalHeight: totalHeight)
     }
 
@@ -379,12 +374,8 @@ public final class ScrollCanvasStitcher {
         let overlapHeight = H - upDy
         guard overlapHeight > 0 else { return .rejected }
 
-        let matchErr = matcher.computeExactRowErrors(
-            dy: upDy,
-            prev: currFeat,
-            curr: prevFeat,
-            columns: movingCols,
-            overlapHeight: overlapHeight
+        let matchErr = matcher.computeRowDifferences(
+            prev: currFeat, curr: prevFeat, columns: movingCols, dy: upDy, overlapHeight: overlapHeight
         )
         let currentEndY = hasExpanded ? topEdgeEndY : H
         let seamBounds = Self.resolveOverlapBounds(
@@ -398,37 +389,18 @@ public final class ScrollCanvasStitcher {
         let upperBound = min(currentEndY, seamBounds.bottom)
         guard lowerBound <= upperBound else { return .rejected }
 
-        let overlapSpan = upperBound - lowerBound
-        let idealSeam = seamBounds.bottom - min(overlapSpan / 2, 48)
+        let idealSeam = seamBounds.bottom - min((upperBound - lowerBound) / 2, 48)
         let seamInPrev = max(lowerBound, min(upperBound, idealSeam))
         let nextTopEndY = seamInPrev + upDy
-
-        let nextTotalHeight = totalHeight + upDy
-        let nextTotalRawBytes = Int64(nextTotalHeight) * Int64(frameWidth) * 4
-        if nextTotalHeight > maxOutputHeight
-            || nextTotalRawBytes > Int64(maxRawBytes)
-            || storedStripBytes > maxCompressedBytes {
+        if exceedsCapacity(addingHeight: upDy) {
             return .reachedMaxHeight(totalHeight: totalHeight)
         }
 
         if !hasExpanded {
-            // 首次向上扩展：bottomEdgeFrame 保留为初始帧 [seamInPrev..<H]，topEdgeFrame 切换为新帧 [0..<nextTopEndY]
             hasExpanded = true
             bottomEdgeStartY = seamInPrev
-            if primaryDirection == .undecided { primaryDirection = .up }
-        } else {
-            let commitRows = topEdgeEndY - seamInPrev
-            if commitRows > 0 {
-                let stripRange = seamInPrev..<topEdgeEndY
-                let rawStrip = prevFrame.sliceRows(stripRange)
-                let compressedStrip = Self.compressStrip(rawStrip, rowCount: commitRows)
-                upperStrips.append(compressedStrip)
-                upperStripsHeight += commitRows
-                storedStripBytes += compressedStrip.payload.count
-                committedStripCount += 1
-
-                appendPreviewStrip(from: prevFrame, rowRange: stripRange, isUpper: true)
-            }
+        } else if topEdgeEndY > seamInPrev {
+            commitStrip(from: prevFrame, range: seamInPrev..<topEdgeEndY, isUpper: true)
         }
 
         topEdgeFrame = currFrame
@@ -436,7 +408,6 @@ public final class ScrollCanvasStitcher {
         topEdgeEndY = nextTopEndY
         confirmedTopY -= upDy
         lastExtendedDirection = .up
-
         return .extended(direction: .up, deltaY: upDy, exactEdgeY: topEdgeY, totalHeight: totalHeight)
     }
 
@@ -535,25 +506,25 @@ public final class ScrollCanvasStitcher {
         let scale = previewScale
 
         // 构造当前完整低分辨率分段（从上到下）
-        var segments: [(scaledRows: Int, docRows: Int, data: Data)] = []
+        var segments: [(scaledRows: Int, data: Data)] = []
         segments.reserveCapacity(upperPreviewStrips.count + lowerPreviewStrips.count + 2)
 
         if topEdgeEndY > 0 {
             let scaled = max(1, Int(round(Double(topEdgeEndY) * scale)))
             let data = topEdgeFrame.downsampledRows(0..<topEdgeEndY, targetWidth: previewWidth, targetHeight: scaled)
-            segments.append((scaled, topEdgeEndY, data))
+            segments.append((scaled, data))
         }
         for s in upperPreviewStrips.reversed() {
-            segments.append((s.scaledRows, s.docRows, s.data))
+            segments.append((s.scaledRows, s.data))
         }
         for s in lowerPreviewStrips {
-            segments.append((s.scaledRows, s.docRows, s.data))
+            segments.append((s.scaledRows, s.data))
         }
         if bottomEdgeStartY < bottomEdgeFrame.height {
             let range = bottomEdgeStartY..<bottomEdgeFrame.height
             let scaled = max(1, Int(round(Double(range.count) * scale)))
             let data = bottomEdgeFrame.downsampledRows(range, targetWidth: previewWidth, targetHeight: scaled)
-            segments.append((scaled, range.count, data))
+            segments.append((scaled, data))
         }
 
         let totalScaled = segments.reduce(0) { $0 + $1.scaledRows }
@@ -569,7 +540,7 @@ public final class ScrollCanvasStitcher {
             let vpCenterScaled = Int(round(vpCenterDoc * scale))
             let desiredStart = vpCenterScaled - targetHeight / 2
             skipRows = min(totalScaled - targetHeight, max(0, desiredStart))
-        } else if lastExtendedDirection == .up || (lastExtendedDirection == .undecided && primaryDirection == .up) {
+        } else if lastExtendedDirection == .up {
             skipRows = 0
         } else {
             skipRows = totalScaled - targetHeight
@@ -617,10 +588,6 @@ public final class ScrollCanvasStitcher {
         )
     }
 
-    public func makePreviewImage(maxHeightPixels: Int = 1600, focusViewportY: Int? = nil) -> CGImage? {
-        makePreviewSnapshot(maxHeightPixels: maxHeightPixels, focusViewportY: focusViewportY)?.image
-    }
-
     // MARK: - 预览条带维护与压缩辅助
 
     private func appendPreviewStrip(from frame: ScrollFramePixels, rowRange: Range<Int>, isUpper: Bool) {
@@ -636,7 +603,7 @@ public final class ScrollCanvasStitcher {
         }
         guard targetRows > 0 else { return }
         let data = frame.downsampledRows(rowRange, targetWidth: previewWidth, targetHeight: targetRows)
-        let strip = PreviewStrip(scaledRows: targetRows, docRows: rowRange.count, data: data)
+        let strip = PreviewStrip(scaledRows: targetRows, data: data)
         if isUpper {
             upperPreviewStrips.append(strip)
             upperPreviewHeight += targetRows
@@ -675,10 +642,10 @@ public final class ScrollCanvasStitcher {
         }
     }
 
-    private static func compressStrip(_ rawStrip: Data, rowCount: Int) -> CommittedStrip {
+    private static func compressStrip(_ rawStrip: Data) -> CommittedStrip {
         let rawByteCount = rawStrip.count
         guard rawByteCount >= 64 else {
-            return CommittedStrip(rowCount: rowCount, rawByteCount: rawByteCount, isCompressed: false, payload: rawStrip)
+            return CommittedStrip(rawByteCount: rawByteCount, isCompressed: false, payload: rawStrip)
         }
 
         var compressed = Data(count: rawByteCount)
@@ -687,25 +654,15 @@ public final class ScrollCanvasStitcher {
             return compressed.withUnsafeMutableBytes { dstRaw -> Int in
                 guard let dstBase = dstRaw.bindMemory(to: UInt8.self).baseAddress else { return 0 }
                 return compression_encode_buffer(
-                    dstBase,
-                    rawByteCount,
-                    srcBase,
-                    rawByteCount,
-                    nil,
-                    COMPRESSION_LZ4
+                    dstBase, rawByteCount, srcBase, rawByteCount, nil, COMPRESSION_LZ4
                 )
             }
         }
 
         if encodedSize > 0 && encodedSize < (rawByteCount * 9) / 10 {
-            return CommittedStrip(
-                rowCount: rowCount,
-                rawByteCount: rawByteCount,
-                isCompressed: true,
-                payload: compressed.prefix(encodedSize)
-            )
+            return CommittedStrip(rawByteCount: rawByteCount, isCompressed: true, payload: compressed.prefix(encodedSize))
         }
-        return CommittedStrip(rowCount: rowCount, rawByteCount: rawByteCount, isCompressed: false, payload: rawStrip)
+        return CommittedStrip(rawByteCount: rawByteCount, isCompressed: false, payload: rawStrip)
     }
 
     private static func makeBGRAImage(data: Data,

@@ -1,9 +1,19 @@
 import CoreGraphics
 import Foundation
 
+/// 带 macOS 连续滚轮手势相位的单个合成子脉冲，确保每步以 `began -> changed* -> ended(0)` 完整闭合。
+public struct ScrollStepPulse: Equatable, Sendable {
+    public let delta: Int
+    public let phaseRawValue: UInt32
+
+    public init(delta: Int, phaseRawValue: UInt32) {
+        self.delta = delta
+        self.phaseRawValue = phaseRawValue
+    }
+}
+
 /// 单次步进脉冲发放指令（由应用层转为带专属标记的合成 `CGEvent` 滚轮事件）。
 public struct ScrollStepCommand: Equatable, Sendable {
-    public let stepID: UInt64
     public let direction: ScrollDirection
     /// 本步总发送像素点数（正值表示滚轮向上/正符号，负值表示滚轮向下/负符号）。
     public let totalWheelDeltaPixels: Int
@@ -13,37 +23,23 @@ public struct ScrollStepCommand: Equatable, Sendable {
     public let subPulseIntervalSeconds: Double
     /// 合成滚轮事件在选区内的归一化打点位置（`0...1`，左上为 `(0, 0)`）。
     public let normalizedAnchorPoint: CGPoint
-    /// 发出脉冲后至少观察这么久再判断是否静止（秒）。
-    public let settleQuietSeconds: Double
-    /// 若毫无画面变化，最多等待这么久即判定为未滚动或触边（秒）。
-    public let noMotionTimeoutSeconds: Double
-    /// 单步最大超时保护（秒）。
-    public let maxStepDurationSeconds: Double
     /// 对应 `ScrollStepController.candidateAnchors` 的索引。
     public let anchorIndex: Int
     /// 本次指令是否属于无响应/脱困后的打点切换重试。
     public let isAnchorRetry: Bool
 
-    public init(stepID: UInt64,
-                direction: ScrollDirection,
+    public init(direction: ScrollDirection,
                 totalWheelDeltaPixels: Int,
                 subPulseCount: Int,
                 subPulseIntervalSeconds: Double,
                 normalizedAnchorPoint: CGPoint,
-                settleQuietSeconds: Double,
-                noMotionTimeoutSeconds: Double,
-                maxStepDurationSeconds: Double,
                 anchorIndex: Int = 0,
                 isAnchorRetry: Bool = false) {
-        self.stepID = stepID
         self.direction = direction
         self.totalWheelDeltaPixels = totalWheelDeltaPixels
         self.subPulseCount = subPulseCount
         self.subPulseIntervalSeconds = subPulseIntervalSeconds
         self.normalizedAnchorPoint = normalizedAnchorPoint
-        self.settleQuietSeconds = settleQuietSeconds
-        self.noMotionTimeoutSeconds = noMotionTimeoutSeconds
-        self.maxStepDurationSeconds = maxStepDurationSeconds
         self.anchorIndex = anchorIndex
         self.isAnchorRetry = isAnchorRetry
     }
@@ -61,6 +57,21 @@ public struct ScrollStepCommand: Equatable, Sendable {
             }
         }
         return result.filter { $0 != 0 }
+    }
+
+    /// 生成带标准 macOS 连续手势相位（`began` -> `changed*` -> 零位移 `ended`）的完整子脉冲序列，
+    /// 避免 Chromium 500ms 滚轮锁存（Wheel Scroll Latching）阻塞后续备用锚点探测与快速连点。
+    public var phasedPulses: [ScrollStepPulse] {
+        let deltas = subPulseDeltas
+        guard !deltas.isEmpty else { return [] }
+        var result: [ScrollStepPulse] = []
+        result.reserveCapacity(deltas.count + 1)
+        for (idx, delta) in deltas.enumerated() {
+            let phase: CGScrollPhase = (idx == 0) ? .began : .changed
+            result.append(ScrollStepPulse(delta: delta, phaseRawValue: phase.rawValue))
+        }
+        result.append(ScrollStepPulse(delta: 0, phaseRawValue: CGScrollPhase.ended.rawValue))
+        return result
     }
 }
 
@@ -113,7 +124,6 @@ public final class ScrollStepController {
     public private(set) var lockedAnchorIndex: Int?
     public private(set) var currentAnchorIndex: Int = 0
 
-    private var nextStepID: UInt64 = 1
     private var currentStepSentMagnitude: Int = 0
     private var currentStepStartedAt: Double = 0
     private var currentStepHasSeenMotion: Bool = false
@@ -135,8 +145,12 @@ public final class ScrollStepController {
     private var lastEdgeDirection: ScrollDirection = .undecided
     private var anchorProbeRemaining: Int = 0
     private var hasAutoProbedForCurrentEdge: Bool = false
-    /// 当已有一步在途时用户再次快速点按并松手，保留单槽待执行步进方向，避免连点被收敛窗口吞掉。
+    /// 收敛窗口内允许排队的最大快速连点次数（避免连点被吞，同时防止松手后积压过久失控）。
+    public static let maxQueuedSingleSteps: Int = 3
+
+    /// 当已有一步在途时用户再次快速点按并松手，保留有界待执行步进方向与次数，避免快速连点被收敛窗口吞掉。
     private var queuedStepDirection: ScrollDirection = .undecided
+    private var queuedStepCount: Int = 0
 
     /// 每次步进期望推进的物理像素目标（默认约 50% 选区高度，兼顾效率与 ~50% 重叠稳定性）。
     public var targetPixelDelta: Int {
@@ -199,7 +213,12 @@ public final class ScrollStepController {
                 anchorProbeRemaining = 0
                 hasAutoProbedForCurrentEdge = false
             } else {
-                queuedStepDirection = direction
+                if queuedStepDirection == direction {
+                    queuedStepCount = min(Self.maxQueuedSingleSteps, queuedStepCount + 1)
+                } else {
+                    queuedStepDirection = direction
+                    queuedStepCount = 1
+                }
                 return nil
             }
         }
@@ -213,6 +232,7 @@ public final class ScrollStepController {
             isHoldingDirection = .undecided
         }
         queuedStepDirection = .undecided
+        queuedStepCount = 0
         let isReprobe = prepareAnchorForManualRetryIfNeeded(direction: direction)
         return issueStep(direction: direction, at: timestamp, isAnchorRetry: isReprobe)
     }
@@ -300,9 +320,13 @@ public final class ScrollStepController {
         if isHoldingDirection == .up || isHoldingDirection == .down {
             dir = isHoldingDirection
             queuedStepDirection = .undecided
-        } else if queuedStepDirection == .up || queuedStepDirection == .down {
+            queuedStepCount = 0
+        } else if queuedStepCount > 0, (queuedStepDirection == .up || queuedStepDirection == .down) {
             dir = queuedStepDirection
-            queuedStepDirection = .undecided
+            queuedStepCount -= 1
+            if queuedStepCount == 0 {
+                queuedStepDirection = .undecided
+            }
         } else {
             return nil
         }
@@ -315,6 +339,7 @@ public final class ScrollStepController {
         activeDirection = .undecided
         isHoldingDirection = .undecided
         queuedStepDirection = .undecided
+        queuedStepCount = 0
         currentStepHasSeenMotion = false
         currentStepAccumulatedSignedDeltaY = 0
         currentStepWasRelocalized = false
@@ -360,8 +385,6 @@ public final class ScrollStepController {
         let sign = (direction == .down) ? wheelSignForDown : -wheelSignForDown
         let signedTotal = sign * magnitude
 
-        let stepID = nextStepID
-        nextStepID += 1
         isStepInFlight = true
         activeDirection = direction
         currentStepSentMagnitude = magnitude
@@ -389,18 +412,13 @@ public final class ScrollStepController {
         // 即使遇到偶发掉帧或系统滚轮加速波动，仍能为连续追踪器提供充足中间重叠帧。
         let pulses = magnitude >= 32 ? 4 : (magnitude >= 16 ? 3 : 2)
         let subPulseInterval = pulses >= 4 ? 0.015 : 0.012
-        let noMotionTimeout = (isAnchorRetry && lockedAnchorIndex != nil) ? 0.18 : 0.24
 
         return ScrollStepCommand(
-            stepID: stepID,
             direction: direction,
             totalWheelDeltaPixels: signedTotal,
             subPulseCount: pulses,
             subPulseIntervalSeconds: subPulseInterval,
             normalizedAnchorPoint: anchor,
-            settleQuietSeconds: 0.095,
-            noMotionTimeoutSeconds: noMotionTimeout,
-            maxStepDurationSeconds: 0.45,
             anchorIndex: anchorIdx,
             isAnchorRetry: isAnchorRetry
         )
@@ -469,7 +487,7 @@ public final class ScrollStepController {
         }
 
         // 只要用户仍按着任一有效方向（含刚无缝切换的反方向）或在收敛期间有待执行的快速单点，停稳后立即衔接下一步
-        let nextIntent = (isHoldingDirection != .undecided) ? isHoldingDirection : queuedStepDirection
+        let nextIntent = nextPendingDirection
         let shouldContinue = (nextIntent == .up || nextIntent == .down)
         return .completed(direction: dir, actualDeltaY: actualSigned, shouldContinue: shouldContinue)
     }
@@ -480,7 +498,7 @@ public final class ScrollStepController {
         let isGapRecovery = currentStepIsGapRecovery
         isStepInFlight = false
 
-        let nextIntent = (isHoldingDirection != .undecided) ? isHoldingDirection : queuedStepDirection
+        let nextIntent = nextPendingDirection
         // 若用户已经切换到反方向（例如按脱节提示立刻反向回滚或快速点按反方向），马上衔接新方向
         if nextIntent != .undecided && nextIntent != dir {
             visualActivityWithoutMatchStreak = 0
@@ -505,6 +523,7 @@ public final class ScrollStepController {
             }
             if queuedStepDirection == dir {
                 queuedStepDirection = .undecided
+                queuedStepCount = 0
             }
             visualActivityWithoutMatchStreak = 0
             unmatchedAnchorProbeCount = 0
@@ -528,6 +547,8 @@ public final class ScrollStepController {
             unmatchedAnchorProbeCount = 0
             if let lockedIdx = lockedAnchorIndex {
                 currentAnchorIndex = lockedIdx
+            } else {
+                currentAnchorIndex = 0
             }
             lastEdgeDirection = dir
             if isHoldingDirection == dir {
@@ -535,6 +556,7 @@ public final class ScrollStepController {
             }
             if queuedStepDirection == dir {
                 queuedStepDirection = .undecided
+                queuedStepCount = 0
             }
             return .reachedEdge(direction: dir)
         }
@@ -547,7 +569,7 @@ public final class ScrollStepController {
         let dir = activeDirection
         isStepInFlight = false
 
-        let nextIntent = (isHoldingDirection != .undecided) ? isHoldingDirection : queuedStepDirection
+        let nextIntent = nextPendingDirection
         // 若在等待旧方向超时的过程中用户已经改按反方向，立即放弃旧方向探测并衔接新方向，绝不吞掉新按键
         if nextIntent != .undecided && nextIntent != dir {
             anchorProbeRemaining = 0
@@ -582,6 +604,8 @@ public final class ScrollStepController {
 
         if let lockedIdx = lockedAnchorIndex {
             currentAnchorIndex = lockedIdx
+        } else {
+            currentAnchorIndex = 0
         }
 
         hasAutoProbedForCurrentEdge = false
@@ -594,7 +618,155 @@ public final class ScrollStepController {
         }
         if queuedStepDirection == dir {
             queuedStepDirection = .undecided
+            queuedStepCount = 0
         }
         return .reachedEdge(direction: dir)
+    }
+
+    private var nextPendingDirection: ScrollDirection {
+        if isHoldingDirection != .undecided {
+            return isHoldingDirection
+        }
+        return queuedStepCount > 0 ? queuedStepDirection : .undecided
+    }
+}
+
+/// 步进工具条 `↑`/`↓` 按钮的会话级事件拦截状态机（脱离 AppKit 以便单元测试）：
+/// 在 `CGEventTap` 层吞掉落在 `↑`/`↓` 按钮内的左键按下/拖动/松手，
+/// 按下即开始（短按单步 / 长按连续）、按住期间全程吞噬拖拽、松手即停，不向悬浮面板或目标网页投递点击。
+public struct ScrollStepButtonClickTracker: Equatable, Sendable {
+    public struct MouseDownResult: Equatable, Sendable {
+        public let shouldSwallow: Bool
+        public let pressStartDirection: ScrollDirection?
+        public let pressedHighlight: ScrollDirection?
+
+        public init(shouldSwallow: Bool, pressStartDirection: ScrollDirection?, pressedHighlight: ScrollDirection?) {
+            self.shouldSwallow = shouldSwallow
+            self.pressStartDirection = pressStartDirection
+            self.pressedHighlight = pressedHighlight
+        }
+    }
+
+    public struct MouseDragResult: Equatable, Sendable {
+        public let shouldSwallow: Bool
+
+        public init(shouldSwallow: Bool) {
+            self.shouldSwallow = shouldSwallow
+        }
+    }
+
+    public struct MouseUpResult: Equatable, Sendable {
+        public let shouldSwallow: Bool
+        public let pressEndDirection: ScrollDirection?
+        public let pressedHighlight: ScrollDirection?
+
+        public init(shouldSwallow: Bool, pressEndDirection: ScrollDirection?, pressedHighlight: ScrollDirection?) {
+            self.shouldSwallow = shouldSwallow
+            self.pressEndDirection = pressEndDirection
+            self.pressedHighlight = pressedHighlight
+        }
+    }
+
+    public struct CancelResult: Equatable, Sendable {
+        public let pressEndDirection: ScrollDirection?
+        public let pressedHighlight: ScrollDirection?
+
+        public init(pressEndDirection: ScrollDirection?, pressedHighlight: ScrollDirection?) {
+            self.pressEndDirection = pressEndDirection
+            self.pressedHighlight = pressedHighlight
+        }
+    }
+
+    public let upButtonRect: CGRect
+    public let downButtonRect: CGRect
+    public private(set) var isEnabled: Bool = true
+    public private(set) var isPaused: Bool = false
+    public var isSwallowingPress: Bool { isSwallowingSequence }
+
+    private var activeDirection: ScrollDirection = .undecided
+    private var isSwallowingSequence: Bool = false
+    private var highlightedDirection: ScrollDirection = .undecided
+
+    public init(upButtonRect: CGRect, downButtonRect: CGRect) {
+        self.upButtonRect = upButtonRect
+        self.downButtonRect = downButtonRect
+    }
+
+    public func containsStepButton(at location: CGPoint) -> Bool {
+        hitDirection(at: location) != .undecided
+    }
+
+    public mutating func setEnabled(_ enabled: Bool) -> CancelResult {
+        isEnabled = enabled
+        return enabled ? CancelResult(pressEndDirection: nil, pressedHighlight: nil) : cancelActivePress(keepSwallowingUntilMouseUp: true)
+    }
+
+    public mutating func setPaused(_ paused: Bool) -> CancelResult {
+        isPaused = paused
+        return paused ? cancelActivePress(keepSwallowingUntilMouseUp: true) : CancelResult(pressEndDirection: nil, pressedHighlight: nil)
+    }
+
+    /// 事件 Tap 被系统超时或用户输入临时禁用时调用：彻底清空状态，不吞掉后续可能无配对的松手。
+    public mutating func resetForTapDisabled() -> CancelResult {
+        cancelActivePress(keepSwallowingUntilMouseUp: false)
+    }
+
+    public mutating func handleMouseDown(at location: CGPoint) -> MouseDownResult {
+        guard isEnabled, !isPaused else {
+            return MouseDownResult(shouldSwallow: false, pressStartDirection: nil, pressedHighlight: nil)
+        }
+        let dir = hitDirection(at: location)
+        guard dir == .up || dir == .down else {
+            return MouseDownResult(shouldSwallow: false, pressStartDirection: nil, pressedHighlight: nil)
+        }
+        activeDirection = dir
+        isSwallowingSequence = true
+        highlightedDirection = dir
+        return MouseDownResult(shouldSwallow: true, pressStartDirection: dir, pressedHighlight: dir)
+    }
+
+    public mutating func handleMouseDragged(at location: CGPoint) -> MouseDragResult {
+        MouseDragResult(shouldSwallow: isSwallowingSequence)
+    }
+
+    public mutating func handleMouseUp(at location: CGPoint) -> MouseUpResult {
+        guard isSwallowingSequence else {
+            return MouseUpResult(shouldSwallow: false, pressEndDirection: nil, pressedHighlight: nil)
+        }
+        let dir = activeDirection
+        let hadHighlight = highlightedDirection != .undecided
+        activeDirection = .undecided
+        isSwallowingSequence = false
+        highlightedDirection = .undecided
+        let endDir: ScrollDirection? = (dir == .up || dir == .down) ? dir : nil
+        return MouseUpResult(
+            shouldSwallow: true,
+            pressEndDirection: endDir,
+            pressedHighlight: hadHighlight ? .undecided : nil
+        )
+    }
+
+    private mutating func cancelActivePress(keepSwallowingUntilMouseUp: Bool) -> CancelResult {
+        let dir = activeDirection
+        activeDirection = .undecided
+        if !keepSwallowingUntilMouseUp {
+            isSwallowingSequence = false
+        }
+        let hadHighlight = highlightedDirection != .undecided
+        highlightedDirection = .undecided
+        return CancelResult(
+            pressEndDirection: (dir == .up || dir == .down) ? dir : nil,
+            pressedHighlight: hadHighlight ? .undecided : nil
+        )
+    }
+
+    private func hitDirection(at location: CGPoint) -> ScrollDirection {
+        if !upButtonRect.isEmpty && upButtonRect.contains(location) {
+            return .up
+        }
+        if !downButtonRect.isEmpty && downButtonRect.contains(location) {
+            return .down
+        }
+        return .undecided
     }
 }
