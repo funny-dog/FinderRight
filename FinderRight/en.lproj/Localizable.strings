@@ -1137,6 +1137,15 @@
 "正在粘贴，请完成后再清空剪切队列" = "Paste is in progress. Please wait until it finishes before clearing the cut queue.";
 "清空剪切队列失败：%@" = "Failed to clear cut queue: %@";
 
+/* v1.15.1 更新日志 */
+"快速截图新增滚动长截图：框选后点按或长按工具条与方向键 ↑↓ 即可步进滚动拼接，支持自动边界识别与直接复制或保存" = "Added scrolling long screenshots to Quick Screenshot: click or hold the toolbar buttons or ↑↓ arrow keys after selecting a region to step-scroll and stitch, with automatic edge detection and direct copy or save";
+"移动到 / 复制到常用目录与压缩包解压支持单个大文件实时字节进度与中途取消，终止后自动清理半成品并保留源文件，已完成项可按批撤销" = "Move To / Copy To favorite folders and archive extraction now show live byte progress for large files and support mid-way cancellation, cleaning up incomplete outputs while keeping source files intact and completed items undoable by batch";
+"Git 状态视图支持多选勾选文件，批量暂存、取消暂存或放弃更改" = "Git Status view now supports multi-select checkboxes to batch stage, unstage, or discard changes";
+"焕新应用图标，全应用加载状态升级为轻量文字扫光动效，关于页更新状态支持悬停一键重检" = "Refreshed the app icon, upgraded loading indicators across the app to a lightweight text shimmer effect, and made the up-to-date badge in About support hover-to-recheck";
+"扩展空格预览新增文件大小与文件夹实时占用展示；磁盘占用大目录计算中可直接点开详情，并过滤系统后台写入噪声" = "Extended Quick Look now displays file sizes and live folder size calculation; large folder scans in Disk Usage can be opened immediately from the menu while filtering background system write noise";
+"受保护系统目录提前隐藏不支持的右键菜单项并细化提示文案，同时放行 Git 状态等只读查看" = "Protected system directories now hide unsupported context menu actions upfront with clearer error messages while keeping read-only inspections such as Git Status available";
+"修复静态截图在非激活窗口下光标无法及时更新与同步，以及台前调度下滚动长截图切窗与拼接异常" = "Fixed cursor updates in static screenshots over inactive windows, as well as window switching and stitching edge cases during scrolling screenshots in Stage Manager";
+
 /* v1.15.0 更新日志 */
 "快速搜索全面升级：支持自定义索引目录、外置卷与排除规则，选中结果按空格直接预览或拖放到访达、浏览器与编辑器，按 ⌘K 或右键调用结果动作，输入 > 直接对当前访达目标执行动作" = "Major Quick Search upgrade: customize indexed folders, external drives, and exclusions; press Space for Quick Look or drag results to Finder, browsers, and editors; press ⌘K or right-click for result actions, or type > to act on the current Finder target";
 "新增右键打印功能（默认快捷键 ⌘P，检测到可用打印机时自动显示），支持默认应用直接打印与双栏实时预览弹窗，可调整方向、缩放、页边距、九宫格与拖拽定位、页码范围、纯文本字号、纸张、色彩、份数与双面打印" = "Added Right-Click Print (default shortcut ⌘P, shown automatically when a printer is available) with direct default-app printing and a two-pane live preview dialog supporting orientation, scale, margins, 9-grid or drag positioning, page range, plain-text font size, paper size, color, copies, and duplex";

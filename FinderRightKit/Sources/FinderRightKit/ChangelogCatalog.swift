@@ -46,6 +46,19 @@ public enum ChangelogCatalog {
 
     public static let entries: [ChangelogRelease] = [
         ChangelogRelease(
+            version: "1.15.1",
+            date: "2026-12-21",
+            items: [
+                ChangelogEntry(type: .feature, textKey: "快速截图新增滚动长截图：框选后点按或长按工具条与方向键 ↑↓ 即可步进滚动拼接，支持自动边界识别与直接复制或保存"),
+                ChangelogEntry(type: .feature, textKey: "移动到 / 复制到常用目录与压缩包解压支持单个大文件实时字节进度与中途取消，终止后自动清理半成品并保留源文件，已完成项可按批撤销"),
+                ChangelogEntry(type: .feature, textKey: "Git 状态视图支持多选勾选文件，批量暂存、取消暂存或放弃更改"),
+                ChangelogEntry(type: .improvement, textKey: "焕新应用图标，全应用加载状态升级为轻量文字扫光动效，关于页更新状态支持悬停一键重检"),
+                ChangelogEntry(type: .improvement, textKey: "扩展空格预览新增文件大小与文件夹实时占用展示；磁盘占用大目录计算中可直接点开详情，并过滤系统后台写入噪声"),
+                ChangelogEntry(type: .improvement, textKey: "受保护系统目录提前隐藏不支持的右键菜单项并细化提示文案，同时放行 Git 状态等只读查看"),
+                ChangelogEntry(type: .fix, textKey: "修复静态截图在非激活窗口下光标无法及时更新与同步，以及台前调度下滚动长截图切窗与拼接异常")
+            ]
+        ),
+        ChangelogRelease(
             version: "1.15.0",
             date: "2026-12-17",
             items: [
