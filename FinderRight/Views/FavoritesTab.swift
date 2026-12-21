@@ -157,9 +157,8 @@ struct FavoritesTab: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                 if entry == nil {
-                    Text("正在检查目录…")
+                    FRWorkingText(Text("正在检查目录…"))
                         .font(.system(size: 12))
-                        .foregroundColor(FRTheme.mute)
                 } else if entry?.available == false {
                     Text("目录不可用，移动或复制到这里会失败")
                         .font(.system(size: 12))

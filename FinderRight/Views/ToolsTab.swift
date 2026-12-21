@@ -62,11 +62,9 @@ struct ToolsTab: View {
             } content: {
                 FRCard {
                     if isSearching {
-                        HStack(spacing: 8) {
-                            ProgressView().controlSize(.small)
-                            Text("正在查找…")
-                        }
-                        .padding(16)
+                        FRWorkingText(Text("正在查找…"))
+                            .font(.system(size: 12, weight: .medium))
+                            .padding(16)
                     }
                     ForEach(Array(availableTerminals.enumerated()), id: \.element.id) { index, terminal in
                         if index > 0 { FRDivider() }

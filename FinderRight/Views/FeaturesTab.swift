@@ -359,8 +359,8 @@ private struct PreviewExtensionToggle: View {
             FRRow(title: title, subtitle: subtitle) {
                 HStack(spacing: 8) {
                     if busy {
-                        ProgressView()
-                            .controlSize(.small)
+                        FRWorkingText(Text("更新中…"))
+                            .font(.system(size: 11.5, weight: .medium))
                             .accessibilityLabel(Text("正在更新预览设置"))
                     }
                     FRSwitch(label: switchLabel, isOn: Binding(

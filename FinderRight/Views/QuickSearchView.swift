@@ -530,17 +530,6 @@ struct QuickSearchView: View {
             )
             .frame(maxWidth: .infinity, minHeight: 22, maxHeight: 22)
 
-            if (viewModel.layer == .search && viewModel.indexState.isBusy)
-                || viewModel.isLoadingActions
-                || viewModel.isExecutingAction
-                || viewModel.activeContext.isResolving {
-                ProgressView()
-                    .controlSize(.small)
-                    .scaleEffect(0.75)
-                    .help(Text(viewModel.layer == .search ? "正在建索引…" : "处理中…"))
-                    .accessibilityHidden(true)
-            }
-
             if !viewModel.activeInputText.isEmpty {
                 Button {
                     onInputChange("")
@@ -562,14 +551,22 @@ struct QuickSearchView: View {
     // MARK: - 状态反馈条（对用户与 AX 均显式可读）
 
     private func statusBannerView(_ status: QuickSearchStatus) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: statusIcon(for: status.kind))
-                .font(.system(size: 11.5))
-                .accessibilityHidden(true)
-            Text(verbatim: status.message)
-                .font(.system(size: 12))
-                .lineLimit(1)
-                .truncationMode(.tail)
+        let isWorking = status.kind == .resolving || status.kind == .running || status.kind == .accepted
+        return HStack(spacing: 6) {
+            if isWorking {
+                FRWorkingText(Text(verbatim: status.message), color: statusColor(for: status.kind))
+                    .font(.system(size: 12))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            } else {
+                Image(systemName: statusIcon(for: status.kind))
+                    .font(.system(size: 11.5))
+                    .accessibilityHidden(true)
+                Text(verbatim: status.message)
+                    .font(.system(size: 12))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
             Spacer(minLength: 0)
         }
         .foregroundColor(statusColor(for: status.kind))
@@ -673,16 +670,11 @@ struct QuickSearchView: View {
     private var actionsList: some View {
         let activeSelectedId = viewModel.selectedAction?.id
         if viewModel.activeContext.isResolving || (viewModel.isLoadingActions && viewModel.filteredActions.isEmpty) {
-            HStack(spacing: 8) {
-                ProgressView()
-                    .controlSize(.small)
-                Text("正在读取可用动作…")
-                    .font(.system(size: 12.5))
-                    .foregroundColor(FRTheme.mute)
-            }
-            .frame(height: QuickSearchController.emptyBodyHeight)
-            .frame(maxWidth: .infinity)
-            .accessibilityIdentifier("quickSearch.list")
+            FRWorkingText(Text("正在读取可用动作…"))
+                .font(.system(size: 12.5, weight: .medium))
+                .frame(height: QuickSearchController.emptyBodyHeight)
+                .frame(maxWidth: .infinity)
+                .accessibilityIdentifier("quickSearch.list")
         } else if !viewModel.filteredActions.isEmpty {
             ScrollViewReader { proxy in
                 ScrollView {
@@ -832,13 +824,8 @@ struct QuickSearchView: View {
             }
             .padding(.horizontal, 16)
         } else if viewModel.mode == .files && viewModel.indexState.isBusy {
-            HStack(spacing: 8) {
-                ProgressView()
-                    .controlSize(.small)
-                Text("正在建索引…")
-                    .font(.system(size: 12.5))
-                    .foregroundColor(FRTheme.mute)
-            }
+            FRWorkingText(Text("正在建索引…"))
+                .font(.system(size: 12.5, weight: .medium))
         } else {
             VStack(spacing: 6) {
                 Image(systemName: viewModel.mode == .path ? "folder.badge.questionmark" : "magnifyingglass")
@@ -933,10 +920,13 @@ struct QuickSearchView: View {
 
     private var searchFooterLeft: some View {
         HStack(spacing: 6) {
-            Text(viewModel.indexState.statusText)
-                .font(.system(size: 11.5))
-                .foregroundColor(viewModel.indexState.isWatchFailed ? FRTheme.warnText : FRTheme.mute)
-                .lineLimit(1)
+            FRWorkingText(
+                Text(verbatim: viewModel.indexState.statusText),
+                active: viewModel.indexState.isBusy,
+                color: viewModel.indexState.isWatchFailed ? FRTheme.warnText : nil
+            )
+            .font(.system(size: 11.5))
+            .lineLimit(1)
             if viewModel.isIndexEnabled {
                 Button(action: onRebuildIndex) {
                     Image(systemName: "arrow.clockwise")

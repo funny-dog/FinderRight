@@ -111,8 +111,9 @@ struct LineCountView: View {
                     Text(model.targetURL?.lastPathComponent ?? NSLocalizedString("代码行数统计", comment: ""))
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundColor(FRTheme.text)
-                    if model.isLoading {
-                        ProgressView().controlSize(.small)
+                    if model.isLoading && model.result != nil {
+                        FRWorkingText(Text("正在统计…"))
+                            .font(.system(size: 11.5, weight: .medium))
                     }
                 }
                 if let path = model.targetURL?.path {
@@ -171,15 +172,9 @@ struct LineCountView: View {
     @ViewBuilder
     private var contentArea: some View {
         if model.isLoading && model.result == nil {
-            VStack(spacing: 12) {
-                Spacer()
-                ProgressView()
-                Text(NSLocalizedString("正在扫描并统计代码行数…", comment: ""))
-                    .font(.system(size: 12))
-                    .foregroundColor(FRTheme.mute)
-                Spacer()
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            FRWorkingText(Text(NSLocalizedString("正在扫描并统计代码行数…", comment: "")))
+                .font(.system(size: 12.5, weight: .medium))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let error = model.errorMessage {
             VStack(spacing: 12) {
                 Spacer()

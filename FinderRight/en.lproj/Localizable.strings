@@ -539,7 +539,9 @@
 "Excel 表格 (.xlsx)" = "Excel Spreadsheet (.xlsx)";
 "PowerPoint 演示文稿 (.pptx)" = "PowerPoint Presentation (.pptx)";
 
-"路径越界：安全策略拒绝访问 %@" = "Access denied by security policy: %@";
+"此位置受系统隐私保护，暂不支持此操作" = "This location is protected by system privacy settings and isn't supported for this action.";
+"该目录包含受保护的系统数据，暂不支持此操作" = "This folder contains protected system data and isn't supported for this action.";
+"安全策略不支持访问 %@" = "Security policy doesn't allow access to %@";
 "路径不存在：%@" = "Path does not exist: %@";
 "非法的文件名" = "Invalid file name";
 "目标目录同名文件冲突，请重试" = "A file with the same name already exists in the destination. Please try again.";
@@ -1030,13 +1032,18 @@
 "新建分支…" = "New Branch…";
 "切换本地分支" = "Switch Local Branch";
 "暂存文件" = "Stage File";
+"暂存" = "Stage";
+"暂存 (%d)" = "Stage (%d)";
 "取消暂存" = "Unstage";
+"取消暂存 (%d)" = "Unstage (%d)";
 "已取消暂存" = "Changes unstaged";
 "批量…" = "Batch…";
-"全部暂存" = "Stage All";
-"暂存当前目录" = "Stage Folder";
-"全部取消暂存" = "Unstage All";
-"取消当前目录暂存" = "Unstage Folder";
+"共 %d 个改动" = "%d changes";
+"已选 %d / %d" = "%1$d / %2$d selected";
+"全选或取消全选当前列表文件" = "Select or deselect all listed files";
+"全选或取消全选当前目录文件" = "Select or deselect all files in this folder";
+"已选中" = "Selected";
+"未选中" = "Unselected";
 "提交…" = "Commit…";
 "提交整个仓库的暂存区" = "Commit staged changes across the repository";
 "新建并切换分支" = "Create and Switch Branch";
@@ -1385,7 +1392,6 @@
 "系统入口" = "System Integration";
 "访达增强" = "Finder Enhancements";
 "前往设置" = "Open Settings";
-"批量" = "Batch";
 "自动解决剪切角标冲突" = "Resolve Cut Badge Conflicts Automatically";
 "所选项目已在目标文件夹中" = "Selected items are already in the destination folder";
 "无法打开所选终端" = "Unable to open the selected terminal";
@@ -1939,3 +1945,12 @@
 "已中途取消解压，已清理临时文件" = "Cancelled mid-extraction; temporary files cleaned up";
 "操作已取消" = "Operation cancelled";
 "不支持复制特殊文件类型：%@" = "Unsupported special file type: %@";
+
+/* 通用纯文字扫光状态 */
+"正在读取仓库状态…" = "Loading repository status…";
+"正在刷新…" = "Refreshing…";
+"正在加载差异…" = "Loading diff…";
+"正在更新预览…" = "Updating preview…";
+"正在重命名…" = "Renaming…";
+"更新中…" = "Updating…";
+"点击重新检查更新" = "Click to check for updates again";

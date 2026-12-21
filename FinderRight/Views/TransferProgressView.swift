@@ -249,10 +249,13 @@ struct TransferProgressView: View {
                 progressBar(for: task)
 
                 HStack(spacing: 8) {
-                    Text(verbatim: progressDescription(task))
-                        .font(.system(size: 12))
-                        .monospacedDigit()
-                        .foregroundColor(FRTheme.text)
+                    FRWorkingText(
+                        Text(verbatim: progressDescription(task)),
+                        active: task.phase.isActive && !task.waitingForPassword,
+                        color: FRTheme.text
+                    )
+                    .font(.system(size: 12))
+                    .monospacedDigit()
                     Spacer(minLength: 8)
                     if let currentDetail = activeCurrentDetail(task) {
                         Text(verbatim: currentDetail)
@@ -368,9 +371,8 @@ struct TransferProgressView: View {
             .accessibilityHint(Text(L("仅撤销当前任务中可安全恢复的项目")))
 
         case .undoing:
-            Button(L("正在撤销…")) {}
-                .buttonStyle(.frSecondary)
-                .disabled(true)
+            FRWorkingText(Text(verbatim: L("正在撤销…")))
+                .font(.system(size: 12, weight: .medium))
                 .accessibilityIdentifier("transfer.undo")
 
         case .undone(let summary):

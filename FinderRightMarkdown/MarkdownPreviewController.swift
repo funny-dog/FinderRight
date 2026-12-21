@@ -6,7 +6,7 @@ import FinderRightKit
 /// 关闭后 .md 回到系统或其他应用的预览。渲染复用 DocumentPreviewView，不使用 WebKit。
 final class MarkdownPreviewController: NSViewController, QLPreviewingController {
     private let documentView = DocumentPreviewView()
-    private let status = NSTextField(wrappingLabelWithString: "")
+    private let status = PreviewShimmerLabel()
     let queue = DispatchQueue(label: "com.finderright.markdown.read", qos: .userInitiated)
     private var request: PreviewRequest?
     private var sourceURL: URL?
@@ -56,6 +56,7 @@ final class MarkdownPreviewController: NSViewController, QLPreviewingController 
         request = current
         documentView.clear()
         status.stringValue = text("Loading…")
+        status.isShimmering = true
         let name = url.lastPathComponent
         queue.async { [weak self] in
             // Markdown 解析与富文本生成在后台完成，1 MiB 文档约 1 秒，不能卡住主线程。
@@ -65,24 +66,31 @@ final class MarkdownPreviewController: NSViewController, QLPreviewingController 
                 defer { if access { url.stopAccessingSecurityScopedResource() } }
                 let document = try PreviewDocument.readMarkdown(url, request: current)
                 try current.checkCancellation()
+                let fileSize = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize.map(Int64.init)
                 let content = DocumentPreviewView.content(for: document, text: Self.text, isCancelled: { current.isCancelled })
                 try current.checkCancellation()
-                return content
+                return (content, fileSize)
             } }
             DispatchQueue.main.async {
                 guard let self, self.request === current, !current.isCancelled else {
                     current.cancel()
                     return
                 }
+                self.status.isShimmering = false
                 switch result {
-                case .success(let content):
+                case .success(let (content, fileSize)):
                     self.documentView.show(content)
                     if let point = self.savedScroll {
                         self.documentView.contentView.scroll(to: point)
                         self.documentView.reflectScrolledClipView(self.documentView.contentView)
                         self.savedScroll = nil
                     }
-                    self.status.stringValue = name + " · " + self.text("Read-only preview")
+                    var parts = [name]
+                    if let fileSize {
+                        parts.append(DiskUsage.formatted(fileSize))
+                    }
+                    parts.append(self.text("Read-only preview"))
+                    self.status.stringValue = parts.joined(separator: " · ")
                 case .failure(let error):
                     let reason = self.text((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
                     self.status.stringValue = self.text("Unable to read contents") + ": " + reason
@@ -102,6 +110,7 @@ final class MarkdownPreviewController: NSViewController, QLPreviewingController 
         needsReload = sourceURL != nil
         savedScroll = documentView.contentView.bounds.origin
         documentView.clear()
+        status.isShimmering = false
         status.stringValue = ""
         status.toolTip = nil
     }

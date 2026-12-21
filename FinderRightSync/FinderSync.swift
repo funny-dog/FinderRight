@@ -516,6 +516,15 @@ class FinderSync: FIFinderSync {
         let filePermissions = isPermissionsEnabled ? filePermissionsItem(for: selected, directory: directory, location: location) : nil
         self.permissionsTarget = filePermissions?.target
 
+        let resolvedHome = IPCBridge.realUserHomeDirectory.resolvingSymlinksInPath().path
+        let resolvedTmp = URL(fileURLWithPath: NSTemporaryDirectory()).resolvingSymlinksInPath().path
+        let allowsDirectorySource = directory.map {
+            PathAccessPolicy.isAllowed($0.resolvingSymlinksInPath().path, role: .source, home: resolvedHome, temporaryDirectory: resolvedTmp)
+        } ?? true
+        let allowsSelectionSource = commandSelection.allSatisfy {
+            PathAccessPolicy.isAllowed($0.resolvingSymlinksInPath().path, role: .source, home: resolvedHome, temporaryDirectory: resolvedTmp)
+        }
+
         let input = MenuBuildInput(
             location: location,
             selection: selectionKind,
@@ -536,7 +545,9 @@ class FinderSync: FIFinderSync {
             isDiskUsageInteractive: diskUsage?.isInteractive ?? false,
             filePermissionsTitle: filePermissions?.title,
             filePermissionsToolTip: filePermissions?.toolTip,
-            hasAvailablePrinters: SharedConfig.shared.hasAvailablePrinters
+            hasAvailablePrinters: SharedConfig.shared.hasAvailablePrinters,
+            allowsDirectorySource: allowsDirectorySource,
+            allowsSelectionSource: allowsSelectionSource
         )
 
         let nodes = MenuTreeBuilder.buildMenuTree(input: input)
@@ -583,7 +594,10 @@ class FinderSync: FIFinderSync {
             return (String(format: L("占用：%@"), DiskUsage.formatted(bytes)), tip, isDir.boolValue)
         }
         logToFile("diskUsage pending: \(String(format: "%.0f", elapsedMs))ms path=\(url.lastPathComponent)")
-        return (L("占用：正在计算…"), L("目录较大，计算需要几秒；再次右键即可看到结果"), false)
+        let tip = isDir.boolValue
+            ? L("目录较大，点击打开占用详情，或稍后再次右键")
+            : url.path
+        return (L("占用：正在计算…"), tip, isDir.boolValue)
     }
 
     /// 解析要显示在菜单中的文件权限

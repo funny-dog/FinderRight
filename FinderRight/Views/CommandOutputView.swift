@@ -40,8 +40,8 @@ struct CommandOutputView: View {
             }
             HStack(spacing: 10) {
                 if execution.isRunning {
-                    ProgressView().controlSize(.small)
-                    Text(LocalizedStringKey(execution.isStopping ? "正在停止…" : "正在运行…"))
+                    FRWorkingText(Text(LocalizedStringKey(execution.isStopping ? "正在停止…" : "正在运行…")))
+                        .font(.system(size: 12, weight: .medium))
                 } else if let error = execution.error {
                     Text(verbatim: error).foregroundColor(FRTheme.danger)
                 } else if execution.cancelled {

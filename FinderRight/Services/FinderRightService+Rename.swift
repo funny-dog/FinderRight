@@ -16,11 +16,11 @@ extension FinderRightService {
             var denied: [(name: String, reason: String)] = []
             for entry in ready {
                 let directory = entry.source.deletingLastPathComponent().path
-                if Self.isPathAllowed(entry.source.path, role: .source), Self.isPathAllowed(directory, role: .destination) {
-                    allowed.append(entry)
+                if let reason = Self.denialMessage(for: entry.source.path, role: .source)
+                    ?? Self.denialMessage(for: directory, role: .destination) {
+                    denied.append((entry.source.lastPathComponent, reason))
                 } else {
-                    denied.append((entry.source.lastPathComponent,
-                                   String(format: L("路径越界：安全策略拒绝访问 %@"), entry.source.path)))
+                    allowed.append(entry)
                 }
             }
             var result = BatchRename.apply(allowed, localize: L)

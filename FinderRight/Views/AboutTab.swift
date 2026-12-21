@@ -180,24 +180,16 @@ struct AboutTab: View {
                 }
 
             case .installing:
-                HStack(spacing: 6) {
-                    ProgressView()
-                        .scaleEffect(0.55)
-                        .frame(width: 14, height: 14)
-                    Text("正在安装并重启...")
-                        .font(.system(size: 12))
-                        .foregroundColor(FRTheme.mute)
-                }
+                FRWorkingText(Text("正在安装并重启..."))
+                    .font(.system(size: 12, weight: .medium))
 
             case .checking:
-                ProgressView()
-                    .scaleEffect(0.55)
-                    .frame(width: 14, height: 14)
+                FRWorkingText(Text("正在检查更新…"))
+                    .font(.system(size: 12, weight: .medium))
 
             case .upToDate:
-                HStack(spacing: 10) {
-                    FRChip(text: Text("已是最新版本"), kind: .ok)
-                    checkButton
+                UpToDateUpdateChip {
+                    performCheck(force: true)
                 }
 
             case .failed(let msg):
@@ -223,7 +215,7 @@ struct AboutTab: View {
         Button {
             performCheck(force: true)
         } label: {
-            Label("检查更新", systemImage: "arrow.clockwise")
+            Text("检查更新")
         }
         .buttonStyle(.frLink)
     }
@@ -281,5 +273,44 @@ private struct AboutGridCard: View {
         .buttonStyle(.plain)
         .onHover { isHovering = $0 }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isHovering)
+    }
+}
+
+private struct UpToDateUpdateChip: View {
+    let action: () -> Void
+    @FRState private var isHovering = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button(action: action) {
+            ZStack {
+                Text("已是最新版本")
+                    .foregroundColor(FRTheme.okText)
+                    .opacity(isHovering ? 0 : 1)
+                    .accessibilityHidden(isHovering)
+                Text("检查更新")
+                    .foregroundColor(FRTheme.accentText)
+                    .opacity(isHovering ? 1 : 0)
+                    .accessibilityHidden(!isHovering)
+            }
+            .font(.system(size: 12, weight: .semibold))
+            .lineLimit(1)
+            .padding(.horizontal, 12)
+            .frame(height: 27)
+            .background(Capsule().fill(isHovering ? FRTheme.selection : FRTheme.okBackground))
+            .overlay(
+                Capsule().strokeBorder(
+                    isHovering ? FRTheme.accentText.opacity(0.35) : FRTheme.okText.opacity(0.18),
+                    lineWidth: 1
+                )
+            )
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovering = $0 }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isHovering)
+        .help("点击重新检查更新")
+        .accessibilityLabel(Text("检查更新"))
+        .accessibilityValue(Text("已是最新版本"))
     }
 }

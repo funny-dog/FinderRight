@@ -321,10 +321,8 @@ struct BatchRenameView: View {
             HStack {
                 FRCaption("预览")
                 if model.isPreviewUpdating {
-                    ProgressView()
-                        .controlSize(.small)
-                        .scaleEffect(0.7)
-                        .accessibilityHidden(true)
+                    FRWorkingText(Text("正在更新预览…"))
+                        .font(.system(size: 11.5, weight: .medium))
                 }
                 Spacer()
                 FRChip(text: Text(verbatim: String(format: L("%d 项将改名"), changedCount)),
@@ -358,6 +356,9 @@ struct BatchRenameView: View {
                     Label(String(format: L("%d 项有问题，请调整规则"), problems), systemImage: "exclamationmark.triangle.fill")
                         .font(.system(size: 12)).foregroundColor(FRTheme.warnText)
                         .accessibilityIdentifier("batchRename.problemBanner")
+                } else if model.isApplying {
+                    FRWorkingText(Text("正在重命名…"))
+                        .font(.system(size: 12, weight: .medium))
                 }
                 Spacer(minLength: 0)
                 Button(L("取消"), action: onCancel)

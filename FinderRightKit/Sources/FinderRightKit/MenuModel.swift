@@ -157,15 +157,17 @@ public enum MenuTreeBuilder {
                     ))
                 }
             case MenuFeatureCatalog.copyProjectRelativePath:
-                if hasSelection {
+                if hasSelection && input.allowsSelectionSource {
                     items.append(.action(id: feature.id, titleKey: feature.nameKey,
                                          systemImage: feature.systemImage, tint: feature.tint,
                                          actionId: "copyProjectRelativePath", shortcutId: "shortcut.copyProjectRelativePath"))
                 }
             case MenuFeatureCatalog.copyDirectoryTree:
-                if input.location == .sidebar
-                    || (input.location == .container && input.selection == .empty)
-                    || (input.location == .items && input.selection == .singleFolder) {
+                let allowsTreeSource = input.location == .items ? input.allowsSelectionSource : input.allowsDirectorySource
+                if allowsTreeSource
+                    && (input.location == .sidebar
+                        || (input.location == .container && input.selection == .empty)
+                        || (input.location == .items && input.selection == .singleFolder)) {
                     items.append(.action(id: feature.id, titleKey: feature.nameKey,
                                          systemImage: feature.systemImage, tint: feature.tint,
                                          actionId: "copyDirectoryTree", shortcutId: "shortcut.copyDirectoryTree"))
@@ -178,7 +180,7 @@ public enum MenuTreeBuilder {
                                          systemImage: feature.systemImage, tint: feature.tint, actionId: "gitStatus"))
                 }
             case MenuFeatureCatalog.compareFiles:
-                guard input.location == .items else { break }
+                guard input.location == .items, input.allowsSelectionSource else { break }
                 switch input.selection {
                 case .singleFile(_, _, _, _, let isComparable, _) where isComparable:
                     items.append(.action(id: feature.id, titleKey: feature.nameKey,
@@ -229,7 +231,7 @@ public enum MenuTreeBuilder {
                     ))
                 }
             case MenuFeatureCatalog.copyFileContent:
-                if isSingleTextFile {
+                if isSingleTextFile && input.allowsSelectionSource {
                     items.append(.action(
                         id: MenuFeatureCatalog.copyFileContent,
                         titleKey: "复制文件内容",
@@ -240,7 +242,8 @@ public enum MenuTreeBuilder {
                     ))
                 }
             case MenuFeatureCatalog.copyAdaptiveLink:
-                if hasSelection || input.location == .sidebar {
+                let allowsLinkSource = hasExplicitSelection ? input.allowsSelectionSource : input.allowsDirectorySource
+                if (hasSelection || input.location == .sidebar) && allowsLinkSource {
                     items.append(.action(
                         id: MenuFeatureCatalog.copyAdaptiveLink,
                         titleKey: "复制适应性链接",
@@ -251,7 +254,7 @@ public enum MenuTreeBuilder {
                     ))
                 }
             case MenuFeatureCatalog.copyFileHash:
-                if hasSelection && hasRegularFiles {
+                if hasSelection && hasRegularFiles && input.allowsSelectionSource {
                     let children = input.hashAlgorithms.enumerated().map { index, title in
                         MenuDataNode.dynamicAction(
                             id: "copyFileHash.\(index)",
@@ -332,7 +335,7 @@ public enum MenuTreeBuilder {
                             tint: .orange,
                             actionId: "removeFromCutQueue"
                         ))
-                    } else {
+                    } else if input.allowsSelectionSource {
                         items.append(.action(
                             id: MenuFeatureCatalog.cut,
                             titleKey: "剪切",
@@ -378,7 +381,7 @@ public enum MenuTreeBuilder {
                     ))
                 }
             case MenuFeatureCatalog.batchRename:
-                if hasExplicitSelection, case .multiple = input.selection {
+                if hasExplicitSelection && input.allowsSelectionSource, case .multiple = input.selection {
                     items.append(.action(id: feature.id, titleKey: feature.nameKey,
                                          systemImage: feature.systemImage, tint: feature.tint, actionId: "batchRename"))
                 }
@@ -393,7 +396,7 @@ public enum MenuTreeBuilder {
                     ))
                 }
             case MenuFeatureCatalog.imageTools:
-                if hasExplicitSelection, let state = input.imageMenuState, state.isAllImages {
+                if hasExplicitSelection && input.allowsSelectionSource, let state = input.imageMenuState, state.isAllImages {
                     var children: [MenuDataNode] = []
                     if !state.allArePNG {
                         children.append(.action(
@@ -462,7 +465,7 @@ public enum MenuTreeBuilder {
                     ))
                 }
             case MenuFeatureCatalog.print:
-                if input.hasAvailablePrinters && hasExplicitSelection && hasPrintableFiles {
+                if input.hasAvailablePrinters && hasExplicitSelection && hasPrintableFiles && input.allowsSelectionSource {
                     items.append(.action(
                         id: MenuFeatureCatalog.print,
                         titleKey: "打印",
@@ -473,7 +476,7 @@ public enum MenuTreeBuilder {
                     ))
                 }
             case MenuFeatureCatalog.compress:
-                if hasExplicitSelection {
+                if hasExplicitSelection && input.allowsSelectionSource {
                     items.append(.action(
                         id: MenuFeatureCatalog.compress,
                         titleKey: "压缩为 ZIP",
@@ -485,7 +488,7 @@ public enum MenuTreeBuilder {
                     ))
                 }
             case MenuFeatureCatalog.decompress:
-                if hasSelection && hasArchiveFiles {
+                if hasSelection && hasArchiveFiles && input.allowsSelectionSource {
                     items.append(.action(
                         id: MenuFeatureCatalog.decompress,
                         titleKey: "解压到当前目录",
@@ -524,12 +527,15 @@ public enum MenuTreeBuilder {
             }
         }
 
-        let commands = input.developerCommands.filter { $0.isEnabled && $0.isValid }
-        for (index, command) in input.developerCommands.enumerated() where command.isEnabled && command.isValid {
-            items.append(.dynamicAction(id: command.menuId, title: command.name, systemImage: command.resolvedSymbol,
-                                        tint: .purple, themeColor: command.resolvedTheme,
-                                        isExplicitTheme: command.explicitTheme != nil,
-                                        actionId: "runCustomCommand", tag: index))
+        let allowsCustomCommands = input.allowsDirectorySource && input.allowsSelectionSource
+        let commands = allowsCustomCommands ? input.developerCommands.filter { $0.isEnabled && $0.isValid } : []
+        if allowsCustomCommands {
+            for (index, command) in input.developerCommands.enumerated() where command.isEnabled && command.isValid {
+                items.append(.dynamicAction(id: command.menuId, title: command.name, systemImage: command.resolvedSymbol,
+                                            tint: .purple, themeColor: command.resolvedTheme,
+                                            isExplicitTheme: command.explicitTheme != nil,
+                                            actionId: "runCustomCommand", tag: index))
+            }
         }
         let developerIds = MenuFeatureCatalog.developerFeatureIds + commands.map(\.menuId)
         let developerOrder = MenuFeatureCatalog.normalizedOrder(input.developerMenuOrder, defaults: developerIds)

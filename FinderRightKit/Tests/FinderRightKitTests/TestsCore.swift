@@ -893,6 +893,9 @@ enum CoreTests {
             try assertTrue(PathAccessPolicy.isAllowed("/Users/tester", role: .inspect, home: home, temporaryDirectory: tmp), "统计 home 磁盘占用应放行")
             try assertTrue(PathAccessPolicy.isAllowed("/Users/tester/Library", role: .inspect, home: home, temporaryDirectory: tmp), "统计 ~/Library 磁盘占用应放行")
             try assertTrue(!PathAccessPolicy.isAllowed("/Users/tester/Library/Messages", role: .inspect, home: home, temporaryDirectory: tmp), "inspect 依然拒绝直接探测受保护目录内部")
+            try assertEqual(PathAccessPolicy.evaluate("/Users/tester", role: .source, home: home, temporaryDirectory: tmp), .containsProtectedDirectory)
+            try assertEqual(PathAccessPolicy.evaluate("/Users/tester/Library/Messages", role: .inspect, home: home, temporaryDirectory: tmp), .protectedDirectory)
+            try assertEqual(PathAccessPolicy.evaluate("/etc/hosts", role: .source, home: home, temporaryDirectory: tmp), .outsideAllowedRoots)
         }
 
         runTest("PathAccessPolicy 保留原有白名单边界") {
@@ -923,6 +926,7 @@ enum CoreTests {
             try assertEqual(IPCPathPolicy.role(action: "diskUsage", key: "path"), .inspect)
             try assertEqual(IPCPathPolicy.role(action: "showDiskUsageDetail", key: "path"), .inspect)
             try assertEqual(IPCPathPolicy.role(action: "showLineCount", key: "path"), .inspect)
+            try assertEqual(IPCPathPolicy.role(action: "gitStatus", key: "path"), .inspect)
             try assertEqual(IPCPathPolicy.role(action: "copyDirectoryTree", key: "directory"), .source)
             try assertEqual(IPCPathPolicy.role(action: "runCustomCommand", key: "directory"), .source)
             try assertEqual(IPCPathPolicy.role(action: "createFile", key: "directory"), .destination)

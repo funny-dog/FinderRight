@@ -29,7 +29,7 @@
 "切换隐藏文件" = "Toggle Hidden Files";
 "占用：%@" = "Size: %@";
 "占用：正在计算…" = "Size: Calculating…";
-"目录较大，计算需要几秒；再次右键即可看到结果" = "This folder is large, so sizing takes a few seconds. Right-click again to see the result.";
+"目录较大，点击打开占用详情，或稍后再次右键" = "This folder is large. Click to open Disk Usage details, or right-click again shortly.";
 
 "文本文件 (.txt)" = "Text File (.txt)";
 "Markdown (.md)" = "Markdown (.md)";

@@ -24,6 +24,67 @@ enum MenuTests {
             }
         }
 
+        runTest("菜单树：主目录与受保护目录按源路径能力隐藏菜单项") {
+            typealias C = MenuFeatureCatalog
+            let cmd = DeveloperCommand(id: "echo", name: "Echo", script: "echo hi", isEnabled: true)
+            let enabled = Set(C.all.map(\.id))
+
+            // 在主目录空白处右键：directory 不可作为源，隐藏目录树、自定义命令与适应性链接，保留 Git 状态
+            let homeContainer = MenuTreeBuilder.buildMenuTree(input: MenuBuildInput(
+                location: .container,
+                selection: .empty,
+                enabledFeatureIds: enabled,
+                developerCommands: [cmd],
+                allowsDirectorySource: false,
+                allowsSelectionSource: true
+            )).map(\.id)
+            try assertTrue(!homeContainer.contains(C.copyDirectoryTree), "主目录空白处应隐藏复制目录树")
+            try assertTrue(!homeContainer.contains(cmd.menuId), "主目录空白处应隐藏自定义命令")
+            try assertTrue(homeContainer.contains(C.gitStatus), "Git 状态已归为 inspect，主目录应保留")
+
+            // 在主目录侧边栏右键：同样隐藏适应性链接
+            let homeSidebar = MenuTreeBuilder.buildMenuTree(input: MenuBuildInput(
+                location: .sidebar,
+                selection: .empty,
+                enabledFeatureIds: enabled,
+                developerCommands: [cmd],
+                allowsDirectorySource: false,
+                allowsSelectionSource: true
+            )).map(\.id)
+            try assertTrue(!homeSidebar.contains(C.copyAdaptiveLink), "主目录侧边栏应隐藏复制适应性链接")
+            try assertTrue(!homeSidebar.contains(C.copyDirectoryTree), "主目录侧边栏应隐藏复制目录树")
+
+            // 在主目录内选中正常子文件夹：保留目录树、适应性链接、剪切与压缩，仅隐藏依赖目录作为源的自定义命令
+            let normalChildInHome = MenuTreeBuilder.buildMenuTree(input: MenuBuildInput(
+                location: .items,
+                selection: .singleFolder,
+                enabledFeatureIds: enabled,
+                developerCommands: [cmd],
+                allowsDirectorySource: false,
+                allowsSelectionSource: true
+            )).map(\.id)
+            try assertTrue(normalChildInHome.contains(C.copyDirectoryTree), "正常子文件夹应保留复制目录树")
+            try assertTrue(normalChildInHome.contains(C.copyAdaptiveLink), "正常子文件夹应保留复制适应性链接")
+            try assertTrue(normalChildInHome.contains(C.compress), "正常子文件夹应保留压缩")
+            try assertTrue(normalChildInHome.contains(C.cut), "正常子文件夹应保留剪切")
+            try assertTrue(!normalChildInHome.contains(cmd.menuId), "父目录为主目录时应隐藏自定义命令")
+
+            // 选中受保护目录（或 ~/Library）时：隐藏源操作，但保留移出剪切队列
+            let protectedSelected = MenuTreeBuilder.buildMenuTree(input: MenuBuildInput(
+                location: .items,
+                selection: .singleFolder,
+                enabledFeatureIds: enabled,
+                developerCommands: [cmd],
+                cutState: CutState(count: 1, isSelectionSubsetOfCut: true),
+                allowsDirectorySource: false,
+                allowsSelectionSource: false
+            )).map(\.id)
+            try assertTrue(!protectedSelected.contains(C.copyDirectoryTree))
+            try assertTrue(!protectedSelected.contains(C.copyAdaptiveLink))
+            try assertTrue(!protectedSelected.contains(C.compress))
+            try assertTrue(protectedSelected.contains(C.cut), "已在剪切队列时仍应允许移出剪切队列")
+        }
+
         runTest("菜单设置：示例按场景、打印机和用户顺序过滤，排除开发者工具") {
             typealias C = MenuFeatureCatalog
             let order = [C.print, C.copyFileContent, C.copyPath, C.imageTools, C.batchRename, C.decompress,

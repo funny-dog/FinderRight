@@ -69,11 +69,31 @@ final class FinderRightService {
 
     /// 设置页添加常用目录时也用这套规则，保证「能加进列表的目录」与「执行时放行的目录」一致
     static func isPathAllowed(_ rawPath: String, role: PathAccessPolicy.Role) -> Bool {
+        denialReason(for: rawPath, role: role) == nil
+    }
+
+    func denialMessage(for rawPath: String, role: PathAccessPolicy.Role) -> String? {
+        Self.denialMessage(for: rawPath, role: role)
+    }
+
+    static func denialMessage(for rawPath: String, role: PathAccessPolicy.Role) -> String? {
+        guard let reason = denialReason(for: rawPath, role: role) else { return nil }
+        switch reason {
+        case .protectedDirectory:
+            return L("此位置受系统隐私保护，暂不支持此操作")
+        case .containsProtectedDirectory:
+            return L("该目录包含受保护的系统数据，暂不支持此操作")
+        case .outsideAllowedRoots:
+            return String(format: L("安全策略不支持访问 %@"), rawPath)
+        }
+    }
+
+    private static func denialReason(for rawPath: String, role: PathAccessPolicy.Role) -> PathAccessPolicy.DenialReason? {
         let expanded = (rawPath as NSString).expandingTildeInPath
         let path = URL(fileURLWithPath: expanded).resolvingSymlinksInPath().path
         let home = IPCBridge.realUserHomeDirectory.resolvingSymlinksInPath().path
         let tmp = URL(fileURLWithPath: NSTemporaryDirectory()).resolvingSymlinksInPath().path
-        return PathAccessPolicy.isAllowed(path, role: role, home: home, temporaryDirectory: tmp)
+        return PathAccessPolicy.evaluate(path, role: role, home: home, temporaryDirectory: tmp)
     }
 
     /// 路由 IPCRequest 到具体的 handler
@@ -87,15 +107,15 @@ final class FinderRightService {
             guard let role = IPCPathPolicy.role(action: req.action, key: key) else { continue }
             if let path = req.payload[key]?.stringValue {
                 if needsWhitelist {
-                    guard isPathAllowed(path, role: role) else {
-                        serviceLog("路径越界被拦截 [key=\(key)]: \(path)")
-                        return IPCResponse(id: req.id, success: false, message: String(format: L("路径越界：安全策略拒绝访问 %@"), path))
+                    if let reason = denialMessage(for: path, role: role) {
+                        serviceLog("路径越界被拦截 [action=\(req.action) key=\(key)]: \(path)")
+                        return IPCResponse(id: req.id, success: false, message: reason)
                     }
                 } else {
                     // 只读路径仅校验存在性（防明显无效请求，不做安全边界，因为不会写入）
                     let expanded = (path as NSString).expandingTildeInPath
                     guard FileManager.default.fileExists(atPath: expanded) else {
-                        serviceLog("只读路径不存在被拒绝 [key=\(key)]: \(path)")
+                        serviceLog("只读路径不存在被拒绝 [action=\(req.action) key=\(key)]: \(path)")
                         return IPCResponse(id: req.id, success: false, message: String(format: L("路径不存在：%@"), path))
                     }
                 }
@@ -110,14 +130,14 @@ final class FinderRightService {
                 if let paths = req.payload[key]?.stringArrayValue {
                     for path in paths {
                         if needsWhitelist {
-                            guard isPathAllowed(path, role: role) else {
-                                serviceLog("路径越界被拦截 [key=\(key)]: \(path)")
-                                return IPCResponse(id: req.id, success: false, message: String(format: L("路径越界：安全策略拒绝访问 %@"), path))
+                            if let reason = denialMessage(for: path, role: role) {
+                                serviceLog("路径越界被拦截 [action=\(req.action) key=\(key)]: \(path)")
+                                return IPCResponse(id: req.id, success: false, message: reason)
                             }
                         } else {
                             let expanded = (path as NSString).expandingTildeInPath
                             guard FileManager.default.fileExists(atPath: expanded) else {
-                                serviceLog("只读路径不存在被拒绝 [key=\(key)]: \(path)")
+                                serviceLog("只读路径不存在被拒绝 [action=\(req.action) key=\(key)]: \(path)")
                                 return IPCResponse(id: req.id, success: false, message: String(format: L("路径不存在：%@"), path))
                             }
                         }

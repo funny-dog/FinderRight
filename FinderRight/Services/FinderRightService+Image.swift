@@ -56,17 +56,17 @@ extension FinderRightService {
                 let itemName = source.lastPathComponent
 
                 // 1. 源路径白名单校验
-                guard isPathAllowed(source.path, role: .source) else {
+                if let reason = denialMessage(for: source.path, role: .source) {
                     serviceLog("图片源路径越界被拦截: \(source.path)")
-                    failures.append((itemName, String(format: L("路径越界：安全策略拒绝访问 %@"), source.path)))
+                    failures.append((itemName, reason))
                     return
                 }
 
                 // 2. 目标目录白名单校验
                 let directory = source.deletingLastPathComponent()
-                guard isPathAllowed(directory.path, role: .destination) else {
+                if let reason = denialMessage(for: directory.path, role: .destination) {
                     serviceLog("图片输出目录越界被拦截: \(directory.path)")
-                    failures.append((itemName, String(format: L("路径越界：安全策略拒绝访问 %@"), directory.path)))
+                    failures.append((itemName, reason))
                     return
                 }
 

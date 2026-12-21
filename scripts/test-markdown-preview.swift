@@ -140,7 +140,11 @@ struct MarkdownPreviewChecks {
         controller.view.layoutSubtreeIfNeeded()
         precondition(document.frame.width > 100 && document.frame.height > 100, "文档区域必须有可见尺寸")
         let status = controller.view.subviews.compactMap { $0 as? NSTextField }.first!
+        let markdownBytes = Int64((try file.resourceValues(forKeys: [.fileSizeKey])).fileSize ?? 0)
+        let expectedMarkdownSize = ByteCountFormatter.string(fromByteCount: markdownBytes, countStyle: .file)
         precondition(status.stringValue.hasPrefix("说明.md"))
+        precondition(status.stringValue.contains(expectedMarkdownSize),
+                     "Markdown 预览底栏应显示文件大小 \(expectedMarkdownSize)，实际：\(status.stringValue)")
         precondition(document.textView.delegate === document)
         let event = NSEvent.mouseEvent(with: .rightMouseDown, location: .zero, modifierFlags: [], timestamp: 0,
                                        windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!

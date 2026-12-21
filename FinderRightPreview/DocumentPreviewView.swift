@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 import FinderRightKit
 
 /// 原生只读文本与表格，不创建 WebKit 子进程，也不解释文档中的 HTML 或外部链接。
@@ -326,5 +327,103 @@ final class DocumentPreviewView: NSScrollView, NSTextViewDelegate {
             result.append(NSAttributedString(string: "\n", attributes: previousAttributes))
         }
         return result
+    }
+}
+
+/// 纯文字扫光标签（CoreAnimation 硬件加速，零主线程定时器，自动适配明暗模式与减弱动态效果）。
+final class PreviewShimmerLabel: NSTextField {
+    private static let animationKey = "fr.preview.shimmer"
+    private let shimmerMask = CAGradientLayer()
+
+    var isShimmering: Bool = false {
+        didSet {
+            guard isShimmering != oldValue else { return }
+            updateShimmerState()
+        }
+    }
+
+    init() {
+        super.init(frame: .zero)
+        isEditable = false
+        isSelectable = false
+        isBezeled = false
+        drawsBackground = false
+        wantsLayer = true
+        shimmerMask.locations = [0.0, 0.25, 0.5, 0.75, 1.0]
+        shimmerMask.startPoint = CGPoint(x: -0.65, y: 0.35)
+        shimmerMask.endPoint = CGPoint(x: -0.05, y: 0.65)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        shimmerMask.frame = bounds
+        CATransaction.commit()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        if isShimmering && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            applyShimmerColors()
+        }
+    }
+
+    private func updateShimmerState() {
+        let shouldAnimate = isShimmering && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        guard shouldAnimate else {
+            shimmerMask.removeAnimation(forKey: Self.animationKey)
+            layer?.mask = nil
+            textColor = .secondaryLabelColor
+            return
+        }
+
+        wantsLayer = true
+        applyShimmerColors()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        shimmerMask.frame = bounds
+        CATransaction.commit()
+        layer?.mask = shimmerMask
+
+        let startAnim = CABasicAnimation(keyPath: "startPoint")
+        startAnim.fromValue = CGPoint(x: -0.65, y: 0.35)
+        startAnim.toValue = CGPoint(x: 1.05, y: 0.35)
+
+        let endAnim = CABasicAnimation(keyPath: "endPoint")
+        endAnim.fromValue = CGPoint(x: -0.05, y: 0.65)
+        endAnim.toValue = CGPoint(x: 1.65, y: 0.65)
+
+        let group = CAAnimationGroup()
+        group.animations = [startAnim, endAnim]
+        group.duration = 1.5
+        group.repeatCount = .infinity
+        group.isRemovedOnCompletion = false
+        shimmerMask.add(group, forKey: Self.animationKey)
+    }
+
+    private func applyShimmerColors() {
+        let isDark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        if isDark {
+            textColor = .labelColor
+            shimmerMask.colors = [
+                NSColor.white.withAlphaComponent(0.36).cgColor,
+                NSColor.white.withAlphaComponent(0.58).cgColor,
+                NSColor.white.withAlphaComponent(0.95).cgColor,
+                NSColor.white.withAlphaComponent(0.58).cgColor,
+                NSColor.white.withAlphaComponent(0.36).cgColor,
+            ]
+        } else {
+            textColor = .secondaryLabelColor
+            shimmerMask.colors = [
+                NSColor.white.withAlphaComponent(1.0).cgColor,
+                NSColor.white.withAlphaComponent(0.72).cgColor,
+                NSColor.white.withAlphaComponent(0.28).cgColor,
+                NSColor.white.withAlphaComponent(0.72).cgColor,
+                NSColor.white.withAlphaComponent(1.0).cgColor,
+            ]
+        }
     }
 }

@@ -24,7 +24,7 @@ public enum IPCPathPolicy {
             return .destination
         case "destination": return .destination
         case "path":
-            if action == "diskUsage" || action == "showDiskUsageDetail" || action == "showLineCount" {
+            if action == "diskUsage" || action == "showDiskUsageDetail" || action == "showLineCount" || action == "gitStatus" {
                 return .inspect
             }
             return .source

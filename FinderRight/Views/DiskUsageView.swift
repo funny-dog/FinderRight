@@ -66,6 +66,76 @@ final class DiskUsageModel: ObservableObject {
         navigate(to: previous)
     }
 
+    private func ensureWatcher() {
+        guard watcher == nil else { return }
+        watcher = SubtreeWatcher(queue: watcherQueue, latency: 0.5) { [weak self] changes in
+            DispatchQueue.main.async {
+                guard let self, let targetURL = self.targetURL, !self.isLoading else { return }
+                guard Self.hasRelevantExternalChange(changes, watching: targetURL) else { return }
+                if !self.hasExternalChanges {
+                    self.hasExternalChanges = true
+                }
+            }
+        }
+    }
+
+    /// 过滤后台常驻写入噪声：浏览主目录（或其上级）时忽略 `~/Library` 与子路径隐藏目录（`.*`），
+    /// 主动进入这些目录时照常响应变更。
+    static func hasRelevantExternalChange(
+        _ changes: [FSEventChange],
+        watching rootURL: URL,
+        homePath: String = IPCBridge.realUserHomeDirectory.path
+    ) -> Bool {
+        func normalize(_ path: String) -> String {
+            let trimmed = URL(fileURLWithPath: path).standardizedFileURL.path
+            if FileManager.default.fileExists(atPath: trimmed) {
+                return DiskUsage.canonicalPath(forPath: trimmed)
+            }
+            var current = URL(fileURLWithPath: trimmed)
+            var tail: [String] = []
+            while current.path != "/" && !FileManager.default.fileExists(atPath: current.path) {
+                let parent = current.deletingLastPathComponent()
+                if parent.path == current.path { break }
+                tail.append(current.lastPathComponent)
+                current = parent
+            }
+            var resolved = URL(fileURLWithPath: DiskUsage.canonicalPath(forPath: current.path))
+            for part in tail.reversed() {
+                resolved.appendPathComponent(part)
+            }
+            return resolved.path
+        }
+
+        let root = normalize(rootURL.path)
+        let home = normalize(homePath)
+        let homeLibrary = home == "/" ? "/Library" : home + "/Library"
+
+        func isSameOrDescendant(_ path: String, of base: String) -> Bool {
+            path == base || path.hasPrefix(base == "/" ? "/" : base + "/")
+        }
+
+        let watchingInsideLibrary = isSameOrDescendant(root, of: homeLibrary)
+
+        for change in changes {
+            if change.requiresFullReset {
+                return true
+            }
+            let eventPath = normalize(change.path)
+            if !watchingInsideLibrary && isSameOrDescendant(eventPath, of: homeLibrary) {
+                continue
+            }
+            if eventPath != root && isSameOrDescendant(eventPath, of: root) {
+                let prefixLength = root == "/" ? 1 : root.count + 1
+                let relative = eventPath.dropFirst(prefixLength)
+                if relative.split(separator: "/").contains(where: { $0.hasPrefix(".") }) {
+                    continue
+                }
+            }
+            return true
+        }
+        return false
+    }
+
     private func navigate(to url: URL) {
         targetURL = url
         breakdown = nil
@@ -74,19 +144,7 @@ final class DiskUsageModel: ObservableObject {
         volumeInfo = nil
         volumeUsageRatio = nil
         hasExternalChanges = false
-
-        let canonicalRoot = DiskUsage.canonicalPath(for: url)
-        if watcher == nil {
-            watcher = SubtreeWatcher(queue: watcherQueue, latency: 0.5) { [weak self] _ in
-                DispatchQueue.main.async {
-                    guard let self, self.targetURL != nil else { return }
-                    if !self.hasExternalChanges {
-                        self.hasExternalChanges = true
-                    }
-                }
-            }
-        }
-        watcher?.watch([canonicalRoot])
+        ensureWatcher()
         refresh()
     }
 
@@ -95,6 +153,7 @@ final class DiskUsageModel: ObservableObject {
         scanRevision += 1
         let revision = scanRevision
         scanOperation?.cancel()
+        watcher?.stop()
         breakdown = nil
         resetPartialState()
         isLoading = true
@@ -147,6 +206,8 @@ final class DiskUsageModel: ObservableObject {
                 self.resetPartialState()
                 if let breakdown {
                     self.breakdown = breakdown
+                    self.ensureWatcher()
+                    self.watcher?.watch([DiskUsage.canonicalPath(for: url)])
                 } else {
                     self.error = NSLocalizedString("无法统计该目录的磁盘占用，请检查读取权限", comment: "")
                 }
@@ -429,28 +490,17 @@ struct DiskUsageView: View {
                             .foregroundColor(FRTheme.text)
                     } else if model.isLoading {
                         if !model.partialItems.isEmpty {
-                            HStack(spacing: 6) {
-                                ProgressView()
-                                    .controlSize(.small)
-                                    .scaleEffect(0.75)
-                                    .accessibilityHidden(true)
+                            FRWorkingText(
                                 Text(String(
                                     format: NSLocalizedString("已统计 %@", comment: ""),
                                     DiskUsage.formatted(model.accumulatedBytes)
-                                ))
-                                .font(.system(size: 14, weight: .semibold, design: .monospaced))
-                                .foregroundColor(FRTheme.text)
-                            }
+                                )),
+                                color: FRTheme.text
+                            )
+                            .font(.system(size: 14, weight: .semibold, design: .monospaced))
                         } else {
-                            HStack(spacing: 6) {
-                                ProgressView()
-                                    .controlSize(.small)
-                                    .scaleEffect(0.75)
-                                    .accessibilityHidden(true)
-                                Text(NSLocalizedString("正在统计…", comment: ""))
-                                    .font(.system(size: 13))
-                                    .foregroundColor(FRTheme.mute)
-                            }
+                            FRWorkingText(Text(NSLocalizedString("正在统计…", comment: "")))
+                                .font(.system(size: 13, weight: .medium))
                         }
                     }
                 }
@@ -545,13 +595,9 @@ struct DiskUsageView: View {
                         pending: model.pendingDirectories
                     )
                 } else {
-                    VStack(spacing: 12) {
-                        ProgressView()
-                        Text(NSLocalizedString("正在统计直接子项占用…", comment: ""))
-                            .font(.system(size: 12))
-                            .foregroundColor(FRTheme.mute)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    FRWorkingText(Text(NSLocalizedString("正在统计直接子项占用…", comment: "")))
+                        .font(.system(size: 12.5, weight: .medium))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             } else if let error = model.error {
                 VStack(spacing: 12) {
@@ -671,20 +717,18 @@ struct DiskUsageView: View {
                 .foregroundColor(FRTheme.mute)
             } else if model.isLoading && model.hasPartialContent {
                 if !model.isDirectoryEnumerationFinished {
-                    Text(String(
+                    FRWorkingText(Text(String(
                         format: NSLocalizedString("已统计 %d 项（目录扫描中…）", comment: ""),
                         model.partialItems.count
-                    ))
+                    )))
                     .font(.system(size: 12))
-                    .foregroundColor(FRTheme.mute)
                 } else if !model.pendingDirectories.isEmpty {
-                    Text(String(
+                    FRWorkingText(Text(String(
                         format: NSLocalizedString("已统计 %d 项，%d 个文件夹正在统计…", comment: ""),
                         model.partialItems.count,
                         model.pendingDirectories.count
-                    ))
+                    )))
                     .font(.system(size: 12))
-                    .foregroundColor(FRTheme.mute)
                 }
             }
             Spacer()
@@ -860,16 +904,10 @@ private struct DiskUsagePendingRow: View {
 
                 Spacer(minLength: 8)
 
-                HStack(spacing: 6) {
-                    ProgressView()
-                        .controlSize(.small)
-                        .scaleEffect(0.65)
-                        .accessibilityHidden(true)
-                    Text(NSLocalizedString("正在统计…", comment: ""))
-                        .font(.system(size: 11))
-                        .foregroundColor(FRTheme.mute)
-                }
-                .frame(width: 118, alignment: .trailing)
+                Text(NSLocalizedString("正在统计…", comment: ""))
+                    .font(.system(size: 11))
+                    .foregroundColor(FRTheme.mute)
+                    .frame(width: 118, alignment: .trailing)
 
                 Text(verbatim: "—")
                     .font(.system(size: 12, design: .monospaced))

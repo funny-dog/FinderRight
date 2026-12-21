@@ -6,6 +6,7 @@ final class GitStatusModel: ObservableObject {
     @Published private(set) var sourceURL: URL?
     @Published private(set) var snapshot: GitStatusSnapshot?
     @Published private(set) var selectedPath: String?
+    @Published private(set) var checkedPaths: Set<String> = []
     @Published private(set) var scope = GitDiffScope.unstaged
     @Published private(set) var comparison: GitFileComparison?
     @Published private(set) var error: String?
@@ -51,6 +52,30 @@ final class GitStatusModel: ObservableObject {
         visibleEntries.first { $0.path == selectedPath }
     }
 
+    var checkedEntries: [GitStatusEntry] {
+        visibleEntries.filter { checkedPaths.contains($0.path) }
+    }
+
+    var allVisibleChecked: Bool {
+        !visibleEntries.isEmpty && visibleEntries.allSatisfy { checkedPaths.contains($0.path) }
+    }
+
+    var someVisibleChecked: Bool {
+        !allVisibleChecked && !checkedEntries.isEmpty
+    }
+
+    var actionEntries: [GitStatusEntry] {
+        checkedEntries.isEmpty ? (selectedEntry.map { [$0] } ?? []) : checkedEntries
+    }
+
+    var stageableEntries: [GitStatusEntry] {
+        actionEntries.filter(\.hasUnstaged)
+    }
+
+    var unstageableEntries: [GitStatusEntry] {
+        actionEntries.filter(\.hasStaged)
+    }
+
     func open(at url: URL) {
         guard !isPerforming else { return }
         statusScanOperation?.cancel()
@@ -63,6 +88,7 @@ final class GitStatusModel: ObservableObject {
         SharedConfig.shared.markGitRepositoryUsed(url.path)
         directoryFilter = nil
         selectedPath = nil
+        checkedPaths.removeAll()
         snapshot = nil
         refresh(resetScope: true)
     }
@@ -78,6 +104,7 @@ final class GitStatusModel: ObservableObject {
         snapshot = nil
         directoryFilter = nil
         selectedPath = nil
+        checkedPaths.removeAll()
         error = nil
         isLoading = false
         scanRepositories()
@@ -172,6 +199,7 @@ final class GitStatusModel: ObservableObject {
                 case .success(let snapshot):
                     self.snapshot = snapshot
                     if resetScope {
+                        self.checkedPaths.removeAll()
                         let source = sourceURL.resolvingSymlinksInPath().standardizedFileURL
                         let root = snapshot.root.resolvingSymlinksInPath().standardizedFileURL
                         if source.path.hasPrefix(root.path + "/") {
@@ -182,10 +210,13 @@ final class GitStatusModel: ObservableObject {
                                 self.selectedPath = path
                             }
                         }
+                    } else {
+                        self.checkedPaths.formIntersection(Set(snapshot.entries.map(\.path)))
                     }
                     self.select(self.visibleEntries.first(where: { $0.path == self.selectedPath })?.path ?? self.visibleEntries.first?.path)
                 case .failure(let error):
                     self.snapshot = nil
+                    self.checkedPaths.removeAll()
                     self.error = error.localizedDescription
                 }
             }
@@ -215,6 +246,24 @@ final class GitStatusModel: ObservableObject {
     func setScope(_ value: GitDiffScope) {
         scope = value
         loadComparison()
+    }
+
+    func toggleChecked(_ path: String) {
+        guard !isPerforming else { return }
+        if checkedPaths.contains(path) {
+            checkedPaths.remove(path)
+        } else {
+            checkedPaths.insert(path)
+        }
+    }
+
+    func toggleSelectAll() {
+        guard !isPerforming, !visibleEntries.isEmpty else { return }
+        if allVisibleChecked {
+            checkedPaths.subtract(visibleEntries.map(\.path))
+        } else {
+            checkedPaths.formUnion(visibleEntries.map(\.path))
+        }
     }
 
     func cancel() {
@@ -364,6 +413,8 @@ struct GitStatusView: View {
                 } else {
                     GeometryReader { geometry in
                         VStack(spacing: 0) {
+                            selectionBar
+                            FRDivider()
                             List(selection: Binding(get: { model.selectedPath }, set: { model.select($0) })) {
                                 ForEach(model.visibleEntries) { entry in
                                     entryRow(entry).tag(entry.path)
@@ -378,7 +429,9 @@ struct GitStatusView: View {
                     }
                 }
             } else if model.isLoading {
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                FRWorkingText(Text("正在读取仓库状态…"))
+                    .font(.system(size: 12.5, weight: .medium))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let error = model.error {
                 message(error, icon: "exclamationmark.triangle", color: FRTheme.danger)
             } else {
@@ -506,16 +559,22 @@ struct GitStatusView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Git 仓库")
                         .font(.system(size: 13, weight: .semibold))
-                    Text(verbatim: model.isScanning
-                         ? NSLocalizedString("正在扫描设备上的仓库…", comment: "")
-                         : String(format: NSLocalizedString("已发现 %d 个仓库", comment: ""), model.repositories.count))
-                        .font(.system(size: 11.5)).foregroundColor(FRTheme.mute)
+                    if model.isScanning {
+                        FRWorkingText(Text("正在扫描设备上的仓库…"))
+                            .font(.system(size: 11.5))
+                    } else {
+                        Text(verbatim: String(format: NSLocalizedString("已发现 %d 个仓库", comment: ""), model.repositories.count))
+                            .font(.system(size: 11.5)).foregroundColor(FRTheme.mute)
+                    }
                 }
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             }
 
             Spacer()
-            if model.isLoading || model.isPerforming || model.isScanning { ProgressView().controlSize(.small) }
+            if model.isLoading && model.snapshot != nil && !model.isPerforming {
+                FRWorkingText(Text("正在刷新…"))
+                    .font(.system(size: 11.5, weight: .medium))
+            }
             Button("选择项目…", action: chooseProject).buttonStyle(.frLink).disabled(model.isPerforming)
             Button("刷新") {
                 if model.sourceURL != nil {
@@ -541,44 +600,60 @@ struct GitStatusView: View {
             .fixedSize()
     }
 
-    private var actionBar: some View {
+    private var selectionBar: some View {
         HStack(spacing: 8) {
-            Button("暂存文件") {
-                if let entry = model.selectedEntry { model.perform(.stage(model.paths(for: [entry])), success: "已暂存") }
-            }
-            .buttonStyle(.frSecondary)
-            .disabled(model.selectedEntry?.hasUnstaged != true)
-            Button("取消暂存") {
-                if let entry = model.selectedEntry { model.perform(.unstage(model.paths(for: [entry], unstaging: true)), success: "已取消暂存") }
-            }
-            .buttonStyle(.frSecondary)
-            .disabled(model.selectedEntry?.hasStaged != true)
-            Menu {
-                Button(LocalizedStringKey(model.directoryFilter == nil ? "全部暂存" : "暂存当前目录")) {
-                    model.perform(.stage(model.paths(for: model.visibleEntries.filter(\.hasUnstaged))), success: "已暂存")
-                }
-                .disabled(!model.visibleEntries.contains(where: \.hasUnstaged))
-                Button(LocalizedStringKey(model.directoryFilter == nil ? "全部取消暂存" : "取消当前目录暂存")) {
-                    model.perform(.unstage(model.paths(for: model.visibleEntries.filter(\.hasStaged), unstaging: true)), success: "已取消暂存")
-                }
-                .disabled(!model.visibleEntries.contains(where: \.hasStaged))
+            Button {
+                model.toggleSelectAll()
             } label: {
-                HStack(spacing: 4) {
-                    Text("批量")
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundColor(FRTheme.mute)
+                HStack(spacing: 6) {
+                    Image(systemName: model.allVisibleChecked ? "checkmark.square.fill" : (model.someVisibleChecked ? "minus.square.fill" : "square"))
+                        .font(.system(size: 13))
+                        .foregroundColor(model.allVisibleChecked || model.someVisibleChecked ? FRTheme.accentText : FRTheme.mute)
+                    Text(LocalizedStringKey(model.allVisibleChecked ? "取消全选" : "全选"))
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundColor(FRTheme.text)
                 }
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundColor(FRTheme.text)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(FRTheme.field))
-                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(FRTheme.fieldBorder, lineWidth: 1))
+                .contentShape(Rectangle())
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
+            .buttonStyle(.plain)
+            .help(model.directoryFilter == nil ? "全选或取消全选当前列表文件" : "全选或取消全选当前目录文件")
+
+            Text(verbatim: model.checkedEntries.isEmpty
+                ? String(format: NSLocalizedString("共 %d 个改动", comment: ""), model.visibleEntries.count)
+                : String(format: NSLocalizedString("已选 %d / %d", comment: ""), model.checkedEntries.count, model.visibleEntries.count))
+                .font(.system(size: 11.5))
+                .foregroundColor(FRTheme.mute)
+
+            Spacer()
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .disabled(model.isLoading || model.isPerforming)
+    }
+
+    private var actionBar: some View {
+        let hasChecked = !model.checkedEntries.isEmpty
+        let stageTitle = hasChecked
+            ? (model.stageableEntries.isEmpty
+                ? NSLocalizedString("暂存", comment: "")
+                : String(format: NSLocalizedString("暂存 (%d)", comment: ""), model.stageableEntries.count))
+            : NSLocalizedString("暂存文件", comment: "")
+        let unstageTitle = hasChecked
+            ? (model.unstageableEntries.isEmpty
+                ? NSLocalizedString("取消暂存", comment: "")
+                : String(format: NSLocalizedString("取消暂存 (%d)", comment: ""), model.unstageableEntries.count))
+            : NSLocalizedString("取消暂存", comment: "")
+        return HStack(spacing: 8) {
+            Button(stageTitle) {
+                model.perform(.stage(model.paths(for: model.stageableEntries)), success: "已暂存")
+            }
+            .buttonStyle(.frSecondary)
+            .disabled(model.stageableEntries.isEmpty)
+            Button(unstageTitle) {
+                model.perform(.unstage(model.paths(for: model.unstageableEntries, unstaging: true)), success: "已取消暂存")
+            }
+            .buttonStyle(.frSecondary)
+            .disabled(model.unstageableEntries.isEmpty)
             Spacer(minLength: 4)
             Button("提交…") { model.prepareCommit() }
                 .buttonStyle(.frPrimary).disabled(!model.canCommit)
@@ -636,7 +711,20 @@ struct GitStatusView: View {
     }
 
     private func entryRow(_ entry: GitStatusEntry) -> some View {
-        HStack(spacing: 10) {
+        let isChecked = model.checkedPaths.contains(entry.path)
+        return HStack(spacing: 8) {
+            Button {
+                model.toggleChecked(entry.path)
+            } label: {
+                Image(systemName: isChecked ? "checkmark.square.fill" : "square")
+                    .font(.system(size: 13))
+                    .foregroundColor(isChecked ? FRTheme.accentText : FRTheme.mute.opacity(0.75))
+                    .frame(width: 18, height: 18)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(verbatim: entry.path))
+            .accessibilityValue(NSLocalizedString(isChecked ? "已选中" : "未选中", comment: ""))
             Text(verbatim: entry.indexStatus + entry.worktreeStatus)
                 .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
                 .foregroundColor(entry.isConflict ? FRTheme.danger : FRTheme.accentText)
@@ -701,7 +789,9 @@ struct GitStatusView: View {
                 FRDivider()
             }
             if model.isComparing {
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                FRWorkingText(Text("正在加载差异…"))
+                    .font(.system(size: 12, weight: .medium))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let error = model.diffError {
                 message(error, icon: "exclamationmark.triangle", color: FRTheme.mute)
             } else if let comparison = model.comparison {
@@ -748,11 +838,9 @@ struct GitStatusView: View {
             FRDivider()
 
             if model.repositories.isEmpty && model.isScanning {
-                VStack(spacing: 12) {
-                    ProgressView()
-                    Text("正在扫描设备上的 Git 仓库…").font(.system(size: 12)).foregroundColor(FRTheme.mute)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                FRWorkingText(Text("正在扫描设备上的 Git 仓库…"))
+                    .font(.system(size: 12.5, weight: .medium))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if model.filteredRepositories.isEmpty {
                 VStack(spacing: 12) {
                     Image(systemName: "arrow.triangle.branch").font(.system(size: 32, weight: .light)).foregroundColor(FRTheme.accentText)

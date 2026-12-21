@@ -41,6 +41,9 @@ final class FinderRightService {
         if role == .destination, URL(fileURLWithPath: path).lastPathComponent == "denied-output" { return false }
         return true
     }
+    func denialMessage(for path: String, role: PathAccessPolicy.Role) -> String? {
+        isPathAllowed(path, role: role) ? nil : "安全策略不支持访问 \(path)"
+    }
     static func subject(forPaths paths: [String]) -> String { "\(paths.count)" }
     func registerUndo(_ kind: UndoRecord.Kind, name: String, items: [(URL, URL?)], displayCount: Int? = nil) {
         undo = UndoRecord(kind: kind, name: name, items: items.map {

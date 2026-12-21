@@ -26,8 +26,8 @@ extension FinderRightService {
             return IPCResponse(id: req.id, success: false, message: L("非法的文件名"))
         }
         // 同步路径已由 handle() 校验；仅剪贴板命名框等异步弹窗后的延迟写入需复核目录。
-        if revalidateDestination, !isPathAllowed(directory, role: .destination) {
-            return IPCResponse(id: req.id, success: false, message: String(format: L("路径越界：安全策略拒绝访问 %@"), directory))
+        if revalidateDestination, let reason = denialMessage(for: directory, role: .destination) {
+            return IPCResponse(id: req.id, success: false, message: reason)
         }
         let dirURL = URL(fileURLWithPath: directory)
         // 查重与写入之间若恰好出现同名文件，withoutOverwriting 让写入失败而不是覆盖，换下一个序号重试
@@ -174,10 +174,10 @@ extension FinderRightService {
         for item in items {
             let source = URL(fileURLWithPath: (item as NSString).expandingTildeInPath).standardizedFileURL
             let directory = source.deletingLastPathComponent()
-            guard isPathAllowed(directory.path, role: .destination) else {
+            if let reason = denialMessage(for: directory.path, role: .destination) {
                 serviceLog("createSymlink 目录越界被拦截: \(directory.path)")
                 failed += 1
-                if firstError == nil { firstError = String(format: L("路径越界：安全策略拒绝访问 %@"), directory.path) }
+                if firstError == nil { firstError = reason }
                 continue
             }
             let link = SymlinkNaming.linkURL(for: source, suffix: L("链接"))

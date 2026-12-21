@@ -51,12 +51,10 @@ struct GitActionFeedback: View {
 
     var body: some View {
         if model.isPerforming {
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
-                Text("正在执行 Git…").font(.system(size: 12))
-                Spacer()
-            }
-            .padding(.horizontal, 12).padding(.bottom, 10)
+            FRWorkingText(Text("正在执行 Git…"))
+                .font(.system(size: 12, weight: .medium))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 12).padding(.bottom, 10)
         } else if let error = model.actionError {
             VStack(alignment: .leading, spacing: 6) {
                 ScrollView {

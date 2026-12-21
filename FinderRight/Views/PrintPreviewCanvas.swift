@@ -95,13 +95,8 @@ struct PrintPreviewCanvas: View {
             let outerSize = proxy.size
             ZStack {
                 if model.isLoadingPreview {
-                    VStack(spacing: 8) {
-                        ProgressView()
-                            .controlSize(.small)
-                        Text("正在生成预览…")
-                            .font(.system(size: 12))
-                            .foregroundColor(FRTheme.mute)
-                    }
+                    FRWorkingText(Text("正在生成预览…"))
+                        .font(.system(size: 12, weight: .medium))
                 } else if model.activeDocumentIsDefaultApp, let rendered = model.renderedPage {
                     defaultAppPreview(image: rendered.image)
                 } else if let rendered = model.renderedPage {

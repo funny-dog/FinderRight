@@ -192,6 +192,48 @@ struct ToolViewChecks {
         waitUntil(timeout: 5) { !model.isLoading }
         precondition(!model.hasExternalChanges, "刷新后应清除外部变更标记")
 
+        // 噪声路径过滤：浏览主目录时忽略 ~/Library 与子路径隐藏目录；主动进入这些目录时照常响应
+        let fakeHome = root.appendingPathComponent("fake-home", isDirectory: true)
+        let fakeLibrary = fakeHome.appendingPathComponent("Library", isDirectory: true)
+        let fakeHidden = fakeHome.appendingPathComponent(".gemini", isDirectory: true)
+        try FileManager.default.createDirectory(at: fakeLibrary.appendingPathComponent("Caches/App"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: fakeHidden.appendingPathComponent("logs"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: fakeHome.appendingPathComponent("Downloads"), withIntermediateDirectories: true)
+        func change(_ path: String, fullReset: Bool = false) -> FSEventChange {
+            FSEventChange(path: path, includesDescendants: false, requiresFullReset: fullReset)
+        }
+        precondition(!DiskUsageModel.hasRelevantExternalChange(
+            [change(fakeLibrary.appendingPathComponent("Caches/App").path)],
+            watching: fakeHome,
+            homePath: fakeHome.path
+        ), "浏览主目录时应忽略 ~/Library 后台写入")
+        precondition(!DiskUsageModel.hasRelevantExternalChange(
+            [change(fakeHidden.appendingPathComponent("logs").path),
+             change(fakeHome.appendingPathComponent(".Trash").path)],
+            watching: fakeHome,
+            homePath: fakeHome.path
+        ), "浏览主目录时应忽略子路径隐藏目录写入")
+        precondition(DiskUsageModel.hasRelevantExternalChange(
+            [change(fakeHome.appendingPathComponent("Downloads").path)],
+            watching: fakeHome,
+            homePath: fakeHome.path
+        ), "浏览主目录时应保留正常子目录变更")
+        precondition(DiskUsageModel.hasRelevantExternalChange(
+            [change(fakeLibrary.appendingPathComponent("Caches/App").path)],
+            watching: fakeLibrary,
+            homePath: fakeHome.path
+        ), "主动进入 ~/Library 时应响应变更")
+        precondition(DiskUsageModel.hasRelevantExternalChange(
+            [change(fakeHidden.appendingPathComponent("config").path)],
+            watching: fakeHidden,
+            homePath: fakeHome.path
+        ), "主动进入隐藏目录时应响应其非隐藏子项变更")
+        precondition(!DiskUsageModel.hasRelevantExternalChange(
+            [change(fakeHidden.appendingPathComponent(".tmp").path)],
+            watching: fakeHidden,
+            homePath: fakeHome.path
+        ), "主动进入隐藏目录时仍应忽略其更深层的隐藏子项")
+
         let pb = NSPasteboard.withUniqueName()
         defer { pb.releaseGlobally() }
         model.copyPath(to: pb)
@@ -267,8 +309,15 @@ struct ToolViewChecks {
         precondition(streamModel.breakdown == nil, "未完成前不应产出终态 breakdown")
         precondition(FinderRightService.recordedBreakdowns == 0, "中间态绝不能写入缓存")
 
+        // 扫描进行中触发外部变更事件：不得标脏，扫完后不应立刻亮黄标
+        SubtreeWatcher.latest?.simulateChange(path: streamDir.path)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        precondition(!streamModel.hasExternalChanges, "扫描期间不应提前标脏")
+
         releaseSlow.signal()
         waitUntil(timeout: 3) { !streamModel.isLoading && streamModel.breakdown == expectedFinal }
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        precondition(!streamModel.hasExternalChanges, "扫描刚完成时不应因扫描期间事件误亮变更提示")
         precondition(FinderRightService.recordedBreakdowns == 1, "终态应只写入缓存一次")
 
         // 终态后模拟迟到增量批次：不得覆盖终态

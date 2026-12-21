@@ -71,6 +71,15 @@ struct PreviewChecks {
         precondition(outline.tableColumns.count == 4)
         prepare(controller, root)
         precondition(outline.numberOfRows == 4)
+        let footerForStatus = controller.view.subviews.compactMap { $0 as? NSStackView }.first!
+        let statusLabel = footerForStatus.arrangedSubviews.compactMap { $0 as? NSTextField }.first!
+        let expectedRootBytes = DiskUsage.allocatedBytes(at: root)!
+        let expectedRootSize = DiskUsage.formatted(expectedRootBytes)
+        wait {
+            !statusLabel.stringValue.contains("Calculating size…")
+                && !statusLabel.stringValue.contains("正在计算大小…")
+                && statusLabel.stringValue.contains(expectedRootSize)
+        }
         outline.sortDescriptors = [NSSortDescriptor(key: "size", ascending: false)]
         precondition((outline.item(atRow: 0) as? PreviewNode)?.isDirectory == true)
         precondition((outline.item(atRow: 2) as? PreviewNode)?.name == "z.txt")
@@ -94,8 +103,6 @@ struct PreviewChecks {
         precondition((outline.item(atRow: outline.selectedRow) as? PreviewNode)?.path == selectedBeforeClose)
         prepare(controller, zip)
         precondition(outline.numberOfRows == 1)
-        let footerForStatus = controller.view.subviews.compactMap { $0 as? NSStackView }.first!
-        let statusLabel = footerForStatus.arrangedSubviews.compactMap { $0 as? NSTextField }.first!
         let toggleButton = footerForStatus.arrangedSubviews.compactMap { $0 as? NSButton }.first!
         precondition(toggleButton.isHidden, "压缩包预览不应显示 JSON 切换按钮")
         precondition(statusLabel.stringValue.contains("1 files") || statusLabel.stringValue.contains("1 个文件"),
@@ -151,8 +158,12 @@ struct PreviewChecks {
         wait { outline.numberOfRows == 30 }
         precondition(abs(scroll.contentView.bounds.origin.y - positionBeforeClose.y) < 1, "目录重载后恢复滚动位置")
         let config = root.appendingPathComponent("sample.toml")
-        try Data("name = \"中文\"\n".utf8).write(to: config)
+        let configData = Data("name = \"中文\"\n".utf8)
+        try configData.write(to: config)
         prepare(controller, config)
+        let expectedConfigSize = ByteCountFormatter.string(fromByteCount: Int64(configData.count), countStyle: .file)
+        precondition(statusLabel.stringValue.contains(expectedConfigSize),
+                     "文档预览底栏应显示文件大小 \(expectedConfigSize)，实际：\(statusLabel.stringValue)")
         let document = controller.view.subviews.compactMap { $0 as? DocumentPreviewView }.first!
         precondition(!document.isHidden && scroll.isHidden)
         precondition(!document.textView.isEditable && document.textView.isSelectable)

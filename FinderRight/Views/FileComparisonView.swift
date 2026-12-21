@@ -130,7 +130,9 @@ struct FileComparisonView: View {
                             .padding(20)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
-                        ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                        FRWorkingText(Text("正在比较…"))
+                            .font(.system(size: 12.5, weight: .medium))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 }
             }
@@ -149,8 +151,7 @@ struct FileComparisonView: View {
     private var comparisonStatus: some View {
         HStack(spacing: 10) {
             if model.isLoading {
-                ProgressView().controlSize(.small)
-                Text("正在比较…")
+                FRWorkingText(Text("正在比较…"))
             } else if let result = model.result {
                 if result.additions == 0 && result.deletions == 0 {
                     Text(LocalizedStringKey(result.differentLineEndings ? "文本相同，换行格式不同" : "文件内容相同"))

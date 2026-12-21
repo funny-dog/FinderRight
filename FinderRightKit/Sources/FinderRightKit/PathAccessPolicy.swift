@@ -17,6 +17,15 @@ public enum PathAccessPolicy {
         case inspect
     }
 
+    public enum DenialReason: Equatable {
+        /// 不在允许的根目录（真实 home、/Volumes、临时目录）范围内
+        case outsideAllowedRoots
+        /// 位于 FDA 专属受保护目录、照片图库或时间机器备份内
+        case protectedDirectory
+        /// 源路径是受保护目录的祖先（如 ~、~/Library）
+        case containsProtectedDirectory
+    }
+
     /// 相对 home 的 FDA 专属数据目录。比较时不区分大小写：APFS 默认大小写不敏感，
     /// `~/library/MESSAGES` 与 `~/Library/Messages` 是同一个目录
     public static let protectedHomeRelativePaths: [String] = [
@@ -47,6 +56,11 @@ public enum PathAccessPolicy {
     ///   - path: 已展开 `~` 并解析过符号链接的绝对路径（解析由调用方负责，见 FinderRightService.isPathAllowed）
     ///   - home / temporaryDirectory: 同样需已解析符号链接
     public static func isAllowed(_ path: String, role: Role, home: String, temporaryDirectory: String) -> Bool {
+        evaluate(path, role: role, home: home, temporaryDirectory: temporaryDirectory) == nil
+    }
+
+    /// 返回 nil 表示放行；非 nil 表示具体拒绝原因，便于上层给出更清晰的提示文案。
+    public static func evaluate(_ path: String, role: Role, home: String, temporaryDirectory: String) -> DenialReason? {
         let p = standardize(path)
         let h = standardize(home)
         let tmp = standardize(temporaryDirectory)
@@ -55,17 +69,17 @@ public enum PathAccessPolicy {
         let inHome = p == h || p.hasPrefix(h + "/")
         let inVolumes = p == "/Volumes" || p.hasPrefix("/Volumes/")
         let inTmp = p == tmp || p.hasPrefix(tmp + "/") || p.hasPrefix("/private/tmp/") || p.hasPrefix("/tmp/")
-        guard inHome || inVolumes || inTmp else { return false }
+        guard inHome || inVolumes || inTmp else { return .outsideAllowedRoots }
 
         let lower = p.lowercased()
 
         // 2. 照片图库与时间机器备份：位置不固定，按路径特征识别
         let components = lower.split(separator: "/")
         if components.contains(where: { $0.hasSuffix(".photoslibrary") || $0 == "backups.backupdb" }) {
-            return false
+            return .protectedDirectory
         }
         if lower == "/volumes/.timemachine" || lower.hasPrefix("/volumes/.timemachine/") {
-            return false
+            return .protectedDirectory
         }
 
         // 3. home 下的 FDA 专属数据目录
@@ -74,16 +88,16 @@ public enum PathAccessPolicy {
             let protectedPath = lowerHome + "/" + relative.lowercased()
             // 位于受保护目录内：读取、写入都拒绝（inspect 统计也拒绝直接探测受保护目录内部）
             if lower == protectedPath || lower.hasPrefix(protectedPath + "/") {
-                return false
+                return .protectedDirectory
             }
             // 源路径是受保护目录的祖先（如 ~/Library、~）：
             // 压缩、移动或读取其内容会把受保护数据一并带走，因此拒绝 source；
             // 但 inspect 仅统计该祖先目录或其下常规文件/目录的元数据与字节，允许通过。
             if role == .source && protectedPath.hasPrefix(lower + "/") {
-                return false
+                return .containsProtectedDirectory
             }
         }
-        return true
+        return nil
     }
 
     private static func standardize(_ path: String) -> String {

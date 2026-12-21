@@ -915,6 +915,60 @@ extension ButtonStyle where Self == FRLinkButtonStyle {
     static var frLink: FRLinkButtonStyle { FRLinkButtonStyle() }
 }
 
+/// 纯文字扫光提示（模拟 Agent 工作中动画）：所有实例共享全局相位，30fps 节流，遵循减弱动态效果
+struct FRWorkingText: View {
+    let text: Text
+    var active: Bool = true
+    var color: Color? = nil
+    var cycleDuration: TimeInterval = 1.5
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(_ text: Text, active: Bool = true, color: Color? = nil, cycleDuration: TimeInterval = 1.5) {
+        self.text = text
+        self.active = active
+        self.color = color
+        self.cycleDuration = cycleDuration
+    }
+
+    var body: some View {
+        if active && !reduceMotion && cycleDuration > 0 {
+            let baseColor = color.map { colorScheme == .dark ? $0.opacity(0.72) : $0 }
+                ?? (colorScheme == .dark ? FRTheme.mute.opacity(0.58) : FRTheme.mute)
+            let highlightColor = colorScheme == .dark ? FRTheme.text.opacity(0.95) : Color.white.opacity(0.66)
+
+            text
+                .foregroundColor(baseColor)
+                .overlay {
+                    TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
+                        let t = context.date.timeIntervalSinceReferenceDate
+                        let raw = t.truncatingRemainder(dividingBy: cycleDuration) / cycleDuration
+                        let phase = raw < 0 ? raw + 1 : raw
+                        let center = -0.35 + phase * 1.70
+                        let halfWidth = 0.30
+
+                        LinearGradient(
+                            stops: [
+                                .init(color: .clear, location: 0.0),
+                                .init(color: highlightColor.opacity(0.35), location: 0.25),
+                                .init(color: highlightColor, location: 0.5),
+                                .init(color: highlightColor.opacity(0.35), location: 0.75),
+                                .init(color: .clear, location: 1.0),
+                            ],
+                            startPoint: UnitPoint(x: center - halfWidth, y: 0.35),
+                            endPoint: UnitPoint(x: center + halfWidth, y: 0.65)
+                        )
+                    }
+                    .mask(text)
+                    .allowsHitTesting(false)
+                }
+        } else {
+            text.foregroundColor(color ?? FRTheme.mute)
+        }
+    }
+}
+
 /// 状态小标签
 struct FRChip: View {
     enum Kind {

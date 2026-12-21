@@ -204,6 +204,10 @@ public struct MenuBuildInput: Equatable {
     public var filePermissionsToolTip: String?
     /// 本机是否存在可用打印机（由主 App 刷新并写入共享配置，扩展直接读取缓存）
     public var hasAvailablePrinters: Bool
+    /// 当前目录本身是否允许作为源路径（.source）；为 false 时隐藏依赖目录作为源的菜单项（如主目录）
+    public var allowsDirectorySource: Bool
+    /// 当前选中项是否全部允许作为源路径（.source）
+    public var allowsSelectionSource: Bool
 
     public init(
         location: MenuTargetLocation,
@@ -226,7 +230,9 @@ public struct MenuBuildInput: Equatable {
         isDiskUsageInteractive: Bool = false,
         filePermissionsTitle: String? = nil,
         filePermissionsToolTip: String? = nil,
-        hasAvailablePrinters: Bool = false
+        hasAvailablePrinters: Bool = false,
+        allowsDirectorySource: Bool = true,
+        allowsSelectionSource: Bool = true
     ) {
         self.location = location
         self.selection = selection
@@ -249,6 +255,8 @@ public struct MenuBuildInput: Equatable {
         self.filePermissionsTitle = filePermissionsTitle
         self.filePermissionsToolTip = filePermissionsToolTip
         self.hasAvailablePrinters = hasAvailablePrinters
+        self.allowsDirectorySource = allowsDirectorySource
+        self.allowsSelectionSource = allowsSelectionSource
     }
 }
 
