@@ -124,3 +124,9 @@
 "复制适应性链接失败" = "Failed to copy adaptive link";
 "打印" = "Print";
 "打印失败" = "Print failed";
+
+/* 隐藏与取消隐藏选中项 */
+"隐藏与取消隐藏" = "Hide & Unhide";
+"隐藏" = "Hide";
+"取消隐藏" = "Unhide";
+"隐藏或取消隐藏失败" = "Failed to hide or unhide items";

@@ -37,7 +37,7 @@ struct ShortcutsTab: View {
         actions + [clipboardAction, screenshotAction]
     }
 
-    @FRState private var conflictMessage: String?
+    @FRState private var recordingConflict: (actionId: String, message: String)?
     /// 服务快捷键已写入系统，但运行中的访达要重启才会读取
     @FRState private var needsFinderRestart = ServiceShortcutSync.finderNeedsRelaunch
     /// 授权后所有快捷键由按键拦截处理；未授权时剪切 / 粘贴不可用，其他行退回服务快捷键
@@ -153,6 +153,7 @@ struct ShortcutsTab: View {
                                      isRecording: recordingActionId == action.id,
                                      interceptorAvailable: interceptorAvailable(for: action.id),
                                      subtitleOverride: subtitleOverride(for: action.id),
+                                     conflictHint: recordingConflict?.actionId == action.id ? recordingConflict?.message : nil,
                                      onToggleRecording: { toggleRecording(for: action.id) },
                                      onClear: { clearShortcut(for: action.id) })
                     }
@@ -171,6 +172,7 @@ struct ShortcutsTab: View {
                                  interceptorAvailable: true,
                                  subtitleOverride: clipboardShortcutSubtitle,
                                  subtitleIsWarning: clipboardService.isEnabled && clipboardShortcut.errorMessage != nil,
+                                 conflictHint: recordingConflict?.actionId == clipboardAction.id ? recordingConflict?.message : nil,
                                  onToggleRecording: { toggleRecording(for: clipboardAction.id) },
                                  onClear: { clearShortcut(for: clipboardAction.id) })
 
@@ -186,6 +188,7 @@ struct ShortcutsTab: View {
                                  subtitleIsWarning: screenshotService.isEnabled
                                      && (screenshotService.errorMessage != nil
                                          || (screenshotService.mode == .snapshot && !screenshotService.hasScreenCaptureAccess)),
+                                 conflictHint: recordingConflict?.actionId == screenshotAction.id ? recordingConflict?.message : nil,
                                  onToggleRecording: { toggleRecording(for: screenshotAction.id) },
                                  onClear: { clearShortcut(for: screenshotAction.id) })
                 }
@@ -221,12 +224,6 @@ struct ShortcutsTab: View {
             hasAccessibility = AccessibilityChecker.check()
             screenshotService.refreshPermission()
         }
-        .onChange(of: conflictMessage) { message in
-            guard let message else { return }
-            FRDialog(title: NSLocalizedString("快捷键冲突", comment: ""), message: message,
-                     symbol: "exclamationmark.triangle", tone: .warning,
-                     buttons: [NSLocalizedString("好", comment: "")]).present { _ in conflictMessage = nil }
-        }
     }
 
     private func subtitleOverride(for actionId: String) -> String? {
@@ -256,6 +253,7 @@ struct ShortcutsTab: View {
 
     private func startRecording(for actionId: String) {
         stopRecording()
+        recordingConflict = nil
         recordingActionId = actionId
         SettingsNavigation.shared.isRecordingShortcut = true
         GlobalDirectoryShortcut.shared.setRecording(true)
@@ -283,6 +281,7 @@ struct ShortcutsTab: View {
 
     private func stopRecording() {
         recordingActionId = nil
+        recordingConflict = nil
         SettingsNavigation.shared.isRecordingShortcut = false
         if let monitor = recordingMonitor {
             NSEvent.removeMonitor(monitor)
@@ -317,10 +316,9 @@ struct ShortcutsTab: View {
                                      reserved.name)
                 }
                 if !reserved.isSystem {
-                    message += "\n" + NSLocalizedString("授权「辅助功能」后可以使用这个组合。", comment: "")
+                    message += " " + NSLocalizedString("授权「辅助功能」后可以使用这个组合。", comment: "")
                 }
-                stopRecording()
-                conflictMessage = message
+                recordingConflict = (actionId, message)
                 return
             }
             for other in allShortcutActions where other.id != actionId {
@@ -329,12 +327,12 @@ struct ShortcutsTab: View {
                    existing.modifiers == candidate.modifiers {
                     let otherTitle = NSLocalizedString(other.name, comment: "")
                     let msg = String(format: NSLocalizedString("该快捷键已被「%@」占用", comment: ""), otherTitle)
-                    stopRecording()
-                    conflictMessage = msg
+                    recordingConflict = (actionId, msg)
                     return
                 }
             }
         }
+        recordingConflict = nil
         SharedConfig.shared.setShortcut(newShortcut, forActionId: actionId)
         shortcuts = SharedConfig.shared.shortcuts
         stopRecording()
@@ -389,6 +387,7 @@ struct ShortcutCell: View {
     let interceptorAvailable: Bool
     var subtitleOverride: String? = nil
     var subtitleIsWarning: Bool = false
+    var conflictHint: String? = nil
     let onToggleRecording: () -> Void
     let onClear: () -> Void
 
@@ -403,7 +402,16 @@ struct ShortcutCell: View {
                 Text(LocalizedStringKey(actionName))
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(FRTheme.text)
-                if (actionId == FinderKeyTakeover.copyAdaptiveLinkActionId || actionId == FinderKeyTakeover.printActionId),
+                if let conflictHint {
+                    Label {
+                        Text(verbatim: conflictHint)
+                    } icon: {
+                        Image(systemName: "exclamationmark.triangle")
+                    }
+                    .font(.system(size: 12))
+                    .foregroundColor(FRTheme.warnText)
+                    .fixedSize(horizontal: false, vertical: true)
+                } else if (actionId == FinderKeyTakeover.copyAdaptiveLinkActionId || actionId == FinderKeyTakeover.printActionId),
                    let subtitleOverride {
                     Text(verbatim: subtitleOverride)
                         .font(.system(size: 12))

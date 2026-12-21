@@ -17,6 +17,7 @@ struct EditorsTab: View {
     @FRState private var systemDefaultId = EditorCatalog.textEditBundleId
     @FRState private var isSearching = true
     @FRState private var dropTargetEditorId: String?
+    @FRState private var addErrorMessage: String?
 
     var body: some View {
         FRPage(title: "编辑器", subtitle: "配置右键「打开编辑器」使用的应用") {
@@ -59,6 +60,26 @@ struct EditorsTab: View {
                     .disabled(isSearching)
                 }
             } content: {
+                if let error = addErrorMessage {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 12))
+                            .foregroundColor(FRTheme.warnText)
+                            .padding(.top, 2)
+                        Text(verbatim: error)
+                            .font(.system(size: 12))
+                            .foregroundColor(FRTheme.warnText)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 8)
+                        FRIconButton(systemName: "xmark", help: "关闭") {
+                            addErrorMessage = nil
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(FRTheme.warnBackground))
+                }
                 FRCard {
                     if isSearching {
                         FRWorkingText(Text("正在查找…"))
@@ -185,7 +206,6 @@ struct EditorsTab: View {
     }
 
     private func chooseApplications() {
-        let parentWindow = NSApp.keyWindow
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.application]
         panel.allowsMultipleSelection = true
@@ -217,17 +237,7 @@ struct EditorsTab: View {
         if custom != config.customEditors { config.customEditors = custom }
         if updatedHidden != config.hiddenEditors { config.hiddenEditors = updatedHidden }
         if didAcceptApplication { reload() }
-        if !messages.isEmpty {
-            let dialog = FRDialog(title: NSLocalizedString("无法添加编辑器", comment: ""),
-                                  message: messages.joined(separator: "\n"),
-                                  symbol: "exclamationmark.triangle", tone: .warning,
-                                  buttons: [NSLocalizedString("好", comment: "")])
-            if let parentWindow {
-                dialog.beginSheet(for: parentWindow) { _ in }
-            } else {
-                dialog.runModal()
-            }
-        }
+        addErrorMessage = messages.isEmpty ? nil : messages.joined(separator: "\n")
     }
 
     private func remove(_ editor: KnownEditor) {

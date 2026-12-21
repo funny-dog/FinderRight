@@ -306,9 +306,7 @@ struct OperationHistoryRow: View {
         guard canRevealResults else { return }
         let existing = record.results.filter { FileManager.default.fileExists(atPath: $0.path) }
         guard !existing.isEmpty else {
-            FRDialog(title: NSLocalizedString("找不到结果文件", comment: "history"),
-                     message: NSLocalizedString("这些文件可能已被移动、改名或删除。历史记录保留的是操作完成时的位置。", comment: "history"),
-                     symbol: "folder.badge.questionmark", buttons: [NSLocalizedString("好", comment: "history")]).present()
+            ClipboardToast.show(message: NSLocalizedString("找不到结果文件，可能已被移动或删除", comment: "history"), style: .partial)
             return
         }
         NSWorkspace.shared.activateFileViewerSelecting(existing)
@@ -318,9 +316,7 @@ struct OperationHistoryRow: View {
         guard let folder else { return }
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory), isDirectory.boolValue else {
-            FRDialog(title: NSLocalizedString("找不到这个文件夹", comment: "history"),
-                     message: NSLocalizedString("它可能已被移动、改名或删除。历史记录保留的是操作发生时的位置。", comment: "history"),
-                     symbol: "folder.badge.questionmark", buttons: [NSLocalizedString("好", comment: "history")]).present()
+            ClipboardToast.show(message: NSLocalizedString("找不到这个文件夹，可能已被移动或删除", comment: "history"), style: .partial)
             return
         }
         NSWorkspace.shared.open(folder)

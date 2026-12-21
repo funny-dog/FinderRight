@@ -199,6 +199,8 @@ final class FinderRightService {
             return openWithApp(req)
         case "toggleHiddenFiles":
             return toggleHiddenFiles(req)
+        case "setItemsHidden":
+            return setItemsHidden(req)
         case "cutFiles":
             return cutFiles(req)
         case "removeFromCutQueue":

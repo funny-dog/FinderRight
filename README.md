@@ -42,9 +42,10 @@
 - 📦 **压缩 / 解压** —— 快速打包含 UTF-8 文件名的 ZIP 压缩包，或直接解压常见归档文件（耗时解压支持进度查看与中途取消并自动清理临时目录）。
 - 👀 **扩展空格预览** —— 增强系统快速查看，按空格即可预览文件夹、压缩包、源码配置和渲染后的 Markdown。
 - 👁 **切换隐藏文件** —— 一键显示或隐藏隐藏文件，即时生效无需重启 Finder。
+- 🙈 **隐藏与取消隐藏选中项** —— 默认关闭，在「设置 → 右键菜单 → 文件操作」开启；隐藏仅设置标记（不加密、不限制访问，文件夹不递归子项，排除点号名、符号链接、卷根和多硬链接），可在「设置 → 扩展功能 → 访达增强 → 管理已隐藏文件」找回，或按 ⇧⌘. 显示后右键取消隐藏。
 - ↩️ **撤销** —— 按 ⌘Z 即可撤销上一次移动、剪切、新建或压缩等操作。
 - 📋 **轻量剪贴板** —— 在本地记录近期复制的文本、图片与文件（最多 100 条），支持快捷键唤起、键盘上下选择、单条删除、分栏预览、展开后搜索过滤和拖放使用。
-- 📸 **快速截图** —— 支持在系统原生截图面板与 FinderRight 瞬时快照之间切换，框选后支持颜色画笔标注、撤销与滚动长截图（需辅助功能权限，点按或长按工具条/键盘 ↑↓ 步进上下滚动，按 ESC 取消或回车复制），可直接或双击选区复制、或保存到常用目录。
+- 📸 **快速截图** —— 支持在系统原生截图面板与 FinderRight 瞬时快照之间切换，框选后支持颜色画笔标注、撤销与滚动长截图（需在设置中开启，并授予辅助功能权限，点按或长按工具条/键盘 ↑↓ 步进上下滚动，按 ESC 取消或回车复制），可直接或双击选区复制、或保存到常用目录。
 - 🕘 **操作历史** —— 按日期记录每次操作的结果与失败原因，支持搜索、筛选和在访达中定位。
 - ☁️ **云盘里也能用** —— 在 iCloud、Google Drive 等云盘目录中通过右键「服务」菜单使用各项操作。
 - 🪟 **简洁模式** —— 点击设置窗口右上角即可收拢为可拖动的紧凑小窗并记住状态，随时还原完整视图。
@@ -263,9 +264,10 @@ bash scripts/build.sh          # 产出 .app 与 DMG / ZIP
 - 📦 **Compress / Extract** — Create UTF-8 ZIP archives or extract common archive formats directly from the menu, with progress tracking and mid-extraction cancellation that cleans up staging files.
 - 👀 **Extended Quick Look Previews** — Enhance Space-bar Quick Look to inspect folders, archives, source/config files, and rendered Markdown.
 - 👁 **Toggle Hidden Files** — Show or hide hidden files instantly without restarting Finder.
+- 🙈 **Hide & Unhide Selected Items** — Off by default; enable in Settings → Context Menu → File Actions. Hiding only sets the hidden flag (no encryption or access restriction; folders do not recurse; skips dot-names, symlinks, volume roots, and hard-linked files). Restore from Settings → Extras → Finder Enhancements → Manage Hidden Files, or press ⇧⌘. in Finder to reveal and unhide.
 - ↩️ **Undo** — Press ⌘Z to undo your last move, cut, new file, or compression action.
 - 📋 **Lightweight Clipboard** — Keep a local history of recently copied text, images, and files (up to 100 items), ready for quick preview, search in the expanded view, keyboard navigation, per-item deletion, clicking, or drag-and-drop.
-- 📸 **Quick Screenshot** — Switch between the macOS Screenshot panel and FinderRight instant snapshots, annotate with the color brush and undo or capture scrolling long screenshots (requires Accessibility permission; click or hold the ↑↓ buttons or arrow keys to step up/down, press Esc to cancel or Return to copy), then copy (or double-click the selection) or save directly to favorite folders.
+- 📸 **Quick Screenshot** — Switch between the macOS Screenshot panel and FinderRight instant snapshots, annotate with the color brush and undo or capture scrolling long screenshots (off by default, enable in Settings; requires Accessibility permission; click or hold the ↑↓ buttons or arrow keys to step up/down, press Esc to cancel or Return to copy), then copy (or double-click the selection) or save directly to favorite folders.
 - 🕘 **Operation History** — Review past action results and errors by date, with search, filtering, and Finder reveal.
 - ☁️ **Works in Cloud Folders** — Access FinderRight actions inside iCloud Drive, Google Drive, and other cloud folders via right-click → Services.
 - 🪟 **Compact Mode** — Collapse Settings into a small draggable window that remembers your preferred layout.

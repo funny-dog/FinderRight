@@ -6,8 +6,10 @@ import FinderRightKit
 
 struct FeaturesTab: View {
     @FRState private var badgeOwnershipReclaim: Bool = SharedConfig.shared.badgeOwnershipReclaim
+    @FRState private var screenshotScroll: Bool = SharedConfig.shared.screenshotScrollEnabled
     @FRState private var expanded: String? = "快速搜索"
     @FRState private var showIndexScopeSheet = false
+    @FRState private var showHiddenFilesSheet = false
     @ObservedObject private var globalShortcut = GlobalDirectoryShortcut.shared
     @ObservedObject private var indexService = FileSearchIndexService.shared
     @ObservedObject private var clipboardService = ClipboardHistoryService.shared
@@ -30,6 +32,9 @@ struct FeaturesTab: View {
         }
         .sheet(isPresented: $showIndexScopeSheet) {
             FileSearchScopeSheet(isPresented: $showIndexScopeSheet)
+        }
+        .sheet(isPresented: $showHiddenFilesSheet) {
+            HiddenFilesSheet(isPresented: $showHiddenFilesSheet)
         }
     }
 
@@ -159,7 +164,7 @@ struct FeaturesTab: View {
             FRDivider()
 
             FRRow(title: Text("快速搜索全局快捷键"),
-                  subtitle: Text("可在其他应用中用同一快捷键唤起")) {
+                  subtitle: Text("可在其他应用中用同一快捷键唤起，可能覆盖部分应用原有快捷键，可随时关闭")) {
                 FRSwitch(label: "快速搜索快捷键全局生效", isOn: Binding(
                     get: { globalShortcut.isEnabled },
                     set: { setGlobalShortcut($0) }))
@@ -191,27 +196,23 @@ struct FeaturesTab: View {
 
             FRFootnote(Text("开启后可能隐藏网盘等扩展的同步角标。"))
                 .padding([.horizontal, .bottom], 12)
+
+            FRDivider()
+
+            FRRow(title: Text("管理已隐藏文件"),
+                  subtitle: Text("查看并恢复通过 FinderRight 隐藏的文件与文件夹")) {
+                Button("管理…") {
+                    showHiddenFilesSheet = true
+                }
+                .buttonStyle(.frSecondary)
+                .controlSize(.small)
+            }
         }
     }
 
     private func setGlobalShortcut(_ enabled: Bool) {
-        guard enabled else {
-            globalShortcut.setEnabled(false)
-            refreshGlobalShortcut()
-            return
-        }
-        guard SharedConfig.shared.shortcut(forActionId: FinderKeyTakeover.goToDirectoryActionId) != nil else {
-            globalShortcut.setEnabled(true)
-            return
-        }
-        let dialog = FRDialog(
-            title: NSLocalizedString("让快速搜索快捷键全局生效？", comment: ""),
-            message: NSLocalizedString("开启后，在其他应用中按下该组合也会打开 FinderRight，可能覆盖原有操作（包括打开、保存对话框中的按键）。无法检测所有应用的快捷键冲突；注册成功也不代表没有冲突。", comment: ""),
-            symbol: "keyboard", tone: .warning,
-            buttons: [NSLocalizedString("开启全局生效", comment: ""), NSLocalizedString("取消", comment: "")])
-        dialog.present { response in
-            guard response == 0 else { return }
-            globalShortcut.setEnabled(true)
+        globalShortcut.setEnabled(enabled)
+        if !enabled || SharedConfig.shared.shortcut(forActionId: FinderKeyTakeover.goToDirectoryActionId) != nil {
             refreshGlobalShortcut()
         }
     }
@@ -263,7 +264,7 @@ struct FeaturesTab: View {
         case .system:
             return LocalizedStringKey("唤起系统原生截图（⌘⇧5），免录制权限")
         case .snapshot:
-            return LocalizedStringKey("定格框选，支持标注与滚动长截图")
+            return LocalizedStringKey("定格框选，支持标注")
         }
     }
 
@@ -288,6 +289,16 @@ struct FeaturesTab: View {
                         ScreenshotMode.allCases,
                         titleKey: \.titleKey
                     )
+                }
+
+                if screenshotService.mode == .snapshot {
+                    FRDivider()
+                    FRRow(title: Text("滚动长截图"),
+                          subtitle: Text("在截图工具条显示长截图按钮，需辅助功能权限")) {
+                        FRSwitch(label: "滚动长截图", isOn: Binding(
+                            get: { screenshotScroll },
+                            set: { screenshotScroll = $0; SharedConfig.shared.screenshotScrollEnabled = $0 }))
+                    }
                 }
 
                 if screenshotService.mode == .snapshot && !screenshotService.hasScreenCaptureAccess {

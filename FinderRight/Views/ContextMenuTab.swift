@@ -256,7 +256,7 @@ struct ContextMenuTab: View {
         case MenuFeatureCatalog.moveTo, MenuFeatureCatalog.copyTo: return .favorites
         case MenuFeatureCatalog.openTerminal: return .tools
         case MenuFeatureCatalog.openEditor: return .editors
-        case MenuFeatureCatalog.goToDirectory: return .extras
+        case MenuFeatureCatalog.goToDirectory, MenuFeatureCatalog.hideItems: return .extras
         default: return nil
         }
     }

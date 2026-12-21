@@ -63,7 +63,8 @@ final class SnapshotAnnotationBarView: NSView {
 
     init(onBrushToggle: @escaping () -> Void,
          onUndo: @escaping () -> Void,
-         onScrollCapture: @escaping () -> Void) {
+         onScrollCapture: @escaping () -> Void,
+         showsScroll: Bool = SharedConfig.shared.screenshotScrollEnabled) {
         self.onBrushToggle = onBrushToggle
         self.onUndo = onUndo
         self.onScrollCapture = onScrollCapture
@@ -89,8 +90,10 @@ final class SnapshotAnnotationBarView: NSView {
 
         stack.addArrangedSubview(brushButton)
         stack.addArrangedSubview(undoButton)
-        stack.addArrangedSubview(makeSnapshotBarDivider(alpha: 0.18))
-        stack.addArrangedSubview(scrollButton)
+        if showsScroll {
+            stack.addArrangedSubview(makeSnapshotBarDivider(alpha: 0.18))
+            stack.addArrangedSubview(scrollButton)
+        }
     }
 
     @available(*, unavailable)

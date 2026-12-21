@@ -18,7 +18,7 @@ class FinderSync: FIFinderSync {
             "doc.badge.plus", "link", "link.circle", "character.cursor.ibeam", "arrow.right.circle",
             "terminal", "curlybraces", "scissors", "doc.on.clipboard", "xmark.circle",
             "arrowshape.turn.up.right", "plus.square.on.square", "doc.zipper",
-            "shippingbox.and.arrow.backward", "eye", "number", "link.badge.plus", "printer"
+            "shippingbox.and.arrow.backward", "eye", "eye.slash", "number", "link.badge.plus", "printer"
         ]
         for s in symbols {
             _ = getSymbolImage(named: s)
@@ -524,6 +524,15 @@ class FinderSync: FIFinderSync {
         let allowsSelectionSource = commandSelection.allSatisfy {
             PathAccessPolicy.isAllowed($0.resolvingSymlinksInPath().path, role: .source, home: resolvedHome, temporaryDirectory: resolvedTmp)
         }
+        let selectionHiddenState: SelectionHiddenState
+        if location == .items,
+           !commandSelection.isEmpty,
+           allowsSelectionSource,
+           SharedConfig.shared.isActionEnabled(MenuFeatureCatalog.hideItems) {
+            selectionHiddenState = ItemVisibility.inspectSelectionState(urls: commandSelection)
+        } else {
+            selectionHiddenState = .none
+        }
 
         let input = MenuBuildInput(
             location: location,
@@ -547,7 +556,8 @@ class FinderSync: FIFinderSync {
             filePermissionsToolTip: filePermissions?.toolTip,
             hasAvailablePrinters: SharedConfig.shared.hasAvailablePrinters,
             allowsDirectorySource: allowsDirectorySource,
-            allowsSelectionSource: allowsSelectionSource
+            allowsSelectionSource: allowsSelectionSource,
+            selectionHiddenState: selectionHiddenState
         )
 
         let nodes = MenuTreeBuilder.buildMenuTree(input: input)
@@ -667,6 +677,8 @@ class FinderSync: FIFinderSync {
         case "moveToFavorite": return #selector(self.moveToFavorite(_:))
         case "copyToFavorite": return #selector(self.copyToFavorite(_:))
         case "batchRename": return #selector(self.batchRename(_:))
+        case "hideSelectedItems": return #selector(self.hideSelectedItems(_:))
+        case "unhideSelectedItems": return #selector(self.unhideSelectedItems(_:))
         case "manageFavorites": return #selector(self.manageFavorites(_:))
         case "createSymlink": return #selector(self.createSymlink(_:))
         case "archiveOperation": return #selector(self.archiveOperation(_:))

@@ -9,8 +9,8 @@ struct OperationHistoryView: View {
     @FRState private var persistenceError: String?
     @FRState private var filter: OperationHistoryFilter
     @FRState private var expanded: Set<UUID>
-    /// 取消调整保留条数时刷新下拉框，让它退回原来的选项
-    @FRState private var limitPickerToken = 0
+    @FRState private var confirmingClear = false
+    @FRState private var clearConfirmWorkItem: DispatchWorkItem?
     @FocusState private var searchFocused: Bool
 
     init(store: RecentOperations = .shared, filter: OperationHistoryFilter = OperationHistoryFilter(),
@@ -48,10 +48,16 @@ struct OperationHistoryView: View {
             }
             // 历史记录用于回看操作，不代表每条都能撤销。当前仍通过访达右键或 ⌘Z 撤销上一次操作。
         }
+        .onDisappear {
+            cancelClearConfirmation()
+        }
         .onReceive(NotificationCenter.default.publisher(for: RecentOperations.didChangeNotification)) { notification in
             guard notification.object as? RecentOperations === store else { return }
             records = store.records
             persistenceError = store.persistenceError
+            if records.isEmpty {
+                cancelClearConfirmation()
+            }
             // 已被清理掉的记录不再占着展开状态
             expanded.formIntersection(records.map(\.id))
         }
@@ -73,10 +79,16 @@ struct OperationHistoryView: View {
                         Text("最近 100 条").tag(100)
                         Text("最近 500 条").tag(500)
                     }
-                    .id(limitPickerToken)
-                    Button("清空历史", action: clearHistory)
-                        .buttonStyle(.frDestructiveCapsule)
-                        .disabled(records.isEmpty)
+                    if confirmingClear {
+                        Button("取消") { cancelClearConfirmation() }
+                            .buttonStyle(.frSecondary)
+                        Button("确认清空") { performClearHistory() }
+                            .buttonStyle(.frDestructiveCapsule)
+                    } else {
+                        Button("清空历史") { beginClearConfirmation() }
+                            .buttonStyle(.frDestructiveCapsule)
+                            .disabled(records.isEmpty)
+                    }
                 }
             }
         }
@@ -280,20 +292,14 @@ struct OperationHistoryView: View {
     // MARK: - 操作
 
     private func setLimit(_ limit: Int) {
-        if limit < store.records.count {
-            let message = limit == 0
-                ? NSLocalizedString("现有的历史记录会全部移除，之后也不再记录。这只影响历史记录，不会删除文件或改变撤销状态。", comment: "history")
-                : NSLocalizedString("超出新条数的较早记录会被移除。这只影响历史记录，不会删除文件或改变撤销状态。", comment: "history")
-            let dialog = FRDialog(title: NSLocalizedString("减少保留的历史记录？", comment: "history"),
-                                  message: message,
-                                  symbol: "clock.arrow.circlepath", tone: .warning,
-                                  buttons: [NSLocalizedString("确认调整", comment: "history"), NSLocalizedString("取消", comment: "history")])
-            dialog.present { choice in
-                if choice == 0 { applyLimit(limit) } else { limitPickerToken += 1 }
-            }
-            return
-        }
+        let previousCount = store.records.count
         applyLimit(limit)
+        if limit < previousCount {
+            let message = limit == 0
+                ? NSLocalizedString("已停止保留操作历史，不影响文件与撤销", comment: "history")
+                : String(format: NSLocalizedString("已改为保留最近 %d 条，不影响文件与撤销", comment: "history"), limit)
+            ClipboardToast.show(message: message, style: .success)
+        }
     }
 
     private func applyLimit(_ limit: Int) {
@@ -301,14 +307,32 @@ struct OperationHistoryView: View {
         store.setCapacity(limit)
         records = store.records
         persistenceError = store.persistenceError
+        if records.isEmpty {
+            cancelClearConfirmation()
+        }
     }
 
-    private func clearHistory() {
-        let dialog = FRDialog(title: NSLocalizedString("清空操作历史？", comment: "history"),
-                              message: NSLocalizedString("会清空所有操作历史，包括未显示的记录。不会删除文件，也不会影响当前可撤销的操作。清空后无法恢复这些记录。", comment: "history"),
-                              symbol: "trash", tone: .warning,
-                              buttons: [NSLocalizedString("清空历史", comment: "history"), NSLocalizedString("取消", comment: "history")])
-        dialog.present { if $0 == 0 { store.clear() } }
+    private func beginClearConfirmation() {
+        guard !records.isEmpty else { return }
+        clearConfirmWorkItem?.cancel()
+        confirmingClear = true
+        let work = DispatchWorkItem {
+            confirmingClear = false
+            clearConfirmWorkItem = nil
+        }
+        clearConfirmWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: work)
+    }
+
+    private func cancelClearConfirmation() {
+        clearConfirmWorkItem?.cancel()
+        clearConfirmWorkItem = nil
+        confirmingClear = false
+    }
+
+    private func performClearHistory() {
+        cancelClearConfirmation()
+        store.clear()
     }
 }
 

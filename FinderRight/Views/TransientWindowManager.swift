@@ -5,6 +5,9 @@ import Foundation
 /// 继承自 NSPanel 并包含 `.nonactivatingPanel` 样式掩码，使得它浮现并接收键盘输入时，
 /// 绝对不会激活整个宿主应用（NSApp.activate），从而保证已在后台打开的设置窗口绝对不会被带到前台。
 class FRTransientPanel: NSPanel {
+    /// 按需启用 Esc 关闭面板，避免影响内置搜索/输入等其他面板的 Esc 语义。
+    var closesOnEscape = false
+
     init(contentRect: NSRect, minSize: CGSize? = nil, autosaveKey: String? = nil) {
         let styleMask: NSWindow.StyleMask = [
             .titled, .closable, .miniaturizable, .resizable, .nonactivatingPanel
@@ -26,6 +29,14 @@ class FRTransientPanel: NSPanel {
                 center()
             }
             setFrameAutosaveName(name)
+        }
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        if closesOnEscape {
+            close()
+        } else {
+            super.cancelOperation(sender)
         }
     }
 }

@@ -84,6 +84,7 @@ public final class SharedConfig {
         static let clipboardShowDetails = "clipboardShowDetails"
         static let screenshotEnabled = "screenshotEnabled"
         static let screenshotMode = "screenshotMode"
+        static let screenshotScrollEnabled = "screenshotScrollEnabled"
         static let printMode = "printMode"
         static let hasAvailablePrinters = "hasAvailablePrinters"
         static let lastPrintOptions = "lastPrintOptions"
@@ -271,6 +272,21 @@ public final class SharedConfig {
             lock.lock()
             defer { lock.unlock() }
             store[Keys.screenshotMode] = newValue.rawValue
+            save()
+        }
+    }
+
+    /// 快照截图是否显示滚动长截图入口（默认关闭）
+    public var screenshotScrollEnabled: Bool {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return store[Keys.screenshotScrollEnabled] as? Bool ?? false
+        }
+        set {
+            lock.lock()
+            defer { lock.unlock() }
+            store[Keys.screenshotScrollEnabled] = newValue
             save()
         }
     }

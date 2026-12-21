@@ -385,6 +385,51 @@ public enum MenuTreeBuilder {
                     items.append(.action(id: feature.id, titleKey: feature.nameKey,
                                          systemImage: feature.systemImage, tint: feature.tint, actionId: "batchRename"))
                 }
+            case MenuFeatureCatalog.hideItems:
+                guard hasExplicitSelection && input.allowsSelectionSource else { break }
+                switch input.selectionHiddenState {
+                case .none:
+                    break
+                case .allVisible, .mixed:
+                    items.append(.action(
+                        id: MenuFeatureCatalog.hideItems,
+                        titleKey: "隐藏",
+                        systemImage: "eye.slash",
+                        tint: .pink,
+                        actionId: "hideSelectedItems"
+                    ))
+                case .allHidden:
+                    items.append(.action(
+                        id: MenuFeatureCatalog.hideItems,
+                        titleKey: "取消隐藏",
+                        systemImage: "eye",
+                        tint: .pink,
+                        actionId: "unhideSelectedItems"
+                    ))
+                case .uncertain:
+                    items.append(.submenu(
+                        id: MenuFeatureCatalog.hideItems,
+                        titleKey: "隐藏与取消隐藏",
+                        systemImage: "eye.slash",
+                        tint: .pink,
+                        children: [
+                            .action(
+                                id: "hideItems.hide",
+                                titleKey: "隐藏",
+                                systemImage: "eye.slash",
+                                tint: .pink,
+                                actionId: "hideSelectedItems"
+                            ),
+                            .action(
+                                id: "hideItems.unhide",
+                                titleKey: "取消隐藏",
+                                systemImage: "eye",
+                                tint: .pink,
+                                actionId: "unhideSelectedItems"
+                            ),
+                        ]
+                    ))
+                }
             case MenuFeatureCatalog.createSymlink:
                 if hasExplicitSelection {
                     items.append(.action(

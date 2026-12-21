@@ -175,6 +175,15 @@ public struct ImageMenuState: Equatable {
     }
 }
 
+/// 选区隐藏状态判定（用于「隐藏与取消隐藏」菜单）
+public enum SelectionHiddenState: Equatable {
+    case none       // 无明确选区、策略拒绝，或已确认选区中无可处理项
+    case allVisible // 可处理项全部未隐藏 → 「隐藏」
+    case allHidden  // 可处理项全部已隐藏 → 「取消隐藏」
+    case mixed      // 已隐藏与未隐藏混选 → 「隐藏」（仅隐藏未隐藏项）
+    case uncertain  // 状态读不全或选区超过 50 项 → 「隐藏与取消隐藏」子菜单
+}
+
 /// 纯数据菜单树输入上下文
 public struct MenuBuildInput: Equatable {
     public var location: MenuTargetLocation
@@ -208,6 +217,8 @@ public struct MenuBuildInput: Equatable {
     public var allowsDirectorySource: Bool
     /// 当前选中项是否全部允许作为源路径（.source）
     public var allowsSelectionSource: Bool
+    /// 当前选区在隐藏标记方面的聚合状态（默认 .none 表示不展示菜单项）
+    public var selectionHiddenState: SelectionHiddenState
 
     public init(
         location: MenuTargetLocation,
@@ -232,7 +243,8 @@ public struct MenuBuildInput: Equatable {
         filePermissionsToolTip: String? = nil,
         hasAvailablePrinters: Bool = false,
         allowsDirectorySource: Bool = true,
-        allowsSelectionSource: Bool = true
+        allowsSelectionSource: Bool = true,
+        selectionHiddenState: SelectionHiddenState = .none
     ) {
         self.location = location
         self.selection = selection
@@ -257,6 +269,7 @@ public struct MenuBuildInput: Equatable {
         self.hasAvailablePrinters = hasAvailablePrinters
         self.allowsDirectorySource = allowsDirectorySource
         self.allowsSelectionSource = allowsSelectionSource
+        self.selectionHiddenState = selectionHiddenState
     }
 }
 

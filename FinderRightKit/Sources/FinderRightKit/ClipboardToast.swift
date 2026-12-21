@@ -125,7 +125,7 @@ public final class ClipboardToast: NSObject {
     }
 
     /// 根据当前主题色与外观动态更新背景与文字颜色及尺寸
-    private func updateAppearanceAndLayout(message: String?, look: Look, actionTitle: String?) {
+    private func updateAppearanceAndLayout(message: String?, look: Look, actionTitle: String?, screenWidth: CGFloat) {
         SharedConfig.shared.reload()
         let theme = FRThemeID.current
         let palette = theme.palette
@@ -194,7 +194,7 @@ public final class ClipboardToast: NSObject {
             actionButton.isHidden = true
         }
 
-        let maxPanelWidth: CGFloat = 360
+        let maxPanelWidth = min(CGFloat(580), max(CGFloat(360), screenWidth - 48))
         let fixedWidth = leadingPadding + iconSize + iconGap + actionGap + actionWidth + trailingPadding
         let maxLabelWidth = max(60, maxPanelWidth - fixedWidth)
         let labelWidth = min(label.frame.width, maxLabelWidth)
@@ -246,7 +246,7 @@ public final class ClipboardToast: NSObject {
         actionHandler = hasValidAction ? action : nil
         panel.ignoresMouseEvents = !hasValidAction
 
-        updateAppearanceAndLayout(message: message, look: look, actionTitle: actionTitle)
+        updateAppearanceAndLayout(message: message, look: look, actionTitle: actionTitle, screenWidth: screen.visibleFrame.width)
 
         let frame = screen.visibleFrame
         panel.setFrameOrigin(NSPoint(x: frame.midX - panel.frame.width / 2, y: frame.minY + 64))

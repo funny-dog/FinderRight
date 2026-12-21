@@ -154,9 +154,10 @@ extension AppDelegate {
     }
 
     func showUpToDateAlert() {
-        FRDialog(title: L("已是最新版本"),
-                 message: String(format: L("FinderRight %@ 是目前的最新版本。"), UpdateChecker.shared.currentAppVersion),
-                 symbol: "checkmark.seal", buttons: [L("好")]).runModal()
+        ClipboardToast.show(
+            message: String(format: L("FinderRight %@ 已是最新版本"), UpdateChecker.shared.currentAppVersion),
+            style: .success
+        )
     }
 
     func promptUpdate(version: String, releaseURL: URL, downloadURL: URL?, checksum: UpdateChecksum?) {
@@ -193,8 +194,9 @@ extension AppDelegate {
     }
 
     func showUpdateFailure(title: String, message: String) {
-        FRDialog(title: title, message: message, symbol: "exclamationmark.triangle", tone: .warning,
-                 buttons: [L("好")]).runModal()
+        let detail = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = detail.isEmpty ? title : "\(title)：\(detail)"
+        ClipboardToast.show(message: text, style: .failure)
     }
 
     @objc func operationDidFinish(_ notification: Notification) {

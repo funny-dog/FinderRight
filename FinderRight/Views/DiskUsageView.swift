@@ -415,13 +415,19 @@ struct DiskUsageView: View {
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage(FRThemeID.storageKey) private var themeRaw = FRThemeID.midnight.rawValue
 
+    private var showsFooterBar: Bool {
+        model.breakdown != nil || (model.isLoading && model.hasPartialContent)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             headerBar
             FRDivider()
             contentArea
-            FRDivider()
-            footerBar
+            if showsFooterBar {
+                FRDivider()
+                footerBar
+            }
         }
         .frame(minWidth: 480, minHeight: 340)
         .frWindowBackground()
@@ -731,16 +737,10 @@ struct DiskUsageView: View {
                     .font(.system(size: 12))
                 }
             }
-            Spacer()
-            Button(NSLocalizedString("关闭", comment: "")) {
-                DiskUsageController.shared.close()
-            }
-            .buttonStyle(.frSecondary)
-            .keyboardShortcut(.cancelAction)
-            .accessibilityIdentifier("diskUsage.close")
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        .padding(.vertical, 8)
     }
 }
 
@@ -956,6 +956,7 @@ final class DiskUsageController: NSObject, NSWindowDelegate {
                 contentRect: NSRect(origin: .zero, size: Self.defaultSize),
                 minSize: Self.minimumSize,
                 autosaveKey: "diskUsage")
+            window.closesOnEscape = true
             window.title = NSLocalizedString("磁盘空间占用", comment: "")
             window.setAccessibilityIdentifier("diskUsage.panel")
             window.delegate = self

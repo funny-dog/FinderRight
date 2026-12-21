@@ -2,6 +2,10 @@ import SwiftUI
 import AppKit
 import FinderRightKit
 
+private extension Notification.Name {
+    static let newFileTemplatesDidChange = Notification.Name("FinderRight.newFileTemplatesDidChange")
+}
+
 // MARK: - 新建文件 Tab
 
 /// 管理右键「新建文件」子菜单中的文件类型与模板：内置类型启用/禁用、自定义模板增删改、拖动调整全局排序。
@@ -80,6 +84,9 @@ struct NewFileTab: View {
             )
         }
         .onAppear(perform: reload)
+        .onReceive(NotificationCenter.default.publisher(for: .newFileTemplatesDidChange)) { _ in
+            reload()
+        }
     }
 
     // MARK: - 模板列表
@@ -154,7 +161,7 @@ struct NewFileTab: View {
             if item.isCustom {
                 HStack(spacing: 2) {
                     FRIconButton(systemName: "pencil", help: "编辑模板") { edit(item) }
-                    FRIconButton(systemName: "trash", help: "删除", isDestructive: true) { confirmDelete(item, title: title) }
+                    FRIconButton(systemName: "trash", help: "删除", isDestructive: true) { deleteCustomTemplate(item, title: title) }
                 }
             } else {
                 // 内置类型可以随时从下方「已移除的内置类型」恢复，不必确认
@@ -258,17 +265,6 @@ struct NewFileTab: View {
         editingTemplate = target
     }
 
-    private func confirmDelete(_ item: NewFileTemplateItem, title: String) {
-        let dialog = FRDialog(
-            title: String(format: NSLocalizedString("删除模板「%@」？", comment: ""), title),
-            message: NSLocalizedString("删除后它不再出现在右键「新建文件」中，已经新建的文件不受影响。", comment: ""),
-            symbol: "trash", tone: .warning,
-            buttons: [NSLocalizedString("删除", comment: ""), NSLocalizedString("取消", comment: "")])
-        dialog.present { choice in
-            if choice == 0 { deleteCustomTemplate(withId: item.id) }
-        }
-    }
-
     private func removeBuiltIn(_ item: NewFileTemplateItem) {
         SharedConfig.shared.removeBuiltInNewFileTemplate(item.id)
         reload()
@@ -293,9 +289,29 @@ struct NewFileTab: View {
         return true
     }
 
-    private func deleteCustomTemplate(withId id: String) {
-        SharedConfig.shared.removeFileTemplate(withId: id)
+    private func deleteCustomTemplate(_ item: NewFileTemplateItem, title: String) {
+        let config = SharedConfig.shared
+        let removedTemplate = customTemplates.first(where: { $0.id == item.id })
+        let previousOrder = config.newFileOrder
+        let wasHidden = config.hiddenNewFileTemplates.contains(item.id)
+        config.removeFileTemplate(withId: item.id)
         reload()
+        guard let removedTemplate else { return }
+        ClipboardToast.show(
+            message: String(format: NSLocalizedString("已删除模板「%@」", comment: ""), title),
+            style: .partial,
+            actionTitle: NSLocalizedString("撤销", comment: "")
+        ) {
+            let restoreConfig = SharedConfig.shared
+            if !restoreConfig.customFileTemplates.contains(where: { $0.id == removedTemplate.id }) {
+                restoreConfig.addFileTemplate(removedTemplate)
+            }
+            restoreConfig.newFileOrder = previousOrder
+            if wasHidden {
+                restoreConfig.setNewFileTemplateEnabled(removedTemplate.id, enabled: false)
+            }
+            NotificationCenter.default.post(name: .newFileTemplatesDidChange, object: nil)
+        }
     }
 
     private func reload() {

@@ -412,13 +412,12 @@ final class ServicesProvider: NSObject {
         }
     }
 
-    /// 访达不展示服务返回的 error，面向用户的提示由本 App 弹窗给出。
-    /// 调用方校验失败（非访达调用）仍只写 error，避免其他 App 借服务反复弹窗。
+    /// 访达不展示服务返回的 error，面向用户的提示改为底部非阻塞 Toast，不抢占访达焦点。
+    /// 调用方校验失败（非访达调用）仍只写 error，避免其他 App 借服务反复提示。
     private func showAlert(_ title: String, message: String = "") {
-        DispatchQueue.main.async {
-            FRDialog(title: title, message: message, symbol: "exclamationmark.triangle", tone: .warning,
-                     buttons: [NSLocalizedString("好", comment: "service")]).runModal()
-        }
+        let detail = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = detail.isEmpty ? title : "\(title)：\(detail)"
+        ClipboardToast.show(message: text, style: .failure)
     }
 
     @objc func openTerminal(_ pboard: NSPasteboard,

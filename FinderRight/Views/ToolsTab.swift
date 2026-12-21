@@ -13,6 +13,7 @@ struct ToolsTab: View {
     @FRState private var selectedTerminalIds: Set<String> = []
     @FRState private var dropTargetTerminalId: String?
     @FRState private var isSearching = true
+    @FRState private var addErrorMessage: String?
 
     var body: some View {
         FRPage(title: "终端", subtitle: "配置右键「打开终端」使用的应用") {
@@ -60,6 +61,26 @@ struct ToolsTab: View {
                     .disabled(isSearching)
                 }
             } content: {
+                if let error = addErrorMessage {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 12))
+                            .foregroundColor(FRTheme.warnText)
+                            .padding(.top, 2)
+                        Text(verbatim: error)
+                            .font(.system(size: 12))
+                            .foregroundColor(FRTheme.warnText)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 8)
+                        FRIconButton(systemName: "xmark", help: "关闭") {
+                            addErrorMessage = nil
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(FRTheme.warnBackground))
+                }
                 FRCard {
                     if isSearching {
                         FRWorkingText(Text("正在查找…"))
@@ -174,7 +195,6 @@ struct ToolsTab: View {
     }
 
     private func chooseTerminalApplications() {
-        let parentWindow = NSApp.keyWindow
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.application]
         panel.allowsMultipleSelection = true
@@ -203,16 +223,6 @@ struct ToolsTab: View {
             selectedTerminalIds.insert(terminal.bundleIdentifier)
             SharedConfig.shared.selectedTerminals = selectedTerminalIds
         }
-        if !messages.isEmpty {
-            let dialog = FRDialog(title: NSLocalizedString("无法添加终端", comment: ""),
-                                  message: messages.joined(separator: "\n"),
-                                  symbol: "exclamationmark.triangle", tone: .warning,
-                                  buttons: [NSLocalizedString("好", comment: "")])
-            if let parentWindow {
-                dialog.beginSheet(for: parentWindow) { _ in }
-            } else {
-                dialog.runModal()
-            }
-        }
+        addErrorMessage = messages.isEmpty ? nil : messages.joined(separator: "\n")
     }
 }

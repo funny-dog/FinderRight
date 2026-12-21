@@ -159,6 +159,39 @@ extension FinderSync {
         }
     }
 
+    @objc func hideSelectedItems(_ sender: NSMenuItem) {
+        setSelectedItemsHidden(true)
+    }
+
+    @objc func unhideSelectedItems(_ sender: NSMenuItem) {
+        setSelectedItemsHidden(false)
+    }
+
+    private func setSelectedItemsHidden(_ hidden: Bool) {
+        let expected = commandSelection
+        let currentSelected = FIFinderSyncController.default().selectedItemURLs() ?? []
+        let expectedPaths = Set(expected.map { ItemVisibility.canonicalEntryPath($0.path) })
+        let currentPaths = Set(currentSelected.map { ItemVisibility.canonicalEntryPath($0.path) })
+        // 选区已变化或为空时取消，绝不回退到当前目录；日志不写入文件路径。
+        guard !expected.isEmpty, expected.count == currentSelected.count, expectedPaths == currentPaths else {
+            logToFile("setItemsHidden cancelled: selection changed (expected=\(expected.count), current=\(currentSelected.count))")
+            return
+        }
+        let paths = expected.map(\.path)
+        logToFile("setItemsHidden ipc (async) → hidden=\(hidden) count=\(paths.count)")
+        IPCClient.shared.callAsync(
+            action: "setItemsHidden",
+            payload: ["items": .stringArray(paths), "hidden": .bool(hidden)],
+            timeout: 30
+        ) { [weak self] r in
+            logToFile("setItemsHidden ipc result: success=\(r.success)")
+            if !r.success {
+                let fallback = self?.L("隐藏或取消隐藏失败") ?? NSLocalizedString("隐藏或取消隐藏失败", comment: "")
+                ClipboardToast.show(message: r.message ?? fallback, style: .failure)
+            }
+        }
+    }
+
     @objc func copyFileContent(_ sender: NSMenuItem) {
         let urls = currentContext().selectedItems
         guard urls.count == 1, let url = urls.first else {

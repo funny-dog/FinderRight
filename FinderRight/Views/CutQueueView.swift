@@ -106,20 +106,15 @@ struct CutQueueView: View {
     // MARK: - 底栏
 
     private var footerBar: some View {
-        HStack(spacing: 8) {
+        HStack {
             Text(NSLocalizedString("在目标目录右键「粘贴」或按 ⌘V 即可移动", comment: ""))
                 .font(.system(size: 12))
                 .foregroundColor(FRTheme.mute)
                 .lineLimit(1)
-            Spacer(minLength: 8)
-            Button(NSLocalizedString("关闭", comment: "")) {
-                CutQueueController.shared.close()
-            }
-            .buttonStyle(.frSecondary)
-            .keyboardShortcut(.cancelAction)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        .padding(.vertical, 8)
     }
 
     private func refresh() {
@@ -218,6 +213,7 @@ final class CutQueueController: NSObject, NSWindowDelegate {
                 contentRect: NSRect(origin: .zero, size: Self.defaultSize),
                 minSize: Self.minimumSize,
                 autosaveKey: "cutQueue")
+            window.closesOnEscape = true
             window.title = NSLocalizedString("已剪切项目", comment: "")
             window.delegate = self
             window.contentView = NSHostingView(rootView: CutQueueView())
