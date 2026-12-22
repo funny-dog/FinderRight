@@ -23,12 +23,6 @@ struct ChangelogSheet: View {
                         .foregroundColor(FRTheme.mute)
                 }
                 Spacer(minLength: 0)
-                Button("完成") {
-                    isPresented = false
-                }
-                .keyboardShortcut(.defaultAction)
-                .keyboardShortcut(.cancelAction)
-                .buttonStyle(.frSecondary)
             }
 
             // 中间版本列表时间线
@@ -57,6 +51,13 @@ struct ChangelogSheet: View {
                 .buttonStyle(.frLink)
 
                 Spacer()
+
+                Button("完成") {
+                    isPresented = false
+                }
+                .keyboardShortcut(.defaultAction)
+                .keyboardShortcut(.cancelAction)
+                .buttonStyle(.frSecondary)
             }
             .padding(.top, 2)
         }

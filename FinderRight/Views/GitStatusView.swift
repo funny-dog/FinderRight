@@ -540,16 +540,6 @@ struct GitStatusView: View {
                                     .foregroundColor(FRTheme.mute)
                                     .lineLimit(1)
                             }
-                            if snapshot.hasRemote {
-                                Button("检查远端") {
-                                    model.perform(.fetch, success: NSLocalizedString("已获取远端引用", comment: ""))
-                                }
-                                .buttonStyle(.frLink)
-                                .font(.system(size: 11.5))
-                                .fixedSize()
-                                .disabled(model.isLoading || model.isPerforming)
-                                .help("获取远端最新提交状态（不修改本地文件）")
-                            }
                         }
                     }
                 }
@@ -575,7 +565,9 @@ struct GitStatusView: View {
                 FRWorkingText(Text("正在刷新…"))
                     .font(.system(size: 11.5, weight: .medium))
             }
-            Button("选择项目…", action: chooseProject).buttonStyle(.frLink).disabled(model.isPerforming)
+            if model.sourceURL == nil {
+                Button("选择项目…", action: chooseProject).buttonStyle(.frLink).disabled(model.isPerforming)
+            }
             Button("刷新") {
                 if model.sourceURL != nil {
                     model.refresh()
@@ -658,22 +650,8 @@ struct GitStatusView: View {
             Button("提交…") { model.prepareCommit() }
                 .buttonStyle(.frPrimary).disabled(!model.canCommit)
                 .help(model.hasConflicts ? Text("尚有未解决的冲突，请解决后暂存") : Text("提交整个仓库的暂存区"))
-            
-            // 拉取/推送：只有配置了远端才可用；没有上游时拉取需要用户自行指定，
-            // 这里禁用并给出提示，而不是让 git 报一句难以理解的英文错误。
-            Button("拉取") {
-                model.perform(.pull(rebase: false), success: NSLocalizedString("已拉取", comment: ""))
-            }
-            .buttonStyle(.frSecondary)
-            .disabled(model.isLoading || model.isPerforming || model.snapshot?.upstream == nil)
-            .help(model.snapshot?.upstream == nil ? Text("当前分支没有上游分支，请先在终端设置跟踪分支") : Text("拉取远端并合并到当前分支"))
 
-            Button("推送") {
-                model.perform(.push(remoteBranch: nil), success: NSLocalizedString("已推送", comment: ""))
-            }
-            .buttonStyle(.frSecondary)
-            .disabled(model.isLoading || model.isPerforming || model.snapshot?.hasRemote != true)
-            .help(model.snapshot?.hasRemote == true ? Text("推送当前分支到远端") : Text("仓库没有配置远端"))
+            GitSyncMenuButton(model: model)
         }
         .font(.system(size: 12)).padding(12)
         .disabled(model.isLoading || model.isPerforming)
@@ -873,6 +851,70 @@ struct GitStatusView: View {
         FRTransientPanel.presentOpenPanel(panel, over: GitStatusController.shared.activeWindow) {
             model.open(at: $0)
         }
+    }
+}
+
+private struct GitSyncMenuButton: View {
+    @ObservedObject var model: GitStatusModel
+    @FRState private var isHovering = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var hasRemote: Bool { model.snapshot?.hasRemote == true }
+    private var isDisabled: Bool { model.isLoading || model.isPerforming || !hasRemote }
+
+    var body: some View {
+        let activeHover = isHovering && !isDisabled
+        Menu {
+            Button {
+                model.perform(.fetch, success: NSLocalizedString("已获取远端引用", comment: ""))
+            } label: {
+                Label("检查远端", systemImage: "arrow.triangle.2.circlepath")
+            }
+
+            Divider()
+
+            Button {
+                model.perform(.pull(rebase: false), success: NSLocalizedString("已拉取", comment: ""))
+            } label: {
+                Label("拉取", systemImage: "arrow.down")
+            }
+            .disabled(model.snapshot?.upstream == nil)
+
+            Button {
+                model.perform(.push(remoteBranch: nil), success: NSLocalizedString("已推送", comment: ""))
+            } label: {
+                Label("推送", systemImage: "arrow.up")
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Text("同步")
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(activeHover ? FRTheme.accentText : FRTheme.mute)
+            }
+            .font(.system(size: 12.5, weight: .medium))
+            .foregroundColor(FRTheme.text)
+            .lineLimit(1)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 5)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(activeHover ? FRTheme.dropdownHoverFill : FRTheme.field)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(activeHover ? FRTheme.accentText.opacity(0.35) : FRTheme.fieldBorder, lineWidth: 1)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .menuIndicator(.hidden)
+        .buttonStyle(.plain)
+        .fixedSize()
+        .disabled(isDisabled)
+        .opacity(isDisabled ? 0.45 : 1)
+        .onHover { isHovering = $0 }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: activeHover)
+        .help(hasRemote ? Text("拉取、推送或检查远端") : Text("仓库没有配置远端"))
     }
 }
 

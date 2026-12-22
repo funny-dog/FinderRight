@@ -2032,6 +2032,6 @@
 "已停止保留操作历史，不影响文件与撤销" = "Stopped keeping operation history; files and undo are unaffected";
 "已改为保留最近 %d 条，不影响文件与撤销" = "Now keeping the latest %d entries; files and undo are unaffected";
 "确认清空" = "Confirm Clear";
-"主站直达" = "Open Main Site";
-"打开国内镜像站" = "Open China mirror site";
 "已删除模板「%@」" = "Deleted template \"%@\"";
+"同步" = "Sync";
+"拉取、推送或检查远端" = "Pull, push, or fetch from remote";

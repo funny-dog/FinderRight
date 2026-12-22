@@ -10,6 +10,7 @@ struct AboutTab: View {
     @FRState private var updateStatus: UpdateCheckStatus = UpdateChecker.shared.currentStatus
     @FRState private var showingFeedback = false
     @FRState private var showingChangelog = false
+    @FRState private var showingWebsite = false
 
     private var hasUpdateAvailable: Bool {
         if case .updateAvailable = updateStatus { return true }
@@ -60,27 +61,13 @@ struct AboutTab: View {
                             ) {
                                 NSWorkspace.shared.open(ChangelogCatalog.repositoryURL)
                             }
-                            ZStack(alignment: .bottomTrailing) {
-                                AboutGridCard(
-                                    icon: "safari",
-                                    title: "官方网站",
-                                    subtitle: "主站直达",
-                                    trailingSymbol: "arrow.up.right"
-                                ) {
-                                    if let url = URL(string: UpdatePolicy.websiteOrigin) {
-                                        NSWorkspace.shared.open(url)
-                                    }
-                                }
-                                Button("国内站") {
-                                    if let url = URL(string: "https://finderright-bhnr38evqjb.qoder.zone") {
-                                        NSWorkspace.shared.open(url)
-                                    }
-                                }
-                                .buttonStyle(.frLink)
-                                .font(.system(size: 11.5, weight: .medium))
-                                .padding(.trailing, 12)
-                                .padding(.bottom, 10)
-                                .help("打开国内镜像站")
+                            AboutGridCard(
+                                icon: "safari",
+                                title: "官方网站",
+                                subtitle: "介绍与安装包",
+                                trailingSymbol: "chevron.right"
+                            ) {
+                                showingWebsite = true
                             }
                         }
                         HStack(spacing: 10) {
@@ -126,6 +113,9 @@ struct AboutTab: View {
         }
         .sheet(isPresented: $showingChangelog) {
             ChangelogSheet(isPresented: $showingChangelog)
+        }
+        .sheet(isPresented: $showingWebsite) {
+            WebsiteSheet(isPresented: $showingWebsite)
         }
         // 菜单栏「检查更新…」发起的检查与下载也同步到这里
         .onReceive(NotificationCenter.default.publisher(for: UpdateChecker.statusDidChangeNotification)) { _ in
