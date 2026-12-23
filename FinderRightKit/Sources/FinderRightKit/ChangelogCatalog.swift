@@ -46,6 +46,16 @@ public enum ChangelogCatalog {
 
     public static let entries: [ChangelogRelease] = [
         ChangelogRelease(
+            version: "1.15.2",
+            date: "2026-12-23",
+            items: [
+                ChangelogEntry(type: .feature, textKey: "快速搜索升级为四层排序（置顶 > 应用 > 可见文件 > 隐藏内容），支持标准应用中文名、首字母缩写与中文文件拼音检索，选中应用回车直接启动，按 ⌘D 或右键可置顶常用文件与应用"),
+                ChangelogEntry(type: .feature, textKey: "新增右键「隐藏 / 取消隐藏」选中项（默认关闭，可在「设置 → 右键菜单 → 文件操作」开启），并在「设置 → 扩展功能 → 访达增强」提供已隐藏文件找回与恢复管理"),
+                ChangelogEntry(type: .improvement, textKey: "关于页新增「官方网站」弹窗（区分全球站与国内站并支持一键复制网址），Git 状态底栏整合「同步」菜单（包含检查远端、拉取与推送）"),
+                ChangelogEntry(type: .improvement, textKey: "非阻塞操作提示升级为轻量 Toast 通知，减少设置页与更新检查的确认弹窗打断")
+            ]
+        ),
+        ChangelogRelease(
             version: "1.15.1",
             date: "2026-12-21",
             items: [

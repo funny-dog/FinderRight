@@ -2043,3 +2043,9 @@
 "取消置顶（⌘D）" = "Unpin (⌘D)";
 "已置顶「%@」" = "Pinned “%@”";
 "已取消置顶「%@」" = "Unpinned “%@”";
+
+/* v1.15.2 更新日志 */
+"快速搜索升级为四层排序（置顶 > 应用 > 可见文件 > 隐藏内容），支持标准应用中文名、首字母缩写与中文文件拼音检索，选中应用回车直接启动，按 ⌘D 或右键可置顶常用文件与应用" = "Upgraded Quick Search to four-tier ranking (Pinned > Apps > Visible Files > Hidden Contents) with localized app names, acronyms, Chinese pinyin/initials matching, Return-to-launch for apps, and ⌘D or right-click pinning";
+"新增右键「隐藏 / 取消隐藏」选中项（默认关闭，可在「设置 → 右键菜单 → 文件操作」开启），并在「设置 → 扩展功能 → 访达增强」提供已隐藏文件找回与恢复管理" = "Added Hide & Unhide context menu actions (off by default in Settings → Context Menu → File Actions), plus Manage Hidden Files under Settings → Extras → Finder Enhancements";
+"关于页新增「官方网站」弹窗（区分全球站与国内站并支持一键复制网址），Git 状态底栏整合「同步」菜单（包含检查远端、拉取与推送）" = "Added an Official Website sheet in About (with Global and China links plus one-click copy), and combined Fetch, Pull, and Push into a unified Sync menu in Git Status";
+"非阻塞操作提示升级为轻量 Toast 通知，减少设置页与更新检查的确认弹窗打断" = "Replaced interrupting confirmation alerts in Settings and update checks with lightweight non-blocking toast notifications";
