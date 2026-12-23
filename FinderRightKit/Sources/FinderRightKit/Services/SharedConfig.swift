@@ -91,6 +91,7 @@ public final class SharedConfig {
         static let fileSearchIncludeHiddenDirs = "fileSearchIncludeHiddenDirs"
         static let fileSearchCustomRoots = "fileSearchCustomRoots"
         static let fileSearchExcludeRules = "fileSearchExcludeRules"
+        static let quickSearchPinnedPaths = "quickSearchPinnedPaths"
         /// 一次性迁移标记：图标风格默认值已按「老用户保持单色线条」处理过
         static let iconStyleDefaultMigrated = "iconStyleDefaultMigrated"
     }
@@ -352,6 +353,77 @@ public final class SharedConfig {
             }
             save()
         }
+    }
+
+    public static let maxQuickSearchPinnedPaths = 50
+
+    /// 快速搜索手动置顶的绝对路径列表（保序去重，最多 `maxQuickSearchPinnedPaths` 项）
+    public var quickSearchPinnedPaths: [String] {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            let raw = store[Keys.quickSearchPinnedPaths] as? [String] ?? []
+            return Self.normalizedPinnedPaths(raw)
+        }
+        set {
+            lock.lock()
+            defer { lock.unlock() }
+            let normalized = Self.normalizedPinnedPaths(newValue)
+            if normalized.isEmpty {
+                store.removeValue(forKey: Keys.quickSearchPinnedPaths)
+            } else {
+                store[Keys.quickSearchPinnedPaths] = normalized
+            }
+            save()
+        }
+    }
+
+    /// 切换指定路径的快速搜索置顶状态：新置顶项插入到列表最前；返回切换后是否处于置顶状态。
+    @discardableResult
+    public func toggleQuickSearchPinnedPath(_ path: String) -> Bool {
+        let normalized = FileSearchIndexPolicy.normalizePath(path)
+        guard normalized.hasPrefix("/") else { return false }
+        lock.lock()
+        defer { lock.unlock() }
+        var current = Self.normalizedPinnedPaths(store[Keys.quickSearchPinnedPaths] as? [String] ?? [])
+        if let idx = current.firstIndex(of: normalized) {
+            current.remove(at: idx)
+            if current.isEmpty {
+                store.removeValue(forKey: Keys.quickSearchPinnedPaths)
+            } else {
+                store[Keys.quickSearchPinnedPaths] = current
+            }
+            save()
+            return false
+        }
+        current.insert(normalized, at: 0)
+        if current.count > Self.maxQuickSearchPinnedPaths {
+            current = Array(current.prefix(Self.maxQuickSearchPinnedPaths))
+        }
+        store[Keys.quickSearchPinnedPaths] = current
+        save()
+        return true
+    }
+
+    public func isQuickSearchPinnedPath(_ path: String) -> Bool {
+        let normalized = FileSearchIndexPolicy.normalizePath(path)
+        guard normalized.hasPrefix("/") else { return false }
+        return quickSearchPinnedPaths.contains(normalized)
+    }
+
+    private static func normalizedPinnedPaths(_ raw: [String]) -> [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        result.reserveCapacity(min(raw.count, maxQuickSearchPinnedPaths))
+        for item in raw {
+            let normalized = FileSearchIndexPolicy.normalizePath(item)
+            guard normalized.hasPrefix("/"), seen.insert(normalized).inserted else { continue }
+            result.append(normalized)
+            if result.count >= maxQuickSearchPinnedPaths {
+                break
+            }
+        }
+        return result
     }
 
     private static func decodeCustomRoots(_ raw: Any?) -> [FileSearchIndexRoot]? {

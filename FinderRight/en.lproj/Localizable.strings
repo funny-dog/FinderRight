@@ -2035,3 +2035,11 @@
 "已删除模板「%@」" = "Deleted template \"%@\"";
 "同步" = "Sync";
 "拉取、推送或检查远端" = "Pull, push, or fetch from remote";
+
+/* 快速搜索强分层、置顶与应用直启 */
+"置顶与常用" = "Pinned & Favorites";
+"已置顶" = "Pinned";
+"置顶（⌘D）" = "Pin to Top (⌘D)";
+"取消置顶（⌘D）" = "Unpin (⌘D)";
+"已置顶「%@」" = "Pinned “%@”";
+"已取消置顶「%@」" = "Unpinned “%@”";

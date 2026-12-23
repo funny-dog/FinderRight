@@ -102,6 +102,26 @@ public enum FileSearchIndexPolicy {
         return packageExtensions.contains(name[extStart...].lowercased())
     }
 
+    /// 判断文件名是否为 macOS `.app` 应用包
+    public static func isApplicationName(_ name: String) -> Bool {
+        name.count > 4 && name.lowercased().hasSuffix(".app")
+    }
+
+    /// 标准应用目录列表（去重规范化，包含系统与用户应用目录）
+    public static func standardApplicationDirectories(home: String) -> [String] {
+        let normalizedHome = normalizePath(home)
+        var candidates = ["/Applications", "/System/Applications"]
+        if !normalizedHome.isEmpty {
+            candidates.append(joinPath(normalizedHome, "Applications"))
+        }
+        var seen = Set<String>()
+        return candidates.compactMap { raw in
+            let path = normalizePath(raw)
+            guard !path.isEmpty, seen.insert(path).inserted else { return nil }
+            return path
+        }
+    }
+
     /// 预规范化的目录剪枝与 FSEvents 路径过滤器，避免在高频回调或冷扫描循环中重复规范化与拼接字符串。
     public struct PathMatcher {
         public let roots: [String]
@@ -377,6 +397,16 @@ public enum FileSearchIndexPolicy {
     public static func normalizePath(_ path: String) -> String {
         PathFormatter.trimmingTrailingSlashes(path)
     }
+
+    /// 读取文件修改时间并安全钳制到 `UInt32`（读取失败或时间戳非正时返回 0）。
+    public static func fileModTime(atPath path: String) -> UInt32 {
+        guard let date = (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date else {
+            return 0
+        }
+        let sec = date.timeIntervalSince1970
+        guard sec > 0 else { return 0 }
+        return UInt32(min(UInt64(sec), UInt64(UInt32.max)))
+    }
 }
 
 // MARK: - 高速批量目录读取
@@ -509,6 +539,26 @@ public struct FileSearchMatch: Equatable {
     public let isHidden: Bool
     public let mtime: UInt32
     public let score: Int
+
+    public init(
+        path: String,
+        name: String,
+        parentPath: String,
+        isDirectory: Bool,
+        isPackage: Bool,
+        isHidden: Bool,
+        mtime: UInt32,
+        score: Int
+    ) {
+        self.path = path
+        self.name = name
+        self.parentPath = parentPath
+        self.isDirectory = isDirectory
+        self.isPackage = isPackage
+        self.isHidden = isHidden
+        self.mtime = mtime
+        self.score = score
+    }
 }
 
 public struct ParsedFileQuery: Equatable {
@@ -1776,9 +1826,15 @@ public final class FileSearchIndex {
         let nowSec = Int64(now.timeIntervalSince1970)
         let tokenCount = nameTokenBytes.count
         let singleQueryBytes = tokenCount == 1 ? nameTokenBytes[0] : nil
+        let tokenCanUsePinyin: [Bool] = parsed.nameTokens.map { PinyinMatcher.isEligibleToken($0) }
+        let anyTokenCanUsePinyin = tokenCanUsePinyin.contains(true)
+        let pinyinSnapshot: [UInt32: [String]] = anyTokenCanUsePinyin ? PinyinMatcher.sharedSnapshot() : [:]
+        let explicitlyQueryingHidden = parsed.nameTokens.contains(where: { $0.hasPrefix(".") })
+            || parsed.pathTokens.contains(where: { $0.hasPrefix(".") || $0.contains("/.") })
 
         struct Candidate {
             let nodeIndex: Int
+            let isHiddenTier: Bool
             let score: Int
             let mtime: UInt32
             let nameLength: UInt16
@@ -1786,6 +1842,7 @@ public final class FileSearchIndex {
 
         @inline(__always)
         func isHigher(_ a: Candidate, than b: Candidate) -> Bool {
+            if a.isHiddenTier != b.isHiddenTier { return !a.isHiddenTier }
             if a.score != b.score { return a.score > b.score }
             if a.mtime != b.mtime { return a.mtime > b.mtime }
             return a.nameLength < b.nameLength
@@ -1871,6 +1928,8 @@ public final class FileSearchIndex {
 
                 var matchedCountInName = 0
                 var firstMatchPos = Int.max
+                var bestPinyinKind: PinyinMatchKind?
+                var decodedNodeName: String?
                 var matchedMask: UInt64 = 0
                 var overflowMatched: [Bool]? = tokenCount > 64 ? Array(repeating: false, count: tokenCount) : nil
 
@@ -1883,6 +1942,26 @@ public final class FileSearchIndex {
                                 matchedMask |= (UInt64(1) << tIdx)
                             } else {
                                 overflowMatched?[tIdx] = true
+                            }
+                        } else if !nodePureASCII && tokenCanUsePinyin[tIdx] {
+                            let nameStr: String
+                            if let cached = decodedNodeName {
+                                nameStr = cached
+                            } else {
+                                let decoded = String(decoding: UnsafeBufferPointer(start: namePtr, count: nLen), as: UTF8.self)
+                                decodedNodeName = decoded
+                                nameStr = decoded
+                            }
+                            if let pMatch = PinyinMatcher.match(text: nameStr, token: parsed.nameTokens[tIdx], snapshot: pinyinSnapshot) {
+                                matchedCountInName += 1
+                                if bestPinyinKind == nil || pMatch.kind > bestPinyinKind! {
+                                    bestPinyinKind = pMatch.kind
+                                }
+                                if tIdx < 64 {
+                                    matchedMask |= (UInt64(1) << tIdx)
+                                } else {
+                                    overflowMatched?[tIdx] = true
+                                }
                             }
                         }
                     }
@@ -1911,6 +1990,12 @@ public final class FileSearchIndex {
                                     if findToken(tIdx, haystack: pPtr, length: pLen, pureASCII: pASCII) != nil {
                                         ancestorMatched = true
                                         break
+                                    } else if !pASCII && tokenCanUsePinyin[tIdx] {
+                                        let pStr = String(decoding: UnsafeBufferPointer(start: pPtr, count: pLen), as: UTF8.self)
+                                        if PinyinMatcher.match(text: pStr, token: parsed.nameTokens[tIdx], snapshot: pinyinSnapshot) != nil {
+                                            ancestorMatched = true
+                                            break
+                                        }
                                     }
                                 }
                                 if (pNode.flags & NodeFlag.isRoot) != 0 { break }
@@ -1942,60 +2027,50 @@ public final class FileSearchIndex {
                 }
 
                 // 相关性打分
-                var score = 0
-                if let q = singleQueryBytes {
-                    if q.count == nLen && firstMatchPos == 0 {
-                        score += 1000
-                    } else if firstMatchPos == 0, q.count < nLen, namePtr[q.count] == 46 { // '.' 去后缀全匹配
-                        score += 950
-                    } else if firstMatchPos == 0 {
-                        score += 400
-                    } else if firstMatchPos > 0 && firstMatchPos < nLen {
-                        let prevFolded = Self.foldASCII(namePtr[firstMatchPos - 1])
-                        let isSeparator = prevFolded == 45 || prevFolded == 95 || prevFolded == 46 || prevFolded == 32
-                        var isCamel = false
-                        if !isSeparator {
-                            let curr = namePtr[firstMatchPos]
-                            let prev = namePtr[firstMatchPos - 1]
-                            if curr >= 65 && curr <= 90 && prev >= 97 && prev <= 122 {
-                                isCamel = true
+                let score = Self.relevanceScore(
+                    namePtr: namePtr,
+                    nameLength: nLen,
+                    singleQueryLength: singleQueryBytes?.count,
+                    tokenCount: tokenCount,
+                    matchedCountInName: matchedCountInName,
+                    firstMatchPos: firstMatchPos,
+                    bestPinyinKind: bestPinyinKind,
+                    isDirOrPackage: isDir || (flags & NodeFlag.isPackage) != 0,
+                    isHidden: (flags & NodeFlag.isHidden) != 0,
+                    mtime: node.mtime,
+                    nowSec: nowSec
+                )
+
+                var isHiddenTier = false
+                if !explicitlyQueryingHidden {
+                    if (flags & NodeFlag.isHidden) != 0 {
+                        isHiddenTier = true
+                    } else {
+                        var ancestor = node.parent
+                        var steps = 0
+                        while ancestor >= 0 && Int(ancestor) < totalNodes && steps < 64 {
+                            let aNode = nodesBuf[Int(ancestor)]
+                            if (aNode.flags & NodeFlag.isRoot) != 0 {
+                                break
                             }
+                            if (aNode.flags & NodeFlag.isHidden) != 0 {
+                                isHiddenTier = true
+                                break
+                            }
+                            ancestor = aNode.parent
+                            steps += 1
                         }
-                        if isSeparator || isCamel {
-                            score += 200
-                        }
-                    }
-                } else if tokenCount > 0 {
-                    if matchedCountInName == tokenCount {
-                        score += 150
-                    }
-                    if firstMatchPos == 0 {
-                        score += 250
-                    }
-                } else {
-                    score += 100
-                }
-
-                if isDir || (flags & NodeFlag.isPackage) != 0 {
-                    score += 30
-                }
-                if (flags & NodeFlag.isHidden) != 0 {
-                    score -= 200
-                }
-
-                score += max(0, 60 - nLen)
-
-                if node.mtime > 0 {
-                    let age = nowSec - Int64(node.mtime)
-                    if age >= 0 && age <= 7 * 86_400 {
-                        score += 80
-                    } else if age > 7 * 86_400 && age <= 30 * 86_400 {
-                        score += 40
                     }
                 }
 
                 insertCandidate(
-                    Candidate(nodeIndex: i, score: score, mtime: node.mtime, nameLength: node.nameLength),
+                    Candidate(
+                        nodeIndex: i,
+                        isHiddenTier: isHiddenTier,
+                        score: score,
+                        mtime: node.mtime,
+                        nameLength: node.nameLength
+                    ),
                     into: &localTop
                 )
             }
@@ -2055,6 +2130,255 @@ public final class FileSearchIndex {
                 isHidden: (node.flags & NodeFlag.isHidden) != 0,
                 mtime: node.mtime,
                 score: c.score
+            )
+        }
+    }
+
+    /// 统一相关性打分（供并行索引扫描与手动置顶单条目匹配共用，杜绝规则漂移）。
+    @inline(__always)
+    private static func relevanceScore(
+        namePtr: UnsafePointer<UInt8>,
+        nameLength: Int,
+        singleQueryLength: Int?,
+        tokenCount: Int,
+        matchedCountInName: Int,
+        firstMatchPos: Int,
+        bestPinyinKind: PinyinMatchKind?,
+        isDirOrPackage: Bool,
+        isHidden: Bool,
+        mtime: UInt32,
+        nowSec: Int64
+    ) -> Int {
+        var score = 0
+        if let qLen = singleQueryLength {
+            if firstMatchPos == Int.max, let pKind = bestPinyinKind {
+                score += pinyinScore(kind: pKind, tokenLength: qLen)
+            } else if qLen == nameLength && firstMatchPos == 0 {
+                score += 1000
+            } else if firstMatchPos == 0, qLen < nameLength, namePtr[qLen] == 46 { // '.' 去后缀全匹配
+                score += 950
+            } else if firstMatchPos == 0 {
+                score += 400
+            } else if firstMatchPos > 0 && firstMatchPos < nameLength {
+                let prevFolded = foldASCII(namePtr[firstMatchPos - 1])
+                let isSeparator = prevFolded == 45 || prevFolded == 95 || prevFolded == 46 || prevFolded == 32
+                var isCamel = false
+                if !isSeparator {
+                    let curr = namePtr[firstMatchPos]
+                    let prev = namePtr[firstMatchPos - 1]
+                    if curr >= 65 && curr <= 90 && prev >= 97 && prev <= 122 {
+                        isCamel = true
+                    }
+                }
+                if isSeparator || isCamel {
+                    score += 200
+                }
+            }
+        } else if tokenCount > 0 {
+            if matchedCountInName == tokenCount {
+                score += 150
+            }
+            if firstMatchPos == 0 {
+                score += 250
+            } else if let pKind = bestPinyinKind,
+                      pKind == .fullExact || pKind == .initialsExact || pKind == .prefixFull || pKind == .prefixInitials {
+                score += 80
+            }
+        } else {
+            score += 100
+        }
+
+        if isDirOrPackage {
+            score += 30
+        }
+        if isHidden {
+            score -= 200
+        }
+
+        score += max(0, 60 - nameLength)
+
+        if mtime > 0 {
+            let age = nowSec - Int64(mtime)
+            if age >= 0 && age <= 7 * 86_400 {
+                score += 80
+            } else if age > 7 * 86_400 && age <= 30 * 86_400 {
+                score += 40
+            }
+        }
+
+        return score
+    }
+
+    /// 拼音相关性分值：严格控制在英文前缀（+400）与短英文词边界（+200）之下，避免 2 字母中文首字母刷屏。
+    @inline(__always)
+    static func pinyinScore(kind: PinyinMatchKind, tokenLength: Int) -> Int {
+        switch kind {
+        case .fullExact:
+            return 380
+        case .prefixFull:
+            return 240
+        case .initialsExact:
+            return tokenLength >= 3 ? 220 : 120
+        case .prefixInitials:
+            return tokenLength >= 3 ? 90 : 40
+        case .boundary:
+            return tokenLength >= 3 ? 70 : 20
+        }
+    }
+
+    /// 对单个条目执行与索引搜索一致的过滤与相关性打分（供手动置顶项复用，不重复实现匹配逻辑）。
+    public static func matchScore(
+        name: String,
+        fullPath: String,
+        isDirectory: Bool,
+        isPackage: Bool,
+        isHidden: Bool,
+        mtime: UInt32,
+        parsedQuery parsed: ParsedFileQuery,
+        pinyinSnapshot: [UInt32: [String]]? = nil,
+        now: Date = Date()
+    ) -> Int? {
+        guard !parsed.isEmpty else { return nil }
+        if parsed.onlyDirectories && !isDirectory { return nil }
+        if parsed.onlyFiles && isDirectory { return nil }
+
+        let nameUTF8 = Array(name.utf8)
+        let extTokenBytes: [[UInt8]] = parsed.requiredExtensions.map { Array(("." + $0).utf8) }
+        if !extTokenBytes.isEmpty {
+            let extMatched = nameUTF8.withUnsafeBufferPointer { buf -> Bool in
+                guard let base = buf.baseAddress else { return false }
+                return extTokenBytes.contains {
+                    Self.hasSuffixFoldedASCII(haystack: base, haystackLen: buf.count, needleLower: $0)
+                }
+            }
+            if !extMatched { return nil }
+        }
+
+        var pureASCII = true
+        for b in nameUTF8 where b >= 0x80 {
+            pureASCII = false
+            break
+        }
+
+        let tokenCount = parsed.nameTokens.count
+        let nameTokenBytes: [[UInt8]] = parsed.nameTokens.map { Array($0.utf8) }
+        let tokenNeedsUnicodeCaseFold: [Bool] = parsed.nameTokens.map { Self.hasCaseFoldableNonASCII($0) }
+        let tokenCanUsePinyin: [Bool] = parsed.nameTokens.map { PinyinMatcher.isEligibleToken($0) }
+        let resolvedSnapshot: [UInt32: [String]]? = (tokenCanUsePinyin.contains(true) && pinyinSnapshot == nil)
+            ? PinyinMatcher.sharedSnapshot()
+            : pinyinSnapshot
+        let normalizedFullPath = FileSearchIndexPolicy.normalizePath(fullPath)
+        let ancestorSegments: [Substring] = {
+            guard let lastSlash = normalizedFullPath.lastIndex(of: "/") else { return [] }
+            let parent = lastSlash == normalizedFullPath.startIndex ? "" : normalizedFullPath[..<lastSlash]
+            return parent.split(separator: "/")
+        }()
+
+        var matchedCountInName = 0
+        var firstMatchPos = Int.max
+        var bestPinyinKind: PinyinMatchKind?
+
+        if tokenCount > 0 {
+            var matchedInName = [Bool](repeating: false, count: tokenCount)
+            nameUTF8.withUnsafeBufferPointer { buf in
+                guard let base = buf.baseAddress else { return }
+                for tIdx in 0..<tokenCount {
+                    let pos: Int?
+                    if tokenNeedsUnicodeCaseFold[tIdx] && !pureASCII {
+                        pos = Self.findSubstringUnicodeCaseInsensitive(
+                            haystack: base,
+                            haystackLen: buf.count,
+                            needleToken: parsed.nameTokens[tIdx]
+                        )
+                    } else {
+                        pos = Self.findSubstringFoldedASCII(
+                            haystack: base,
+                            haystackLen: buf.count,
+                            needleLower: nameTokenBytes[tIdx]
+                        )
+                    }
+                    if let pos {
+                        matchedInName[tIdx] = true
+                        matchedCountInName += 1
+                        if pos < firstMatchPos { firstMatchPos = pos }
+                    } else if !pureASCII && tokenCanUsePinyin[tIdx],
+                              let pMatch = PinyinMatcher.match(text: name, token: parsed.nameTokens[tIdx], snapshot: resolvedSnapshot) {
+                        matchedInName[tIdx] = true
+                        matchedCountInName += 1
+                        if bestPinyinKind == nil || pMatch.kind > bestPinyinKind! {
+                            bestPinyinKind = pMatch.kind
+                        }
+                    }
+                }
+            }
+
+            if matchedCountInName == 0 { return nil }
+
+            if matchedCountInName < tokenCount {
+                for tIdx in 0..<tokenCount where !matchedInName[tIdx] {
+                    let token = parsed.nameTokens[tIdx]
+                    let tokenBytes = nameTokenBytes[tIdx]
+                    let needsUnicode = tokenNeedsUnicodeCaseFold[tIdx]
+                    var ancestorMatched = false
+                    for seg in ancestorSegments {
+                        let segBytes = Array(seg.utf8)
+                        var segPureASCII = true
+                        for b in segBytes where b >= 0x80 {
+                            segPureASCII = false
+                            break
+                        }
+                        let found = segBytes.withUnsafeBufferPointer { buf -> Bool in
+                            guard let base = buf.baseAddress else { return false }
+                            if needsUnicode && !segPureASCII {
+                                return Self.findSubstringUnicodeCaseInsensitive(
+                                    haystack: base,
+                                    haystackLen: buf.count,
+                                    needleToken: token
+                                ) != nil
+                            }
+                            return Self.findSubstringFoldedASCII(
+                                haystack: base,
+                                haystackLen: buf.count,
+                                needleLower: tokenBytes
+                            ) != nil
+                        }
+                        if found {
+                            ancestorMatched = true
+                            break
+                        } else if !segPureASCII && tokenCanUsePinyin[tIdx],
+                                  PinyinMatcher.match(text: String(seg), token: token, snapshot: resolvedSnapshot) != nil {
+                            ancestorMatched = true
+                            break
+                        }
+                    }
+                    if !ancestorMatched { return nil }
+                }
+            }
+        }
+
+        if !parsed.pathTokens.isEmpty {
+            let lowerPath = normalizedFullPath.lowercased()
+            for pToken in parsed.pathTokens where !lowerPath.contains(pToken) {
+                return nil
+            }
+        }
+
+        let singleQueryLen = tokenCount == 1 ? nameTokenBytes[0].count : nil
+        let nowSec = Int64(now.timeIntervalSince1970)
+        return nameUTF8.withUnsafeBufferPointer { buf in
+            guard let base = buf.baseAddress else { return 0 }
+            return Self.relevanceScore(
+                namePtr: base,
+                nameLength: buf.count,
+                singleQueryLength: singleQueryLen,
+                tokenCount: tokenCount,
+                matchedCountInName: matchedCountInName,
+                firstMatchPos: firstMatchPos,
+                bestPinyinKind: bestPinyinKind,
+                isDirOrPackage: isDirectory || isPackage,
+                isHidden: isHidden,
+                mtime: mtime,
+                nowSec: nowSec
             )
         }
     }

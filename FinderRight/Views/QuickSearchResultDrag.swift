@@ -18,6 +18,7 @@ struct QuickSearchResultDragOverlay: NSViewRepresentable {
     let onRevealInFinder: (QuickSearchResultItem) -> Void
     let onOpen: (QuickSearchResultItem) -> Void
     let onCopyPath: (QuickSearchResultItem) -> Void
+    let onTogglePinItem: (QuickSearchResultItem) -> Void
     let onHoverChanged: (Bool) -> Void
     let onDragBegan: (QuickSearchResultItem) -> Void
     let onDragEnded: (NSDragOperation, Bool) -> Void
@@ -40,6 +41,7 @@ struct QuickSearchResultDragOverlay: NSViewRepresentable {
         view.onRevealInFinder = onRevealInFinder
         view.onOpen = onOpen
         view.onCopyPath = onCopyPath
+        view.onTogglePinItem = onTogglePinItem
         view.onHoverChanged = onHoverChanged
         view.onDragBegan = onDragBegan
         view.onDragEnded = onDragEnded
@@ -55,6 +57,7 @@ final class QuickSearchResultDragNSView: NSView, NSDraggingSource {
     var onRevealInFinder: ((QuickSearchResultItem) -> Void)?
     var onOpen: ((QuickSearchResultItem) -> Void)?
     var onCopyPath: ((QuickSearchResultItem) -> Void)?
+    var onTogglePinItem: ((QuickSearchResultItem) -> Void)?
     var onHoverChanged: ((Bool) -> Void)?
     var onDragBegan: ((QuickSearchResultItem) -> Void)?
     var onDragEnded: ((NSDragOperation, Bool) -> Void)?
@@ -140,9 +143,20 @@ final class QuickSearchResultDragNSView: NSView, NSDraggingSource {
         let menu = NSMenu()
         addMenuItem(to: menu, titleKey: "快速查看（空格）", action: #selector(handleContextQuickLook(_:)), item: currentItem)
         addMenuItem(to: menu, titleKey: "更多动作…", action: #selector(handleContextActions(_:)), item: currentItem)
+        addMenuItem(
+            to: menu,
+            titleKey: currentItem.isPinned ? "取消置顶（⌘D）" : "置顶（⌘D）",
+            action: #selector(handleContextTogglePinItem(_:)),
+            item: currentItem
+        )
         menu.addItem(.separator())
-        addMenuItem(to: menu, titleKey: "在访达中显示", action: #selector(handleContextReveal(_:)), item: currentItem)
-        addMenuItem(to: menu, titleKey: "打开", action: #selector(handleContextOpen(_:)), item: currentItem)
+        if currentItem.isApplication {
+            addMenuItem(to: menu, titleKey: "打开", action: #selector(handleContextOpen(_:)), item: currentItem)
+            addMenuItem(to: menu, titleKey: "在访达中显示", action: #selector(handleContextReveal(_:)), item: currentItem)
+        } else {
+            addMenuItem(to: menu, titleKey: "在访达中显示", action: #selector(handleContextReveal(_:)), item: currentItem)
+            addMenuItem(to: menu, titleKey: "打开", action: #selector(handleContextOpen(_:)), item: currentItem)
+        }
         addMenuItem(to: menu, titleKey: "复制路径", action: #selector(handleContextCopyPath(_:)), item: currentItem)
         return menu
     }
@@ -176,6 +190,10 @@ final class QuickSearchResultDragNSView: NSView, NSDraggingSource {
 
     @objc private func handleContextCopyPath(_ sender: NSMenuItem) {
         if let targetItem = sender.representedObject as? QuickSearchResultItem { onCopyPath?(targetItem) }
+    }
+
+    @objc private func handleContextTogglePinItem(_ sender: NSMenuItem) {
+        if let targetItem = sender.representedObject as? QuickSearchResultItem { onTogglePinItem?(targetItem) }
     }
 
     // MARK: - NSDraggingSource

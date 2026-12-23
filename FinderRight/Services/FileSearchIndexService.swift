@@ -136,6 +136,7 @@ final class FileSearchIndexService: ObservableObject {
     // 读写锁保护的已提交索引状态（`index` 与 `activeScope` 始终原子同步更新）
     private let rwLock = RWLock()
     private var index: FileSearchIndex?
+    private var cachedStandardApps: [StandardAppEntry] = []
     private var activeScope: ActiveScope
     private var committedRevision: UInt64 = 0
     private var lastEventId: UInt64 = UInt64(kFSEventStreamEventIdSinceNow)
@@ -234,6 +235,7 @@ final class FileSearchIndexService: ObservableObject {
         self.snapshotByteCount = Self.diskSnapshotSize(at: self.snapshotURL)
     }
 
+    var standardApps: [StandardAppEntry] { rwLock.read { cachedStandardApps } }
     var currentLastEventId: UInt64 { rwLock.read { lastEventId } }
     var currentCommittedRevision: UInt64 { rwLock.read { committedRevision } }
     var hasPendingFullRebuild: Bool { rwLock.read { needsFullRebuildPending } }
@@ -291,11 +293,15 @@ final class FileSearchIndexService: ObservableObject {
         guard enabled else {
             stopAndClear(generation: generation, removeSnapshot: false)
             refreshRootStatuses()
+            workQueue.async { [weak self] in
+                self?.refreshStandardAppsOnWorkQueue(publishRevisionIfChanged: false)
+            }
             return
         }
         if alreadyRunning { return }
         installVolumeObserversIfNeeded()
         workQueue.async { [weak self] in
+            self?.refreshStandardAppsOnWorkQueue(publishRevisionIfChanged: false)
             self?.bootIndex(generation: generation)
         }
     }
@@ -739,6 +745,40 @@ final class FileSearchIndexService: ObservableObject {
 
     func search(query: String, limit: Int = 60, isCancelled: @escaping () -> Bool = { false }) -> [FileSearchMatch] {
         searchWithRevision(query: query, limit: limit, isCancelled: isCancelled).matches
+    }
+
+    func refreshStandardAppsSyncForTesting() {
+        workQueue.sync {
+            self.refreshStandardAppsOnWorkQueue(publishRevisionIfChanged: false)
+        }
+    }
+
+    private func refreshStandardAppsOnWorkQueue(publishRevisionIfChanged: Bool) {
+        let scanned = StandardAppCatalog.scan(home: homePath, allowedRoots: fixedRoots)
+        let didChange: Bool = rwLock.write {
+            guard cachedStandardApps != scanned else { return false }
+            cachedStandardApps = scanned
+            if publishRevisionIfChanged {
+                committedRevision &+= 1
+            }
+            return true
+        }
+        if didChange && publishRevisionIfChanged {
+            DispatchQueue.main.async {
+                self.indexRevision &+= 1
+            }
+        }
+    }
+
+    private func isStandardAppEventPath(_ normalizedPath: String) -> Bool {
+        let dirs = FileSearchIndexPolicy.standardApplicationDirectories(home: homePath)
+        for dir in dirs {
+            let prefix = FileSearchIndexPolicy.pathPrefix(for: dir)
+            if FileSearchIndexPolicy.isPath(normalizedPath, equalToOrUnder: dir, prefix: prefix) {
+                return true
+            }
+        }
+        return false
     }
 
     // MARK: - 内部状态读取与代次管理
@@ -1186,6 +1226,7 @@ final class FileSearchIndexService: ObservableObject {
             expectedGeneration: generation
         ) else { return }
         persistSnapshotIfDirty(force: true, expectedGeneration: generation)
+        refreshStandardAppsOnWorkQueue(publishRevisionIfChanged: false)
 
         guard let watching = startEventStreamForGeneration(generation, scope: scope, since: startEventId) else { return }
         publishReadyState(index: built, watching: watching, generation: generation)
@@ -1479,6 +1520,7 @@ final class FileSearchIndexService: ObservableObject {
         // 即便整批路径均被排除，也走末尾同一个提交点确认事件编号。
         let sorted = paths.sorted { $0.key.count != $1.key.count ? $0.key.count < $1.key.count : $0.key < $1.key }
         var changed = false
+        var touchedStandardAppDir = false
         // 递归覆盖前缀按索引根分组，避免父根递归更新误吞独立子根（Library 白名单显式工作区或嵌套挂载卷）的事件
         var coveredRecursivePrefixesByRoot: [Int: [String]] = [:]
         func alreadyScanned(_ path: String, root: Int) -> Bool {
@@ -1564,7 +1606,12 @@ final class FileSearchIndexService: ObservableObject {
                 }
                 return didUpdate
             }
-            if updated { changed = true }
+            if updated {
+                changed = true
+                if isStandardAppEventPath(targetPath) {
+                    touchedStandardAppDir = true
+                }
+            }
             if recursive {
                 coveredRecursivePrefixesByRoot[targetRootIndex, default: []]
                     .append(FileSearchIndexPolicy.pathPrefix(for: targetPath))
@@ -1581,6 +1628,9 @@ final class FileSearchIndexService: ObservableObject {
         }
 
         if shouldPublishAndPersist {
+            if touchedStandardAppDir {
+                refreshStandardAppsOnWorkQueue(publishRevisionIfChanged: false)
+            }
             let (count, memBytes) = rwLock.read { (index?.activeCount ?? 0, index?.estimatedMemoryBytes ?? 0) }
             let publishGeneration = currentGeneration()
             DispatchQueue.main.async {

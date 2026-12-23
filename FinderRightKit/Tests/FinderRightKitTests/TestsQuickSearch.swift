@@ -1555,5 +1555,358 @@ enum QuickSearchTests {
             )
             try assertEqual(zeroDevBuilt?.search(query: "zero-dev-deep.txt").map(\.path), [zeroDevNeedle.path])
         }
+
+        runTest("快速搜索：隐藏目录内部子项严格降档（显式点号查询除外）") {
+            let home = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: home) }
+
+            let fm = FileManager.default
+            let docs = home.appendingPathComponent("Documents", isDirectory: true)
+            let codexCache = home.appendingPathComponent(".codex/plugins/cache", isDirectory: true)
+            let geminiDir = home.appendingPathComponent(".gemini", isDirectory: true)
+            try fm.createDirectory(at: docs, withIntermediateDirectories: true)
+            try fm.createDirectory(at: codexCache, withIntermediateDirectories: true)
+            try fm.createDirectory(at: geminiDir, withIntermediateDirectories: true)
+
+            let visibleNote = docs.appendingPathComponent("demo-note.txt")
+            let hiddenExact = codexCache.appendingPathComponent("demo.txt")
+            let hiddenDirChild = geminiDir.appendingPathComponent("demo")
+            let dotEnv = docs.appendingPathComponent(".env")
+            try fm.createDirectory(at: hiddenDirChild, withIntermediateDirectories: true)
+            try Data("v".utf8).write(to: visibleNote)
+            try Data("h".utf8).write(to: hiddenExact)
+            try Data("e".utf8).write(to: dotEnv)
+
+            // 刻意让可见文件 mtime 更旧、隐藏内部精确文件 mtime 最新
+            let oldDate = Date(timeIntervalSince1970: 1_600_000_000)
+            try fm.setAttributes([.modificationDate: oldDate], ofItemAtPath: visibleNote.path)
+
+            guard let index = FileSearchIndex.build(
+                roots: [home.path],
+                home: home.path,
+                includeHiddenDirectories: true,
+                concurrency: 2
+            ) else {
+                throw TestFailure(message: "建索引失败")
+            }
+
+            let ranked = index.search(query: "demo", limit: 10)
+            try assertEqual(ranked.first?.path, visibleNote.path, "普通可见文件必须严格排在隐藏目录内部精确匹配之前")
+            if let visIdx = ranked.firstIndex(where: { $0.path == visibleNote.path }),
+               let hidIdx = ranked.firstIndex(where: { $0.path == hiddenExact.path }) {
+                try assertTrue(visIdx < hidIdx)
+            } else {
+                throw TestFailure(message: "结果缺少预期项：\(ranked.map(\.path))")
+            }
+
+            // 显式点号查询不降档
+            let dotRes = index.search(query: ".env", limit: 10)
+            try assertEqual(dotRes.first?.path, dotEnv.path)
+        }
+
+        runTest("快速搜索：标准应用目录元数据、中文显示名、缩写与别名匹配") {
+            try assertTrue(StandardAppCatalog.acronyms(for: ["Google Chrome"]).contains("gc"))
+            try assertTrue(StandardAppCatalog.acronyms(for: ["Visual Studio Code"]).contains("vsc"))
+            try assertTrue(StandardAppCatalog.acronyms(for: ["FinderRight"]).contains("fr"))
+            try assertTrue(StandardAppCatalog.acronyms(for: ["WeChat"]).contains("wc"))
+            let ideaAcronyms = StandardAppCatalog.acronyms(for: ["IntelliJ IDEA"])
+            try assertTrue(ideaAcronyms.contains("ii") && ideaAcronyms.contains("iji"))
+
+            let home = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: home) }
+
+            let fm = FileManager.default
+            let appsDir = home.appendingPathComponent("Applications", isDirectory: true)
+            let wechatApp = appsDir.appendingPathComponent("WeChat.app", isDirectory: true)
+            let wechatZhStringsDir = wechatApp.appendingPathComponent("Contents/Resources/zh-Hans.lproj", isDirectory: true)
+            let chromeApp = appsDir.appendingPathComponent("Google Chrome.app", isDirectory: true)
+            let settingsApp = appsDir.appendingPathComponent("System Settings.app", isDirectory: true)
+            for dir in [wechatZhStringsDir, chromeApp, settingsApp] {
+                try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            }
+            let plistContent = "\"CFBundleDisplayName\" = \"微信\";\n"
+            try Data(plistContent.utf8).write(to: wechatZhStringsDir.appendingPathComponent("InfoPlist.strings"))
+
+            let scanned = StandardAppCatalog.scan(
+                home: home.path,
+                allowedRoots: [home.path],
+                metadataProvider: { url in
+                    if url.lastPathComponent == "System Settings.app" {
+                        return ("系统设置", ["Preferences", "Settings"])
+                    }
+                    return StandardAppCatalog.defaultMetadataProvider(at: url)
+                }
+            )
+            try assertEqual(scanned.count, 3)
+            guard let wechat = scanned.first(where: { $0.fileName == "WeChat.app" }),
+                  let chrome = scanned.first(where: { $0.fileName == "Google Chrome.app" }),
+                  let settings = scanned.first(where: { $0.fileName == "System Settings.app" }) else {
+                throw TestFailure(message: "扫描结果缺少预期应用：\(scanned.map(\.fileName))")
+            }
+            try assertEqual(wechat.localizedName, "微信")
+            try assertEqual(settings.localizedName, "系统设置")
+
+            // 中文显示名、英文名、缩写、词边界、别名均应进入 Tier 1
+            try assertTrue(StandardAppCatalog.tier1MatchScore(for: wechat, parsed: .parse("微信")) != nil)
+            try assertTrue(StandardAppCatalog.tier1MatchScore(for: wechat, parsed: .parse("wechat")) != nil)
+            try assertTrue(StandardAppCatalog.tier1MatchScore(for: wechat, parsed: .parse("wc")) != nil)
+            try assertTrue(StandardAppCatalog.tier1MatchScore(for: chrome, parsed: .parse("chrome")) != nil)
+            try assertTrue(StandardAppCatalog.tier1MatchScore(for: chrome, parsed: .parse("gc")) != nil)
+            try assertTrue(StandardAppCatalog.tier1MatchScore(for: settings, parsed: .parse("settings")) != nil)
+            try assertTrue(StandardAppCatalog.tier1MatchScore(for: settings, parsed: .parse("Preferences")) != nil)
+            try assertTrue(StandardAppCatalog.tier1MatchScore(for: settings, parsed: .parse("系统设置")) != nil)
+
+            // 单词中间子串（非词边界）与无效缩写片段不得进入 Tier 1
+            try assertNil(StandardAppCatalog.tier1MatchScore(for: chrome, parsed: .parse("rom")))
+            try assertNil(StandardAppCatalog.tier1MatchScore(for: chrome, parsed: .parse("oc")))
+            try assertTrue(StandardAppCatalog.acronyms(for: ["A"]).isEmpty, "不应生成单字母缩写")
+            // 单字母 w 仅走 WeChat 主名前缀档（800+），双字母 wc 命中缩写精确档（650+）
+            let wScore = StandardAppCatalog.tier1MatchScore(for: wechat, parsed: .parse("w"))
+            let wcScore = StandardAppCatalog.tier1MatchScore(for: wechat, parsed: .parse("wc"))
+            try assertEqual(wScore, 800 + (40 - wechat.baseName.utf8.count))
+            try assertEqual(wcScore, 650 + (40 - wechat.baseName.utf8.count))
+            try assertTrue(!StandardAppCatalog.shouldPrioritizeApplications(parsed: .parse("chrome.py")))
+            try assertTrue(!StandardAppCatalog.shouldPrioritizeApplications(parsed: .parse("chrome ext:py")))
+            try assertTrue(!StandardAppCatalog.shouldPrioritizeApplications(parsed: .parse("chrome file:")))
+            try assertTrue(!StandardAppCatalog.shouldPrioritizeApplications(parsed: .parse("apps/chrome")))
+            try assertTrue(!StandardAppCatalog.shouldPrioritizeApplications(parsed: .parse(".chrome")))
+        }
+
+        runTest("快速搜索：强分层融合（Tier 0 置顶 > Tier 1 应用 > Tier 2 可见文件 > Tier 3 隐藏内容）") {
+            let home = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: home) }
+
+            let fm = FileManager.default
+            let appsDir = home.appendingPathComponent("Applications", isDirectory: true)
+            let docs = home.appendingPathComponent("Documents", isDirectory: true)
+            let codeChromeDir = home.appendingPathComponent("Projects/chrome", isDirectory: true)
+            let codexChromeDir = home.appendingPathComponent(".codex/plugins/cache/chrome", isDirectory: true)
+            let geminiAntiDir = home.appendingPathComponent(".gemini/antigravity", isDirectory: true)
+            let chromeApp = appsDir.appendingPathComponent("Google Chrome.app", isDirectory: true)
+            let antiApp = appsDir.appendingPathComponent("Antigravity.app", isDirectory: true)
+            let wechatApp = appsDir.appendingPathComponent("WeChat.app", isDirectory: true)
+            for dir in [docs, codeChromeDir, codexChromeDir, geminiAntiDir, chromeApp, antiApp, wechatApp] {
+                try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            }
+            let chromePy = docs.appendingPathComponent("chrome.py")
+            try Data("py".utf8).write(to: chromePy)
+
+            let standardApps = [
+                StandardAppEntry(path: chromeApp.path, fileName: chromeApp.lastPathComponent),
+                StandardAppEntry(path: antiApp.path, fileName: antiApp.lastPathComponent),
+                StandardAppEntry(path: wechatApp.path, fileName: wechatApp.lastPathComponent, localizedName: "微信"),
+            ]
+
+            guard let index = FileSearchIndex.build(
+                roots: [home.path],
+                home: home.path,
+                includeHiddenDirectories: true,
+                concurrency: 2
+            ) else {
+                throw TestFailure(message: "建索引失败")
+            }
+
+            // 1. 复现截图场景：搜 chrome -> Google Chrome.app 稳居第 1，其次可见目录/文件，最后隐藏目录子项
+            let chromeRes = QuickSearchEngine.search(
+                query: "chrome",
+                home: home.path,
+                favoriteDirectories: [],
+                standardApps: standardApps,
+                indexSearch: { q, limit in index.search(query: q, limit: limit) }
+            )
+            try assertEqual(chromeRes.items.first?.path, chromeApp.path, "搜 chrome 应由 Google Chrome.app 稳居第 1")
+            try assertTrue(chromeRes.items.first?.isApplication == true)
+            try assertTrue(chromeRes.items.first?.opensDirectlyOnPrimarySubmit == true)
+            if let pyIdx = chromeRes.items.firstIndex(where: { $0.path == chromePy.path }),
+               let dirIdx = chromeRes.items.firstIndex(where: { $0.path == codeChromeDir.path }),
+               let hiddenIdx = chromeRes.items.firstIndex(where: { $0.path == codexChromeDir.path }) {
+                try assertTrue(0 < dirIdx && dirIdx < hiddenIdx && pyIdx < hiddenIdx, "顺序应为 App > 可见 > 隐藏：\(chromeRes.items.map(\.path))")
+            } else {
+                throw TestFailure(message: "缺少预期 chrome 结果：\(chromeRes.items.map(\.path))")
+            }
+
+            // 2. 显式扩展名 chrome.py：不触发 App Tier 1，chrome.py 第 1
+            let pyRes = QuickSearchEngine.search(
+                query: "chrome.py",
+                home: home.path,
+                favoriteDirectories: [],
+                standardApps: standardApps,
+                indexSearch: { q, limit in index.search(query: q, limit: limit) }
+            )
+            try assertEqual(pyRes.items.first?.path, chromePy.path)
+
+            // 3. 搜 anti：Antigravity.app 第 1，~/.gemini/antigravity 在其后
+            let antiRes = QuickSearchEngine.search(
+                query: "anti",
+                home: home.path,
+                favoriteDirectories: [],
+                standardApps: standardApps,
+                indexSearch: { q, limit in index.search(query: q, limit: limit) }
+            )
+            try assertEqual(antiRes.items.first?.path, antiApp.path)
+
+            // 4. 搜 rom（中间子串）：Google Chrome.app 不进 Tier 1
+            let romRes = QuickSearchEngine.search(
+                query: "rom",
+                home: home.path,
+                favoriteDirectories: [],
+                standardApps: standardApps,
+                indexSearch: { _, _ in [] }
+            )
+            try assertTrue(romRes.items.isEmpty)
+
+            // 5. Tier 0 手动置顶：置顶 chrome.py 后搜 chrome 跃升到 App 之前；置顶 WeChat.app 搜中文「微信」也能命中 Tier 0
+            let pinnedChromeRes = QuickSearchEngine.search(
+                query: "chrome",
+                home: home.path,
+                favoriteDirectories: [],
+                pinnedPaths: [chromePy.path, wechatApp.path],
+                standardApps: standardApps,
+                indexSearch: { q, limit in index.search(query: q, limit: limit) }
+            )
+            try assertEqual(pinnedChromeRes.items.prefix(2).map(\.path), [chromePy.path, chromeApp.path])
+            try assertEqual(pinnedChromeRes.items.prefix(2).map(\.isPinned), [true, false])
+
+            let pinnedWeChatZh = QuickSearchEngine.search(
+                query: "微信",
+                home: home.path,
+                favoriteDirectories: [],
+                pinnedPaths: [wechatApp.path],
+                standardApps: standardApps,
+                indexSearch: { _, _ in [] }
+            )
+            try assertEqual(pinnedWeChatZh.items.first?.path, wechatApp.path)
+            try assertEqual(pinnedWeChatZh.items.first?.isPinned, true)
+            try assertEqual(pinnedWeChatZh.items.first?.localizedDisplayName, "微信")
+
+            // 6. 空输入置顶排在常用目录前并去重
+            let emptyRes = QuickSearchEngine.search(
+                query: "",
+                home: home.path,
+                favoriteDirectories: [docs.path, appsDir.path],
+                pinnedPaths: [wechatApp.path, docs.path, home.appendingPathComponent("missing.txt").path],
+                standardApps: standardApps,
+                indexSearch: { _, _ in [] }
+            )
+            try assertEqual(emptyRes.items.map(\.path), [wechatApp.path, docs.path, appsDir.path])
+            try assertEqual(emptyRes.items.map(\.isPinned), [true, true, false])
+            try assertEqual(emptyRes.items.first?.localizedDisplayName, "微信")
+        }
+
+        runTest("快速搜索：SharedConfig 置顶持久化、去重与上限截断") {
+            let tempDir = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: tempDir) }
+            let plistURL = tempDir.appendingPathComponent("settings.plist")
+            let config = SharedConfig(fileURL: plistURL)
+
+            try assertTrue(config.quickSearchPinnedPaths.isEmpty)
+            try assertTrue(!config.toggleQuickSearchPinnedPath("relative/path.txt"))
+            try assertTrue(config.toggleQuickSearchPinnedPath("/tmp/alpha/"))
+            try assertTrue(config.toggleQuickSearchPinnedPath("/tmp/beta.txt"))
+            try assertEqual(config.quickSearchPinnedPaths, ["/tmp/beta.txt", "/tmp/alpha"])
+            try assertTrue(config.isQuickSearchPinnedPath("/tmp/alpha"))
+
+            let reloaded = SharedConfig(fileURL: plistURL)
+            try assertEqual(reloaded.quickSearchPinnedPaths, ["/tmp/beta.txt", "/tmp/alpha"])
+            try assertTrue(!reloaded.toggleQuickSearchPinnedPath("/tmp/alpha/"))
+            try assertEqual(reloaded.quickSearchPinnedPaths, ["/tmp/beta.txt"])
+
+            reloaded.quickSearchPinnedPaths = (0..<65).map { "/tmp/p-\($0).txt" } + ["/tmp/p-0.txt"]
+            try assertEqual(reloaded.quickSearchPinnedPaths.count, SharedConfig.maxQuickSearchPinnedPaths)
+            try assertEqual(reloaded.quickSearchPinnedPaths.first, "/tmp/p-0.txt")
+        }
+
+        runTest("快速搜索：零字典中文拼音、首字母、多音字、防噪音排序与汉字高亮") {
+            // 1. 基础匹配能力与拒绝边界
+            try assertEqual(PinyinMatcher.match(text: "周报.docx", token: "zhoubao")?.kind, .fullExact)
+            try assertEqual(PinyinMatcher.match(text: "周报.docx", token: "zb")?.kind, .initialsExact)
+            try assertEqual(PinyinMatcher.match(text: "周报.docx", token: "zhoub")?.kind, .initialsExact)
+            try assertEqual(PinyinMatcher.match(text: "周报.docx", token: "zbao")?.kind, .initialsExact)
+            try assertEqual(PinyinMatcher.match(text: "2026周报.docx", token: "2026zb")?.kind, .initialsExact)
+            try assertEqual(PinyinMatcher.match(text: "2026周报.docx", token: "zb")?.kind, .boundary)
+            try assertEqual(PinyinMatcher.match(text: "周报2026.docx", token: "zhou")?.kind, .prefixFull)
+            try assertEqual(PinyinMatcher.match(text: "周报2026.docx", token: "zb")?.kind, .prefixInitials)
+
+            // 多音字与 ü->v 别名
+            try assertEqual(PinyinMatcher.match(text: "重庆出差.pdf", token: "chongqing")?.kind, .prefixFull)
+            try assertEqual(PinyinMatcher.match(text: "重要通知.pdf", token: "zhongyao")?.kind, .prefixFull)
+            try assertEqual(PinyinMatcher.match(text: "银行流水.xlsx", token: "yinhang")?.kind, .prefixFull)
+            try assertEqual(PinyinMatcher.match(text: "行走路线.md", token: "xingzou")?.kind, .prefixFull)
+            try assertEqual(PinyinMatcher.match(text: "旅游攻略.md", token: "lvyou")?.kind, .prefixFull)
+            try assertEqual(PinyinMatcher.match(text: "绿色图标.png", token: "luse")?.kind, .prefixFull)
+
+            // 单字母、纯数字、带点扩展名和纯英文文本不触发拼音
+            try assertNil(PinyinMatcher.match(text: "周报.docx", token: "z"))
+            try assertNil(PinyinMatcher.match(text: "2026周报.docx", token: "2026"))
+            try assertNil(PinyinMatcher.match(text: "周报.docx", token: "zb.d"))
+            try assertNil(PinyinMatcher.match(text: "weekly-report.docx", token: "wr"))
+
+            // 2. 汉字高亮区间
+            let zbName = "2026周报.docx"
+            let zbRanges = QuickSearchEngine.highlightRanges(in: zbName, forQuery: "zb")
+            try assertEqual(zbRanges.map { String(zbName[$0]) }, ["周报"])
+            let wxName = "微信"
+            let wxRanges = QuickSearchEngine.highlightRanges(in: wxName, forQuery: "wx")
+            try assertEqual(wxRanges.map { String(wxName[$0]) }, ["微信"])
+
+            // 3. 应用 Tier 1 中文拼音/首字母直达
+            let wechat = StandardAppEntry(path: "/Applications/WeChat.app", fileName: "WeChat.app", localizedName: "微信")
+            let notes = StandardAppEntry(path: "/System/Applications/Notes.app", fileName: "Notes.app", localizedName: "备忘录")
+            let calc = StandardAppEntry(path: "/System/Applications/Calculator.app", fileName: "Calculator.app", localizedName: "计算器")
+            let settings = StandardAppEntry(path: "/System/Applications/System Settings.app", fileName: "System Settings.app", localizedName: "系统设置")
+            try assertTrue(StandardAppCatalog.tier1MatchScore(for: wechat, parsed: .parse("wx")) != nil)
+            try assertTrue(StandardAppCatalog.tier1MatchScore(for: wechat, parsed: .parse("weixin")) != nil)
+            try assertTrue(StandardAppCatalog.tier1MatchScore(for: notes, parsed: .parse("bwl")) != nil)
+            try assertTrue(StandardAppCatalog.tier1MatchScore(for: notes, parsed: .parse("beiwanglu")) != nil)
+            try assertTrue(StandardAppCatalog.tier1MatchScore(for: calc, parsed: .parse("jsq")) != nil)
+            try assertTrue(StandardAppCatalog.tier1MatchScore(for: settings, parsed: .parse("xtsz")) != nil)
+
+            // 4. 文件索引拼音检索、跨中文目录多词匹配、防噪音排序与置顶 Tier 0
+            let home = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: home) }
+            let fm = FileManager.default
+            let projectDir = home.appendingPathComponent("项目", isDirectory: true)
+            let docsDir = home.appendingPathComponent("Documents", isDirectory: true)
+            try fm.createDirectory(at: projectDir, withIntermediateDirectories: true)
+            try fm.createDirectory(at: docsDir, withIntermediateDirectories: true)
+
+            let weeklyReport = projectDir.appendingPathComponent("周报.docx")
+            let jsPrefix = docsDir.appendingPathComponent("json-config.txt")
+            let jsBoundary = docsDir.appendingPathComponent("app-js.txt")
+            let techZh = docsDir.appendingPathComponent("技术.pdf")
+            for file in [weeklyReport, jsPrefix, jsBoundary, techZh] {
+                try Data("x".utf8).write(to: file)
+            }
+
+            guard let index = FileSearchIndex.build(roots: [home.path], home: home.path, concurrency: 2) else {
+                throw TestFailure(message: "建索引失败")
+            }
+
+            try assertEqual(index.search(query: "zb").first?.path, weeklyReport.path)
+            try assertEqual(index.search(query: "zhoubao").first?.path, weeklyReport.path)
+            try assertEqual(index.search(query: "xiangmu zb").map(\.path), [weeklyReport.path])
+
+            // 防噪音：搜 js 时，英文前缀/词边界必须排在 2 字母中文首字母「技术.pdf」之前
+            let jsResults = index.search(query: "js", limit: 10)
+            let jsPaths = jsResults.map(\.path)
+            guard let preIdx = jsPaths.firstIndex(of: jsPrefix.path),
+                  let bndIdx = jsPaths.firstIndex(of: jsBoundary.path),
+                  let zhIdx = jsPaths.firstIndex(of: techZh.path) else {
+                throw TestFailure(message: "缺少预期 js 对比项：\(jsPaths)")
+            }
+            try assertTrue(preIdx < zhIdx && bndIdx < zhIdx, "英文前缀与词边界应高于 2 字母中文首字母：\(jsPaths)")
+
+            // 置顶中文文件通过拼音/首字母命中 Tier 0
+            let pinnedPinyin = QuickSearchEngine.search(
+                query: "zb",
+                home: home.path,
+                favoriteDirectories: [],
+                pinnedPaths: [weeklyReport.path],
+                standardApps: [wechat, notes, calc, settings],
+                indexSearch: { _, _ in [] }
+            )
+            try assertEqual(pinnedPinyin.items.first?.path, weeklyReport.path)
+            try assertEqual(pinnedPinyin.items.first?.isPinned, true)
+        }
     }
 }

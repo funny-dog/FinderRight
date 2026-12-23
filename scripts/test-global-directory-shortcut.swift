@@ -1877,7 +1877,113 @@ struct GlobalDirectoryShortcutTests {
                          "原生拖拽反馈应包含 .label 文件名称图像组件")
         }
 
-        // 4. 第三轮 P0 索引一致性与并发回归测试（全部基于确定性信号量与真实临时目录）
+        // 4. 强分层（置顶 > 应用 > 可见文件 > 隐藏内容）、中文应用名/缩写、.app 回车直启与置顶交互检查
+        let tierRoot = FileManager.default.temporaryDirectory.appendingPathComponent("fr-tier-test-\(UUID().uuidString)", isDirectory: true)
+        let tierApps = tierRoot.appendingPathComponent("Applications", isDirectory: true)
+        let tierDocs = tierRoot.appendingPathComponent("Documents", isDirectory: true)
+        let tierCodex = tierRoot.appendingPathComponent(".codex/cache/chrome", isDirectory: true)
+        let tierChromeApp = tierApps.appendingPathComponent("Google Chrome.app", isDirectory: true)
+        let tierWeChatApp = tierApps.appendingPathComponent("WeChat.app", isDirectory: true)
+        let tierWeChatZh = tierWeChatApp.appendingPathComponent("Contents/Resources/zh-Hans.lproj", isDirectory: true)
+        for dir in [tierDocs, tierCodex, tierChromeApp, tierWeChatZh] {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        let tierChromePy = tierDocs.appendingPathComponent("chrome.py")
+        let tierWeeklyZh = tierDocs.appendingPathComponent("2026周报.docx")
+        try Data("py".utf8).write(to: tierChromePy)
+        try Data("weekly".utf8).write(to: tierWeeklyZh)
+        try Data("\"CFBundleDisplayName\" = \"微信\";\n".utf8).write(to: tierWeChatZh.appendingPathComponent("InfoPlist.strings"))
+        defer { try? FileManager.default.removeItem(at: tierRoot) }
+
+        let tierConfig = SharedConfig(fileURL: tierRoot.appendingPathComponent("settings.plist"))
+        tierConfig.fileSearchIndexEnabled = true
+        tierConfig.fileSearchIncludeHiddenDirs = true
+        let tierIndexService = FileSearchIndexService(
+            config: tierConfig,
+            snapshotURL: tierRoot.appendingPathComponent("tier-index.bin"),
+            homePath: tierRoot.path,
+            roots: [tierRoot.path],
+            eventDebounceInterval: 0.05,
+            eventStreamStarter: { _ in true }
+        )
+        tierIndexService.start()
+        waitUntil(timeout: 5) {
+            if case .ready = tierIndexService.state { return true }
+            return false
+        }
+        tierIndexService.refreshStandardAppsSyncForTesting()
+        defer { tierIndexService.prepareForTermination() }
+
+        let tierCtrl = QuickSearchController(
+            initialPath: "chrome",
+            indexService: tierIndexService,
+            config: tierConfig
+        )
+        defer { tierCtrl.close(restoreFocus: false) }
+        var tierActions: [(String, Bool)] = []
+        tierCtrl.actionInterceptorForTesting = { item, openDirectly in
+            tierActions.append((item.path, openDirectly))
+        }
+        waitUntil(timeout: 5) { tierCtrl.searchItemsForTesting.first?.path == tierChromeApp.path }
+        tierCtrl.submitCurrentLayerForTesting(isCommand: false)
+        tierCtrl.submitCurrentLayerForTesting(isCommand: true)
+        waitUntil(timeout: 5) { tierActions.count == 2 }
+        precondition(tierActions[0].1 == true, ".app 回车应直接打开应用")
+        precondition(tierActions[1].1 == false, ".app ⌘↩ 应在访达中显示")
+
+        // 显式扩展名 chrome.py 不触发 App Tier 1，且回车保持访达显示
+        tierActions.removeAll()
+        tierCtrl.updateQueryForTesting("chrome.py", immediate: true)
+        waitUntil(timeout: 5) { tierCtrl.searchItemsForTesting.first?.path == tierChromePy.path }
+        tierCtrl.submitCurrentLayerForTesting(isCommand: false)
+        tierCtrl.submitCurrentLayerForTesting(isCommand: true)
+        waitUntil(timeout: 5) { tierActions.count == 2 }
+        precondition(tierActions[0].1 == false && tierActions[1].1 == true, "普通文件主/副提交行为应保持不变")
+
+        // 中文名与首字母缩写直达（含中文应用拼音与中文文档拼音）
+        tierCtrl.updateQueryForTesting("微信", immediate: true)
+        waitUntil(timeout: 5) {
+            tierCtrl.searchItemsForTesting.first?.path == tierWeChatApp.path
+                && tierCtrl.searchItemsForTesting.first?.localizedDisplayName == "微信"
+        }
+        tierCtrl.updateQueryForTesting("wx", immediate: true)
+        waitUntil(timeout: 5) { tierCtrl.searchItemsForTesting.first?.path == tierWeChatApp.path }
+        tierCtrl.updateQueryForTesting("weixin", immediate: true)
+        waitUntil(timeout: 5) { tierCtrl.searchItemsForTesting.first?.path == tierWeChatApp.path }
+        tierCtrl.updateQueryForTesting("zb", immediate: true)
+        waitUntil(timeout: 5) { tierCtrl.searchItemsForTesting.first?.path == tierWeeklyZh.path }
+        tierCtrl.updateQueryForTesting("zhoubao", immediate: true)
+        waitUntil(timeout: 5) { tierCtrl.searchItemsForTesting.first?.path == tierWeeklyZh.path }
+        tierCtrl.updateQueryForTesting("gc", immediate: true)
+        waitUntil(timeout: 5) { tierCtrl.searchItemsForTesting.first?.path == tierChromeApp.path }
+
+        // 置顶 chrome.py -> 搜 chrome 时跃升至 Tier 0（Google Chrome.app 之前）-> 空输入也置顶 -> 取消置顶后恢复
+        tierCtrl.updateQueryForTesting("chrome.py", immediate: true)
+        waitUntil(timeout: 5) { tierCtrl.searchItemsForTesting.first?.path == tierChromePy.path }
+        tierCtrl.togglePinSelectedItemForTesting()
+        waitUntil(timeout: 5) { tierConfig.isQuickSearchPinnedPath(tierChromePy.path) }
+        precondition(tierCtrl.statusForTesting?.message.contains("已置顶") == true)
+
+        tierCtrl.updateQueryForTesting("chrome", immediate: true)
+        waitUntil(timeout: 5) {
+            tierCtrl.searchItemsForTesting.count >= 2
+                && tierCtrl.searchItemsForTesting[0].path == tierChromePy.path
+                && tierCtrl.searchItemsForTesting[0].isPinned
+                && tierCtrl.searchItemsForTesting[1].path == tierChromeApp.path
+        }
+
+        tierCtrl.updateQueryForTesting("", immediate: true)
+        waitUntil(timeout: 5) { tierCtrl.searchItemsForTesting.first?.path == tierChromePy.path }
+
+        tierCtrl.togglePinnedItemForTesting(tierCtrl.searchItemsForTesting[0])
+        waitUntil(timeout: 5) { !tierConfig.isQuickSearchPinnedPath(tierChromePy.path) }
+        precondition(tierCtrl.statusForTesting?.message.contains("已取消置顶") == true)
+
+        tierCtrl.updateQueryForTesting("chrome", immediate: true)
+        waitUntil(timeout: 5) { tierCtrl.searchItemsForTesting.first?.path == tierChromeApp.path }
+        print("✓ 快速搜索强分层、中文应用名/缩写、.app 回车直启与手动置顶集成检查通过")
+
+        // 5. 第三轮 P0 索引一致性与并发回归测试（全部基于确定性信号量与真实临时目录）
         try testRound3IndexConsistencyAndConcurrency()
         try testIndexQueueOrderingAndShutdown()
 
@@ -2359,9 +2465,13 @@ struct GlobalDirectoryShortcutTests {
             // 恢复后注入新文件事件，验证实时监听真实生效
             let afterRecoverFile = home.appendingPathComponent("after-bug4-recover.txt")
             try Data("ok".utf8).write(to: afterRecoverFile)
+            let revBeforeBug4Event = service.indexRevision
             let eventId1 = (service.currentLastEventId == UInt64(kFSEventStreamEventIdSinceNow) ? 5000 : service.currentLastEventId) + 5
             service.enqueueFSEventsForTesting(paths: [home.path], flags: [0], ids: [FSEventStreamEventId(eventId1)])
-            waitUntil(timeout: 5) { service.search(query: "after-bug4-recover").map(\.path) == [afterRecoverFile.path] }
+            waitUntil(timeout: 5) {
+                service.search(query: "after-bug4-recover").map(\.path) == [afterRecoverFile.path]
+                    && service.indexRevision > revBeforeBug4Event
+            }
 
             // 4B. 有效范围与监听均完全健康时，重复刷新不得重启监听或无意义递增 indexRevision
             let callsBeforeHealthyRefresh = { () -> Int in

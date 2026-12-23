@@ -23,6 +23,7 @@ final class QuickSearchPanel: NSPanel {
     var onCommandEnter: (() -> Void)?
     var onCommandCopy: (() -> Void)?
     var onCommandActions: (() -> Void)?
+    var onCommandTogglePinItem: (() -> Void)?
     var onCloseWindow: (() -> Void)?
     var onMoveUp: (() -> Void)?
     var onMoveDown: (() -> Void)?
@@ -89,7 +90,12 @@ final class QuickSearchPanel: NSPanel {
             onCommandActions?()
             return true
         }
-        // ⌘↩：搜索层直接打开选中文件或目录（动作层不穿透执行）
+        // ⌘D：在搜索层置顶或取消置顶当前选中项
+        if mods == .command && (event.keyCode == 2 || lowerChar == "d") {
+            onCommandTogglePinItem?()
+            return true
+        }
+        // ⌘↩：搜索层执行副动作（普通文件直接打开，应用包在访达中显示；动作层不穿透执行）
         if (event.keyCode == 36 || event.keyCode == 76) && mods == .command {
             onCommandEnter?()
             return true
@@ -184,6 +190,7 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
     private let actionExecutor: QuickSearchActionExecutor
     private let searchQueue = DispatchQueue(label: "com.finderright.app.quickSearch.query", qos: .userInteractive)
     private var cachedFavorites: [String] = []
+    private var cachedPinnedPaths: [String] = []
 
     /// 本次呼出对应的访达上下文与轮次（与 ⌘K 结果锁定彼此独立）
     private var finderContext: QuickSearchActionContext
@@ -196,10 +203,13 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
     private var lastSubmittedActionId: String?
 
     private enum PendingSubmitAction {
+        case primarySubmit
+        case secondarySubmit
         case reveal
         case open
         case copyPath
         case openActions
+        case togglePinItem
     }
 
     private let generationLock = NSLock()
@@ -315,6 +325,9 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
         panel.onCommandActions = { [weak self] in
             self?.openActionsForCurrentSelection()
         }
+        panel.onCommandTogglePinItem = { [weak self] in
+            self?.togglePinForCurrentSelection()
+        }
         panel.onCloseWindow = { [weak self] in
             self?.close(restoreFocus: true)
         }
@@ -369,6 +382,9 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
             },
             onCopyPath: { [weak self] item in
                 self?.copyPath(item)
+            },
+            onTogglePinItem: { [weak self] item in
+                self?.togglePinnedItem(item)
             },
             onOpenActionsForItem: { [weak self] item in
                 self?.enterActions(for: item)
@@ -671,6 +687,7 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
     private func refreshFavoritesCache() {
         config.reload()
         cachedFavorites = config.orderedFavoriteDirectories
+        cachedPinnedPaths = config.quickSearchPinnedPaths
     }
 
     private func positionCenteredUpperHalf() {
@@ -814,6 +831,7 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
         panel.onCommandEnter = nil
         panel.onCommandCopy = nil
         panel.onCommandActions = nil
+        panel.onCommandTogglePinItem = nil
         panel.onCloseWindow = nil
         panel.onMoveUp = nil
         panel.onMoveDown = nil
@@ -892,7 +910,7 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
     private func handleSubmit(isCommand: Bool) {
         switch viewModel.layer {
         case .search:
-            submitCurrentSelection(openDirectly: isCommand)
+            dispatchSearchSelectionAction(isCommand ? .secondarySubmit : .primarySubmit)
         case .actions:
             // 动作层按 ↩ 或 ⌘↩ 绝不穿透执行底层搜索结果
             guard !viewModel.isExecutingAction, !viewModel.activeContext.isResolving,
@@ -907,7 +925,7 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
 
     private func handleCommandEnter() {
         guard viewModel.layer == .search else { return }
-        submitCurrentSelection(openDirectly: true)
+        dispatchSearchSelectionAction(.secondarySubmit)
     }
 
     private func handleCommandCopy() {
@@ -1407,6 +1425,25 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
         dispatchSearchSelectionAction(.openActions)
     }
 
+    func togglePinForCurrentSelection() {
+        guard viewModel.layer == .search else { return }
+        dispatchSearchSelectionAction(.togglePinItem)
+    }
+
+    func togglePinnedItem(_ item: QuickSearchResultItem) {
+        let nowPinned = config.toggleQuickSearchPinnedPath(item.path)
+        cachedPinnedPaths = config.quickSearchPinnedPaths
+        let formatKey = nowPinned ? "已置顶「%@」" : "已取消置顶「%@」"
+        viewModel.statusBanner = QuickSearchStatus(
+            kind: .info,
+            message: String(format: NSLocalizedString(formatKey, comment: ""), item.localizedDisplayName ?? item.name)
+        )
+        viewModel.errorMessage = nil
+        viewModel.selectedId = item.id
+        runSearch(for: viewModel.query, immediate: true)
+        updatePanelHeight(anchorTop: true)
+    }
+
     func enterActions(for item: QuickSearchResultItem) {
         // 保存原搜索状态（右键非高亮行时保留原本高亮的 selectedId，动作层绑定被点行）
         captureSavedSearchState(query: viewModel.query)
@@ -1710,13 +1747,18 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
     func simulateDragEndedForTesting(operation: NSDragOperation, droppedOutside: Bool) {
         handleDragEnded(operation: operation, droppedOutside: droppedOutside)
     }
+    func togglePinSelectedItemForTesting() { togglePinForCurrentSelection() }
+    func togglePinnedItemForTesting(_ item: QuickSearchResultItem) { togglePinnedItem(item) }
 
     private func executePendingSubmitAction(_ action: PendingSubmitAction, on item: QuickSearchResultItem) {
         switch action {
+        case .primarySubmit: performAction(on: item, openDirectly: item.opensDirectlyOnPrimarySubmit)
+        case .secondarySubmit: performAction(on: item, openDirectly: !item.opensDirectlyOnPrimarySubmit)
         case .reveal: performAction(on: item, openDirectly: false)
         case .open: performAction(on: item, openDirectly: true)
         case .copyPath: copyPath(item)
         case .openActions: enterActions(for: item)
+        case .togglePinItem: togglePinnedItem(item)
         }
     }
 
@@ -1763,6 +1805,7 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
         generationLock.unlock()
 
         let favorites = cachedFavorites
+        let pinnedPaths = cachedPinnedPaths
         let home = homePath
         let service = indexService
         let mode = QuickSearchEngine.mode(for: rawQuery)
@@ -1776,10 +1819,13 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
             self.generationLock.unlock()
             guard !self.isQueryCancelled(gen) else { return }
             var usedIndexRevision = service.currentCommittedRevision
+            let standardApps = service.standardApps
             let result = QuickSearchEngine.search(
                 query: rawQuery,
                 home: home,
                 favoriteDirectories: favorites,
+                pinnedPaths: pinnedPaths,
+                standardApps: standardApps,
                 indexSearch: { q, limit in
                     let (matches, rev) = service.searchWithRevision(query: q, limit: limit, isCancelled: { [weak self] in
                         self?.isQueryCancelled(gen) ?? true
@@ -1793,6 +1839,7 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
             let hasConfigured = result.mode == .favorites
                 ? QuickSearchEngine.hasExistingFavoriteDirectories(favorites)
                 : nil
+            let hasPinned = result.mode == .favorites && result.items.contains(where: \.isPinned)
             DispatchQueue.main.async { [weak self] in
                 guard let self, !self.isClosing, !self.isQueryCancelled(gen),
                       self.viewModel.layer == .search else { return }
@@ -1802,6 +1849,9 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
                 }
                 if let hasConfigured, self.viewModel.hasConfiguredFavorites != hasConfigured {
                     self.viewModel.hasConfiguredFavorites = hasConfigured
+                }
+                if self.viewModel.hasPinnedItems != hasPinned {
+                    self.viewModel.hasPinnedItems = hasPinned
                 }
                 self.viewModel.mode = result.mode
                 self.viewModel.items = result.items

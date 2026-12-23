@@ -10,6 +10,7 @@ public enum QuickSearchMode: Equatable {
 
 public struct QuickSearchResultItem: Identifiable, Equatable {
     public enum Kind: Equatable {
+        case pinned
         case favorite
         case exactPath
         case pathCompletion
@@ -24,6 +25,16 @@ public struct QuickSearchResultItem: Identifiable, Equatable {
     public let isPackage: Bool
     public let kind: Kind
     public let mtime: UInt32
+    public let isPinned: Bool
+    public let localizedDisplayName: String?
+
+    public var isApplication: Bool {
+        isPackage && FileSearchIndexPolicy.isApplicationName(name)
+    }
+
+    public var opensDirectlyOnPrimarySubmit: Bool {
+        isApplication
+    }
 
     public init(
         path: String,
@@ -32,7 +43,9 @@ public struct QuickSearchResultItem: Identifiable, Equatable {
         isDirectory: Bool,
         isPackage: Bool = false,
         kind: Kind,
-        mtime: UInt32 = 0
+        mtime: UInt32 = 0,
+        isPinned: Bool = false,
+        localizedDisplayName: String? = nil
     ) {
         self.id = path
         self.path = path
@@ -42,6 +55,8 @@ public struct QuickSearchResultItem: Identifiable, Equatable {
         self.isPackage = isPackage
         self.kind = kind
         self.mtime = mtime
+        self.isPinned = isPinned
+        self.localizedDisplayName = localizedDisplayName
     }
 }
 
@@ -62,38 +77,268 @@ public enum QuickSearchEngine {
         return .files
     }
 
-    /// 统一搜索入口：空输入列常用目录，路径输入做精确解析+目录补全，关键词输入查本地文件索引。
+    /// 统一搜索入口：强分层融合（Tier 0 置顶命中 > Tier 1 标准应用 > Tier 2 普通可见文件 > Tier 3 隐藏文件及隐藏目录内部子项）。
     public static func search(
         query rawInput: String,
         home: String,
         favoriteDirectories: [String],
+        pinnedPaths: [String] = [],
+        standardApps: [StandardAppEntry] = [],
         indexSearch: (_ query: String, _ limit: Int) -> [FileSearchMatch],
         limit: Int = 60
     ) -> (mode: QuickSearchMode, items: [QuickSearchResultItem]) {
         let normalizedHome = FileSearchIndexPolicy.normalizePath(home)
+        let normalizedPinned = normalizedUniquePaths(pinnedPaths)
+        let pinnedSet = Set(normalizedPinned)
+        var appByPath: [String: StandardAppEntry] = [:]
+        appByPath.reserveCapacity(standardApps.count)
+        for app in standardApps {
+            appByPath[FileSearchIndexPolicy.normalizePath(app.path)] = app
+        }
         let currentMode = mode(for: rawInput)
 
         switch currentMode {
         case .favorites:
-            return (.favorites, favoriteItems(favoriteDirectories: favoriteDirectories, home: normalizedHome, limit: limit))
+            let pinned = pinnedItems(
+                pinnedPaths: normalizedPinned,
+                home: normalizedHome,
+                appByPath: appByPath,
+                limit: limit
+            )
+            let pinnedUsed = Set(pinned.map(\.path))
+            let remaining = max(0, limit - pinned.count)
+            let favorites = remaining > 0
+                ? favoriteItems(favoriteDirectories: favoriteDirectories, home: normalizedHome, limit: limit)
+                    .filter { !pinnedUsed.contains($0.path) }
+                    .prefix(remaining)
+                : [][...]
+            return (.favorites, pinned + Array(favorites))
+
         case .path:
-            return (.path, pathItems(for: rawInput, home: normalizedHome, limit: limit))
+            let items = pathItems(for: rawInput, home: normalizedHome, limit: limit).map { item in
+                let isPinned = pinnedSet.contains(item.path)
+                let localized = appByPath[item.path]?.localizedName
+                guard isPinned || localized != nil else { return item }
+                return QuickSearchResultItem(
+                    path: item.path,
+                    name: item.name,
+                    displayParentPath: item.displayParentPath,
+                    isDirectory: item.isDirectory,
+                    isPackage: item.isPackage,
+                    kind: item.kind,
+                    mtime: item.mtime,
+                    isPinned: isPinned,
+                    localizedDisplayName: localized
+                )
+            }
+            return (.path, items)
+
         case .files:
             let trimmed = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
+            let parsed = ParsedFileQuery.parse(trimmed)
+            let prioritizeApps = StandardAppCatalog.shouldPrioritizeApplications(parsed: parsed)
+            let pinyinSnapshot: [UInt32: [String]]? = parsed.nameTokens.contains(where: { PinyinMatcher.isEligibleToken($0) })
+                ? PinyinMatcher.sharedSnapshot()
+                : nil
+
+            // Tier 0：手动置顶命中项（置顶 .app 同时支持本地化名/别名/缩写/拼音命中）
+            let tier0Pinned = matchingPinnedItems(
+                pinnedPaths: normalizedPinned,
+                home: normalizedHome,
+                parsedQuery: parsed,
+                appByPath: appByPath,
+                prioritizeApps: prioritizeApps,
+                pinyinSnapshot: pinyinSnapshot,
+                limit: limit
+            )
+            var emittedPaths = Set(tier0Pinned.map(\.path))
+
+            // Tier 1：标准应用目录 .app 强命中
+            var tier1Apps: [QuickSearchResultItem] = []
+            if prioritizeApps && !standardApps.isEmpty && emittedPaths.count < limit {
+                var scoredApps: [(score: Int, entry: StandardAppEntry)] = []
+                for app in standardApps {
+                    let normPath = FileSearchIndexPolicy.normalizePath(app.path)
+                    guard !emittedPaths.contains(normPath),
+                          let score = StandardAppCatalog.tier1MatchScore(
+                              for: app,
+                              parsed: parsed,
+                              pinyinSnapshot: pinyinSnapshot
+                          ) else { continue }
+                    scoredApps.append((score, app))
+                }
+                scoredApps.sort { lhs, rhs in
+                    if lhs.score != rhs.score { return lhs.score > rhs.score }
+                    let lLen = lhs.entry.baseName.utf8.count
+                    let rLen = rhs.entry.baseName.utf8.count
+                    if lLen != rLen { return lLen < rLen }
+                    let cmp = lhs.entry.baseName.localizedStandardCompare(rhs.entry.baseName)
+                    if cmp != .orderedSame { return cmp == .orderedAscending }
+                    return lhs.entry.path < rhs.entry.path
+                }
+                let remaining = limit - emittedPaths.count
+                for pair in scoredApps.prefix(remaining) {
+                    let app = pair.entry
+                    let parent = app.path == "/"
+                        ? "/"
+                        : abbreviatePath(URL(fileURLWithPath: app.path, isDirectory: true).deletingLastPathComponent().path, home: normalizedHome)
+                    tier1Apps.append(QuickSearchResultItem(
+                        path: app.path,
+                        name: app.fileName,
+                        displayParentPath: parent,
+                        isDirectory: true,
+                        isPackage: true,
+                        kind: .indexedMatch,
+                        mtime: app.mtime,
+                        isPinned: false,
+                        localizedDisplayName: app.localizedName
+                    ))
+                    emittedPaths.insert(app.path)
+                }
+            }
+
+            // Tier 2 + Tier 3：常规索引结果（可见文件严格先于隐藏文件及隐藏目录内部子项）
             let matches = indexSearch(trimmed, limit)
-            let items = matches.map { m in
-                QuickSearchResultItem(
+            var regularItems: [QuickSearchResultItem] = []
+            regularItems.reserveCapacity(min(matches.count, max(0, limit - emittedPaths.count)))
+            for m in matches {
+                if emittedPaths.count + regularItems.count >= limit { break }
+                let normalizedPath = FileSearchIndexPolicy.normalizePath(m.path)
+                guard !emittedPaths.contains(normalizedPath) else { continue }
+                emittedPaths.insert(normalizedPath)
+                regularItems.append(QuickSearchResultItem(
                     path: m.path,
                     name: m.name,
                     displayParentPath: abbreviatePath(m.parentPath, home: normalizedHome),
                     isDirectory: m.isDirectory,
                     isPackage: m.isPackage,
                     kind: .indexedMatch,
-                    mtime: m.mtime
-                )
+                    mtime: m.mtime,
+                    isPinned: false,
+                    localizedDisplayName: appByPath[normalizedPath]?.localizedName
+                ))
             }
-            return (.files, items)
+
+            return (.files, Array((tier0Pinned + tier1Apps + regularItems).prefix(limit)))
         }
+    }
+
+    // MARK: - 手动置顶项
+
+    public static func pinnedItems(
+        pinnedPaths: [String],
+        home: String,
+        appByPath: [String: StandardAppEntry] = [:],
+        limit: Int = 50
+    ) -> [QuickSearchResultItem] {
+        guard limit > 0 else { return [] }
+        let normalizedHome = FileSearchIndexPolicy.normalizePath(home)
+        var items: [QuickSearchResultItem] = []
+        let fm = FileManager.default
+        for path in normalizedUniquePaths(pinnedPaths) {
+            if items.count >= limit { break }
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: path, isDirectory: &isDir) else { continue }
+            let url = URL(fileURLWithPath: path, isDirectory: isDir.boolValue)
+            let name = path == "/" ? "/" : url.lastPathComponent
+            let parent = path == "/" ? "/" : abbreviatePath(url.deletingLastPathComponent().path, home: normalizedHome)
+            let mtime = FileSearchIndexPolicy.fileModTime(atPath: path)
+            items.append(QuickSearchResultItem(
+                path: path,
+                name: name,
+                displayParentPath: parent,
+                isDirectory: isDir.boolValue,
+                isPackage: isDir.boolValue && FileSearchIndexPolicy.isPackageName(name),
+                kind: .pinned,
+                mtime: mtime,
+                isPinned: true,
+                localizedDisplayName: appByPath[path]?.localizedName
+            ))
+        }
+        return items
+    }
+
+    private static func matchingPinnedItems(
+        pinnedPaths: [String],
+        home: String,
+        parsedQuery: ParsedFileQuery,
+        appByPath: [String: StandardAppEntry],
+        prioritizeApps: Bool,
+        pinyinSnapshot: [UInt32: [String]]?,
+        limit: Int
+    ) -> [QuickSearchResultItem] {
+        guard !pinnedPaths.isEmpty, !parsedQuery.isEmpty, limit > 0 else { return [] }
+        let now = Date()
+        let fm = FileManager.default
+        var scored: [(score: Int, order: Int, item: QuickSearchResultItem)] = []
+        for (order, path) in pinnedPaths.enumerated() {
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: path, isDirectory: &isDir) else { continue }
+            let url = URL(fileURLWithPath: path, isDirectory: isDir.boolValue)
+            let name = path == "/" ? "/" : url.lastPathComponent
+            let isDirectory = isDir.boolValue
+            let isPackage = isDirectory && FileSearchIndexPolicy.isPackageName(name)
+            let isHidden = name.hasPrefix(".")
+            let mtime = FileSearchIndexPolicy.fileModTime(atPath: path)
+
+            let fileScore = FileSearchIndex.matchScore(
+                name: name,
+                fullPath: path,
+                isDirectory: isDirectory,
+                isPackage: isPackage,
+                isHidden: isHidden,
+                mtime: mtime,
+                parsedQuery: parsedQuery,
+                pinyinSnapshot: pinyinSnapshot,
+                now: now
+            )
+            let appEntry = appByPath[path]
+            let appScore: Int? = (prioritizeApps && appEntry != nil)
+                ? StandardAppCatalog.tier1MatchScore(for: appEntry!, parsed: parsedQuery, pinyinSnapshot: pinyinSnapshot)
+                : nil
+
+            let bestScore: Int?
+            switch (fileScore, appScore) {
+            case (let f?, let a?): bestScore = max(f, a)
+            case (let f?, nil): bestScore = f
+            case (nil, let a?): bestScore = a
+            case (nil, nil): bestScore = nil
+            }
+            guard let finalScore = bestScore else { continue }
+
+            let parent = path == "/" ? "/" : abbreviatePath(url.deletingLastPathComponent().path, home: home)
+            scored.append((
+                score: finalScore,
+                order: order,
+                item: QuickSearchResultItem(
+                    path: path,
+                    name: name,
+                    displayParentPath: parent,
+                    isDirectory: isDirectory,
+                    isPackage: isPackage,
+                    kind: .indexedMatch,
+                    mtime: mtime,
+                    isPinned: true,
+                    localizedDisplayName: appEntry?.localizedName
+                )
+            ))
+        }
+        scored.sort { lhs, rhs in
+            if lhs.score != rhs.score { return lhs.score > rhs.score }
+            return lhs.order < rhs.order
+        }
+        return scored.prefix(limit).map(\.item)
+    }
+
+    private static func normalizedUniquePaths(_ candidates: [String]) -> [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        for raw in candidates {
+            let path = FileSearchIndexPolicy.normalizePath(raw)
+            guard path.hasPrefix("/"), seen.insert(path).inserted else { continue }
+            result.append(path)
+        }
+        return result
     }
 
     // MARK: - 常用目录 / 快捷目录
@@ -298,12 +543,23 @@ public enum QuickSearchEngine {
         guard !terms.isEmpty, !name.isEmpty else { return [] }
 
         var rawRanges: [Range<String.Index>] = []
+        let nameHasHan = PinyinMatcher.containsHan(name)
+        var pinyinSnapshot: [UInt32: [String]]?
         for term in terms where !term.isEmpty {
+            var foundLiteral = false
             var searchStart = name.startIndex
             while searchStart < name.endIndex,
                   let range = name.range(of: term, options: [.caseInsensitive, .diacriticInsensitive], range: searchStart..<name.endIndex) {
                 rawRanges.append(range)
+                foundLiteral = true
                 searchStart = range.upperBound
+            }
+            if !foundLiteral && nameHasHan && PinyinMatcher.isEligibleToken(term) {
+                let snap = pinyinSnapshot ?? PinyinMatcher.sharedSnapshot()
+                pinyinSnapshot = snap
+                if let pMatch = PinyinMatcher.match(text: name, token: term, snapshot: snap) {
+                    rawRanges.append(pMatch.range)
+                }
             }
         }
         guard !rawRanges.isEmpty else { return [] }

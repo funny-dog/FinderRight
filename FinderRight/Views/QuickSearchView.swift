@@ -41,6 +41,7 @@ final class QuickSearchViewModel: ObservableObject {
     @Published var selectedId: String?
     @Published var errorMessage: String?
     @Published var hasConfiguredFavorites: Bool = false
+    @Published var hasPinnedItems: Bool = false
     @Published var isIndexEnabled: Bool
     @Published var includeHiddenDirectories: Bool
     @Published var isIndexScopeEmpty: Bool
@@ -127,6 +128,10 @@ final class QuickSearchViewModel: ObservableObject {
             return matched
         }
         return items.first
+    }
+
+    var primaryActionIsOpen: Bool {
+        selectedItem?.opensDirectlyOnPrimarySubmit == true
     }
 
     var selectedAction: QuickSearchAvailableAction? {
@@ -276,6 +281,7 @@ struct QuickSearchView: View {
     let onRevealInFinder: (QuickSearchResultItem) -> Void
     let onOpen: (QuickSearchResultItem) -> Void
     let onCopyPath: (QuickSearchResultItem) -> Void
+    let onTogglePinItem: (QuickSearchResultItem) -> Void
     let onOpenActionsForItem: (QuickSearchResultItem) -> Void
     let onOpenActionsForCurrentSelection: () -> Void
     let onActivateAction: (QuickSearchAvailableAction) -> Void
@@ -405,8 +411,14 @@ struct QuickSearchView: View {
         case .search:
             switch viewModel.mode {
             case .favorites:
-                FRChip(text: Text(viewModel.hasConfiguredFavorites ? "常用目录" : "快捷目录"), kind: .neutral)
-                    .accessibilityIdentifier("quickSearch.target")
+                if viewModel.hasPinnedItems {
+                    let hasNonPinned = viewModel.items.contains(where: { !$0.isPinned })
+                    FRChip(text: Text(hasNonPinned ? "置顶与常用" : "已置顶"), kind: .accent)
+                        .accessibilityIdentifier("quickSearch.target")
+                } else {
+                    FRChip(text: Text(viewModel.hasConfiguredFavorites ? "常用目录" : "快捷目录"), kind: .neutral)
+                        .accessibilityIdentifier("quickSearch.target")
+                }
             case .path:
                 FRChip(text: Text("路径直达"), kind: .accent)
                     .accessibilityIdentifier("quickSearch.target")
@@ -632,6 +644,7 @@ struct QuickSearchView: View {
                                 onRevealInFinder: { onRevealInFinder($0) },
                                 onOpen: { onOpen($0) },
                                 onCopyPath: { onCopyPath($0) },
+                                onTogglePinItem: { onTogglePinItem($0) },
                                 onDragBegan: { onDragBegan($0) },
                                 onDragEnded: { op, outside in onDragEnded(op, outside) },
                                 onActivate: { onRevealInFinder(item) }
@@ -882,14 +895,14 @@ struct QuickSearchView: View {
                     .accessibilityIdentifier("quickSearch.actionsButton")
                     .accessibilityLabel(Text("对选中项执行动作"))
 
-                Button("打开") {
+                Button(viewModel.primaryActionIsOpen ? "在访达中显示" : "打开") {
                     onSubmit(true)
                 }
                 .buttonStyle(.frSecondary)
                 .disabled(viewModel.selectedItem == nil)
                 .accessibilityIdentifier("quickSearch.secondaryButton")
 
-                Button("在访达中显示") {
+                Button(viewModel.primaryActionIsOpen ? "打开" : "在访达中显示") {
                     onSubmit(false)
                 }
                 .buttonStyle(.frPrimary)
@@ -991,6 +1004,7 @@ private struct QuickSearchResultRow: View {
     let onRevealInFinder: (QuickSearchResultItem) -> Void
     let onOpen: (QuickSearchResultItem) -> Void
     let onCopyPath: (QuickSearchResultItem) -> Void
+    let onTogglePinItem: (QuickSearchResultItem) -> Void
     let onDragBegan: (QuickSearchResultItem) -> Void
     let onDragEnded: (NSDragOperation, Bool) -> Void
     let onActivate: () -> Void
@@ -1007,10 +1021,20 @@ private struct QuickSearchResultRow: View {
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 1) {
-                Text(highlightedName)
-                    .font(.system(size: 13, weight: .medium))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                if let localized = item.localizedDisplayName, !localized.isEmpty {
+                    HStack(spacing: 5) {
+                        Text(highlighted(localized, size: 13, baseWeight: .medium, baseColor: FRTheme.text))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Text(highlighted(item.name, size: 11.5, baseWeight: .regular, baseColor: FRTheme.mute))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                } else {
+                    Text(highlighted(item.name, size: 13, baseWeight: .medium, baseColor: FRTheme.text))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
 
                 Text(verbatim: item.displayParentPath)
                     .font(.system(size: 11))
@@ -1020,6 +1044,15 @@ private struct QuickSearchResultRow: View {
             }
 
             Spacer(minLength: 6)
+
+            if item.isPinned {
+                Image(systemName: "pin.fill")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundColor(FRTheme.accentText.opacity(0.9))
+                    .rotationEffect(.degrees(45))
+                    .help(Text("已置顶"))
+                    .accessibilityHidden(true)
+            }
 
             if item.kind == .exactPath {
                 FRChip(text: Text("路径直达"), kind: .ok)
@@ -1038,6 +1071,7 @@ private struct QuickSearchResultRow: View {
                 onRevealInFinder: onRevealInFinder,
                 onOpen: onOpen,
                 onCopyPath: onCopyPath,
+                onTogglePinItem: onTogglePinItem,
                 onHoverChanged: { isHovering = $0 },
                 onDragBegan: onDragBegan,
                 onDragEnded: onDragEnded
@@ -1045,21 +1079,22 @@ private struct QuickSearchResultRow: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityIdentifier("quickSearch.result.\(QuickSearchActionCatalog.stableHash(item.path))")
-        .accessibilityLabel(Text(verbatim: item.name))
+        .accessibilityLabel(Text(verbatim: item.localizedDisplayName ?? item.name))
         .accessibilityValue(Text(verbatim: item.displayParentPath))
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : [.isButton])
         .accessibilityAction { onActivate() }
     }
 
-    private var highlightedName: AttributedString {
-        var attr = AttributedString(item.name)
-        attr.foregroundColor = FRTheme.text
-        let ranges = QuickSearchEngine.highlightRanges(in: item.name, terms: highlightTerms)
+    private func highlighted(_ text: String, size: CGFloat, baseWeight: Font.Weight, baseColor: Color) -> AttributedString {
+        var attr = AttributedString(text)
+        attr.font = .system(size: size, weight: baseWeight)
+        attr.foregroundColor = baseColor
+        let ranges = QuickSearchEngine.highlightRanges(in: text, terms: highlightTerms)
         for range in ranges {
             if let lower = AttributedString.Index(range.lowerBound, within: attr),
                let upper = AttributedString.Index(range.upperBound, within: attr) {
                 attr[lower..<upper].foregroundColor = FRTheme.accentText
-                attr[lower..<upper].font = .system(size: 13, weight: .bold)
+                attr[lower..<upper].font = .system(size: size, weight: .bold)
             }
         }
         return attr
