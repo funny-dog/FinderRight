@@ -129,7 +129,6 @@ struct HiddenFilesSheet: View {
 
     private func itemRow(_ item: HiddenFileResolvedItem) -> some View {
         let abbreviatedDir = PathFormatter.abbreviatingHome(item.record.directoryPath, home: homePath)
-        let isBusy = busyRecordId == item.id
 
         return HStack(spacing: 10) {
             Image(systemName: rowSymbol(for: item.status))
@@ -190,7 +189,7 @@ struct HiddenFilesSheet: View {
                     }
                     .buttonStyle(.frSecondary)
                     .controlSize(.small)
-                    .disabled(isLoading || isBusy || busyRecordId != nil)
+                    .disabled(isLoading || busyRecordId != nil)
 
                     Button("移除记录") {
                         removeRecord(id: item.id)

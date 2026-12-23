@@ -245,28 +245,23 @@ public final class HiddenFileStore {
     /// 按记录 ID 批量原子删除。
     public func removeRecords(ids: Set<String>) throws {
         guard !ids.isEmpty else { return }
-        lock.lock()
-        defer { lock.unlock() }
-        reloadLocked()
-        if isCorruptOnDisk {
-            throw HiddenFileStoreError.storageCorrupted
-        }
-        let filtered = records.filter { !ids.contains($0.id) }
-        guard filtered.count != records.count else { return }
-        records = filtered
-        try saveLocked()
+        try removeRecords(where: { ids.contains($0.id) })
     }
 
     /// 仅按文件物理身份 `(volumeUUID, inode)` 删除匹配记录（右键取消隐藏时使用）。
     public func removeRecords(identities: Set<FileIdentity>) throws {
         guard !identities.isEmpty else { return }
+        try removeRecords(where: { identities.contains($0.identity) })
+    }
+
+    private func removeRecords(where shouldRemove: (HiddenFileRecord) -> Bool) throws {
         lock.lock()
         defer { lock.unlock() }
         reloadLocked()
         if isCorruptOnDisk {
             throw HiddenFileStoreError.storageCorrupted
         }
-        let filtered = records.filter { !identities.contains($0.identity) }
+        let filtered = records.filter { !shouldRemove($0) }
         guard filtered.count != records.count else { return }
         records = filtered
         try saveLocked()
@@ -491,29 +486,25 @@ public final class HiddenFilesCoordinator {
             )
         }
 
+        func storageFailureOutcome(_ error: Error) -> HiddenBatchOutcome {
+            let storeError = (error as? HiddenFileStoreError) ?? .storageWriteFailed
+            return HiddenBatchOutcome(
+                changed: 0,
+                skipped: skipped,
+                failed: failed + pending.count,
+                primarySkipReason: primarySkip,
+                primaryFailureMessageKey: storeError.messageKey,
+                storageError: storeError
+            )
+        }
+
         // 先检查记录库状态，避免无意义创建书签；损坏或无法写入时零文件改动。
         var existingIds = Set<String>()
         do {
             let existing = try store.readAll()
             existingIds = Set(existing.map(\.id))
-        } catch let error as HiddenFileStoreError {
-            return HiddenBatchOutcome(
-                changed: 0,
-                skipped: skipped,
-                failed: failed + pending.count,
-                primarySkipReason: primarySkip,
-                primaryFailureMessageKey: error.messageKey,
-                storageError: error
-            )
         } catch {
-            return HiddenBatchOutcome(
-                changed: 0,
-                skipped: skipped,
-                failed: failed + pending.count,
-                primarySkipReason: primarySkip,
-                primaryFailureMessageKey: HiddenFileStoreError.storageWriteFailed.messageKey,
-                storageError: .storageWriteFailed
-            )
+            return storageFailureOutcome(error)
         }
 
         var bookmarkFailedCount = 0
@@ -543,24 +534,8 @@ public final class HiddenFilesCoordinator {
         let savedRecords: [HiddenFileRecord]
         do {
             savedRecords = try store.upsertRecords(prepared)
-        } catch let error as HiddenFileStoreError {
-            return HiddenBatchOutcome(
-                changed: 0,
-                skipped: skipped,
-                failed: failed + pending.count,
-                primarySkipReason: primarySkip,
-                primaryFailureMessageKey: error.messageKey,
-                storageError: error
-            )
         } catch {
-            return HiddenBatchOutcome(
-                changed: 0,
-                skipped: skipped,
-                failed: failed + pending.count,
-                primarySkipReason: primarySkip,
-                primaryFailureMessageKey: HiddenFileStoreError.storageWriteFailed.messageKey,
-                storageError: .storageWriteFailed
-            )
+            return storageFailureOutcome(error)
         }
 
         afterPreSaveHook?()
@@ -656,7 +631,7 @@ public final class HiddenFilesCoordinator {
     }
 
     /// 刷新找回列表：逐条严格核验身份、策略、类型、废纸篓与当前隐藏标记。
-    public func refreshList(now: Date = Date()) -> HiddenFileListSnapshot {
+    public func refreshList() -> HiddenFileListSnapshot {
         let records: [HiddenFileRecord]
         do {
             records = try store.readAll()

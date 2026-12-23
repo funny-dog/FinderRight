@@ -183,13 +183,7 @@ public enum ItemVisibility {
         }
 
         let fileType = st.st_mode & S_IFMT
-        if fileType == S_IFLNK {
-            return .unsupported
-        }
-        guard fileType == S_IFREG || fileType == S_IFDIR else {
-            return .unsupported
-        }
-        if fileType == S_IFREG && st.st_nlink > 1 {
+        if skipReason(for: st) != nil {
             return .unsupported
         }
         if fileType == S_IFDIR && isVolumeRoot(url: standardized, statInfo: st) {
@@ -202,13 +196,6 @@ public enum ItemVisibility {
     /// 执行前安全打开并读取目标状态（不跟随末级符号链接）。
     public static func inspectForExecution(at rawPath: String) -> ItemExecutionInspection {
         let standardized = URL(fileURLWithPath: rawPath).standardizedFileURL
-        if standardized.path == "/" {
-            return .skipped(.volumeRoot)
-        }
-        if standardized.lastPathComponent.hasPrefix(".") {
-            return .skipped(.dotName)
-        }
-
         switch openVerifiedDescriptor(at: standardized, expectedIdentity: nil) {
         case .success(let opened):
             defer { _ = close(opened.fd) }
@@ -235,13 +222,6 @@ public enum ItemVisibility {
         at url: URL
     ) -> Result<(url: URL, identity: FileIdentity, isHidden: Bool, isDirectory: Bool), CandidateProbeFailure> {
         let standardized = url.standardizedFileURL
-        if standardized.path == "/" {
-            return .failure(.unsupportedType)
-        }
-        if standardized.lastPathComponent.hasPrefix(".") {
-            return .failure(.dotName)
-        }
-
         switch openVerifiedDescriptor(at: standardized, expectedIdentity: nil) {
         case .success(let opened):
             defer { _ = close(opened.fd) }
@@ -297,13 +277,6 @@ public enum ItemVisibility {
         expectedIdentity: FileIdentity? = nil
     ) -> ItemFlagApplyResult {
         let standardized = URL(fileURLWithPath: rawPath).standardizedFileURL
-        if standardized.path == "/" {
-            return .skipped(.volumeRoot)
-        }
-        if standardized.lastPathComponent.hasPrefix(".") {
-            return .skipped(.dotName)
-        }
-
         switch openVerifiedDescriptor(at: standardized, expectedIdentity: expectedIdentity) {
         case .success(let opened):
             defer { _ = close(opened.fd) }
@@ -356,25 +329,38 @@ public enum ItemVisibility {
         case failed(ItemVisibilityError)
     }
 
+    private static func skipReason(for st: stat) -> ItemVisibilitySkipReason? {
+        let fileType = st.st_mode & S_IFMT
+        if fileType == S_IFLNK {
+            return .symlink
+        }
+        guard fileType == S_IFREG || fileType == S_IFDIR else {
+            return .specialFile
+        }
+        if fileType == S_IFREG && st.st_nlink > 1 {
+            return .multipleHardLinks
+        }
+        return nil
+    }
+
     private static func openVerifiedDescriptor(
         at standardizedURL: URL,
         expectedIdentity: FileIdentity?
     ) -> OpenDescriptorResult {
         let path = standardizedURL.path
+        if path == "/" {
+            return .skipped(.volumeRoot)
+        }
+        if standardizedURL.lastPathComponent.hasPrefix(".") {
+            return .skipped(.dotName)
+        }
+
         var preStat = stat()
         guard lstat(path, &preStat) == 0 else {
             return .failed(mapPosixError(errno))
         }
-
-        let preType = preStat.st_mode & S_IFMT
-        if preType == S_IFLNK {
-            return .skipped(.symlink)
-        }
-        guard preType == S_IFREG || preType == S_IFDIR else {
-            return .skipped(.specialFile)
-        }
-        if preType == S_IFREG && preStat.st_nlink > 1 {
-            return .skipped(.multipleHardLinks)
+        if let reason = skipReason(for: preStat) {
+            return .skipped(reason)
         }
 
         // 先尝试 O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC；
@@ -394,20 +380,11 @@ public enum ItemVisibility {
             _ = close(fd)
             return .failed(mapPosixError(err))
         }
-
+        if let reason = skipReason(for: st) {
+            _ = close(fd)
+            return .skipped(reason)
+        }
         let fileType = st.st_mode & S_IFMT
-        if fileType == S_IFLNK {
-            _ = close(fd)
-            return .skipped(.symlink)
-        }
-        guard fileType == S_IFREG || fileType == S_IFDIR else {
-            _ = close(fd)
-            return .skipped(.specialFile)
-        }
-        if fileType == S_IFREG && st.st_nlink > 1 {
-            _ = close(fd)
-            return .skipped(.multipleHardLinks)
-        }
         if fileType == S_IFDIR && isVolumeRoot(url: standardizedURL, statInfo: st) {
             _ = close(fd)
             return .skipped(.volumeRoot)
