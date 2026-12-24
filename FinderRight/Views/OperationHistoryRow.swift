@@ -40,7 +40,6 @@ struct OperationHistoryRow: View {
     @FRState private var isHovering = false
     @FRState private var showTechnicalDetails = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.frSimple) private var simple
 
     private var outcome: OperationHistoryPresentation.Outcome { OperationHistoryPresentation.Outcome(record) }
     private var actionTitle: String { OperationHistoryPresentation.actionTitle(record.kind) }
@@ -63,15 +62,12 @@ struct OperationHistoryRow: View {
     private var header: some View {
         HStack(spacing: 10) {
             icon
-            VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: record.subject)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundColor(FRTheme.text)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                subtitle
-            }
-            .help(record.subject)
+            Text(verbatim: "\(actionTitle)　\(record.subject)")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundColor(FRTheme.text)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .help(accessibilitySummary)
             Spacer(minLength: 8)
             if outcome != .completed {
                 FRChip(text: Text(LocalizedStringKey(outcome.titleKey)), kind: chipKind)
@@ -88,8 +84,7 @@ struct OperationHistoryRow: View {
                 .frame(width: 12)
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, simple ? 5 : 9)
-        .frame(minHeight: simple ? 46 : nil)
+        .padding(.vertical, 9)
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(isHovering ? FRTheme.hover : Color.clear)
@@ -106,28 +101,13 @@ struct OperationHistoryRow: View {
     }
 
     private var icon: some View {
-        let size: CGFloat = simple ? 24 : 28
+        let size: CGFloat = 28
         return Image(systemName: OperationHistoryPresentation.symbol(record.kind))
-            .font(.system(size: simple ? 12 : 13, weight: .medium))
+            .font(.system(size: 13, weight: .medium))
             .foregroundColor(tint)
             .frame(width: size, height: size)
             .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(tintBackground))
             .accessibilityHidden(true)
-    }
-
-    private var subtitle: some View {
-        HStack(spacing: 4) {
-            Text(verbatim: actionTitle)
-                .layoutPriority(1)
-            if let folder {
-                Text(verbatim: "·")
-                Text(verbatim: OperationHistoryPresentation.displayPath(folder))
-                    .truncationMode(.middle)
-            }
-        }
-        .font(.system(size: 11.5))
-        .foregroundColor(FRTheme.mute)
-        .lineLimit(1)
     }
 
     /// 悬停时出现的定位按钮；不悬停时仍占位，避免时间列左右跳动
@@ -148,7 +128,7 @@ struct OperationHistoryRow: View {
     // MARK: 展开详情
 
     private var details: some View {
-        VStack(alignment: .leading, spacing: simple ? 8 : 10) {
+        VStack(alignment: .leading, spacing: 10) {
             if outcome.needsAttention || (record.cancelled && record.failure != nil) {
                 failureCallout
             }
@@ -186,9 +166,9 @@ struct OperationHistoryRow: View {
         }
         .font(.system(size: 12))
         .fixedSize(horizontal: false, vertical: true)
-        .padding(.leading, simple ? 48 : 52)
-        .padding(.trailing, simple ? 14 : 16)
-        .padding(.bottom, simple ? 8 : 12)
+        .padding(.leading, 52)
+        .padding(.trailing, 16)
+        .padding(.bottom, 12)
     }
 
     private func detailLabel(_ key: LocalizedStringKey) -> some View {
@@ -239,7 +219,7 @@ struct OperationHistoryRow: View {
             }
         }
         .foregroundColor(FRTheme.text)
-        .padding(simple ? 8 : 10)
+        .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(FRTheme.warnBackground))
     }

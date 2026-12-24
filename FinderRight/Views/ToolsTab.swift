@@ -6,7 +6,6 @@ import FinderRightKit
 // MARK: - 终端 Tab
 
 struct ToolsTab: View {
-    @Environment(\.frSimple) private var simple
     @FRState private var availableTerminals: [KnownTerminal] = []
     @FRState private var terminalIcons: [String: NSImage] = [:]
     @FRState private var selectedTerminalBundleId = ""
@@ -113,9 +112,9 @@ struct ToolsTab: View {
             if let icon = terminalIcons[terminal.bundleIdentifier] {
                 Image(nsImage: icon)
                     .resizable()
-                    .frame(width: simple ? 24 : 28, height: simple ? 24 : 28)
+                    .frame(width: 28, height: 28)
             } else {
-                FRIconChip(systemName: terminal.icon, size: simple ? 24 : 30, style: .subtle)
+                FRIconChip(systemName: terminal.icon, size: 30, style: .subtle)
             }
             Text(NSLocalizedString(terminal.name, comment: ""))
                 .font(.system(size: 13, weight: .semibold))
@@ -136,9 +135,8 @@ struct ToolsTab: View {
                 }
             ))
         }
-        .padding(.horizontal, simple ? 14 : 16)
-        .padding(.vertical, simple ? 5 : 10)
-        .frame(minHeight: simple ? 38 : nil)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
         .frDropTarget(dropTargetTerminalId == terminal.bundleIdentifier)
         .dropDestination(for: String.self) { ids, _ in
             guard let id = ids.first else { return false }

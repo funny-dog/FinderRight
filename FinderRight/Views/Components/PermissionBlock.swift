@@ -29,18 +29,18 @@ struct PermissionBlock: View {
     let onOpen: () -> Void
     let onRecheck: () -> Void
 
-    @Environment(\.frSimple) private var simple
+    @Environment(\.frSettings) private var isSettings
 
     var body: some View {
-        VStack(alignment: .leading, spacing: simple ? 8 : 14) {
+        VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
-                if !simple { statusIcon }
+                statusIcon
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundColor(FRTheme.text)
-                    if !granted || !simple {
+                    if !isSettings {
                         Text(granted ? grantedDetail : deniedDetail)
                             .font(.system(size: 12))
                             .foregroundColor(granted ? FRTheme.okText : FRTheme.warnText)
@@ -48,12 +48,9 @@ struct PermissionBlock: View {
                     }
                 }
                 Spacer(minLength: 8)
-                if granted {
-                    if simple {
-                        Text(grantedDetail).font(.system(size: 12)).foregroundColor(FRTheme.okText)
-                    } else {
-                        FRChip(text: Text(grantedDetail), kind: .ok)
-                    }
+                if granted || isSettings {
+                    FRChip(text: Text(granted ? grantedDetail : "未授权"), kind: granted ? .ok : .warn)
+                        .help(Text(granted ? grantedDetail : deniedDetail))
                 }
             }
             .accessibilityElement(children: .combine)
@@ -73,8 +70,8 @@ struct PermissionBlock: View {
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
                 }
-                .padding(.horizontal, simple ? 8 : 10)
-                .padding(.vertical, simple ? 5 : 7)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(FRTheme.field))
                 .overlay(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -87,10 +84,12 @@ struct PermissionBlock: View {
             }
 
             if !granted {
-                Text(explanation)
-                    .font(.system(size: 12.5))
-                    .foregroundColor(FRTheme.mute)
-                    .fixedSize(horizontal: false, vertical: true)
+                if !isSettings {
+                    Text(explanation)
+                        .font(.system(size: 12.5))
+                        .foregroundColor(FRTheme.mute)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
 
                 HStack(spacing: 8) {
                     Button(action: onOpen) { Text(openTitle) }
@@ -115,7 +114,7 @@ struct PermissionBlock: View {
                     .accessibilityIdentifier("\(accessibilityScope).revealApp")
                 }
 
-                if let tip {
+                if !isSettings, let tip {
                     Text(tip)
                         .font(.system(size: 12))
                         .foregroundColor(FRTheme.warnText)
@@ -124,6 +123,10 @@ struct PermissionBlock: View {
 
                 DisclosureGroup {
                     VStack(alignment: .leading, spacing: 6) {
+                        if isSettings {
+                            Text(explanation)
+                            if let tip { Text(tip) }
+                        }
                         ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
                             Text(step)
                         }
@@ -139,8 +142,8 @@ struct PermissionBlock: View {
                 .accessibilityIdentifier("\(accessibilityScope).steps")
             }
         }
-        .padding(.horizontal, simple ? 14 : 16)
-        .padding(.vertical, simple ? 10 : 16)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 16)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 

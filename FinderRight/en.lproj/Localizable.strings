@@ -677,10 +677,6 @@
 "新建出的文件名" = "New file name";
 "已有同后缀的「%@」，两者都会出现在子菜单中" = "\"%@\" uses the same extension; both will appear in the submenu";
 "保存" = "Save";
-"从列表移除" = "Remove from List";
-"已移除的内置类型" = "Removed Built-in Types";
-"恢复" = "Restore";
-"恢复后将重新启用并回到上方列表。" = "Restored items are re-enabled above.";
 
 
 "更新" = "Updates";
@@ -2053,18 +2049,10 @@
 "快速搜索升级为四层排序（置顶 > 应用 > 可见文件 > 隐藏内容），支持标准应用中文名、首字母缩写与中文文件拼音检索，选中应用回车直接启动，按 ⌘D 或右键可置顶常用项" = "Upgraded Quick Search to four-tier ranking (Pinned > Apps > Visible Files > Hidden Contents) with localized app names, acronyms, Chinese pinyin/initials matching, Return-to-launch for apps, and ⌘D or right-click pinning";
 "快速搜索新增同层常用优先与空输入最近使用：按近期打开或定位频率提升排序，空输入时在置顶下方展示最近使用项（右键可置顶或移除），并可在「设置 → 扩展功能 → 快速搜索」中随时清空记录" = "Added frequent-items boost within each Quick Search tier and empty-query recent items below pins (right-click to pin or remove), with a Clear Ranking History option under Settings → Extras → Quick Search";
 "新增右键「隐藏 / 取消隐藏」选中项（默认关闭，可在「设置 → 右键菜单 → 文件操作」开启），并在「设置 → 扩展功能 → 访达增强」提供已隐藏文件找回与恢复管理" = "Added Hide & Unhide context menu actions (off by default in Settings → Context Menu → File Actions), plus Manage Hidden Files under Settings → Extras → Finder Enhancements";
-"设置窗口新增「简约」布局选项" = "Added a Minimal layout option for the Settings window";
 "Git 状态底栏整合「同步」菜单（包含检查远端、拉取与推送）" = "Combined Fetch, Pull, and Push into a unified Sync menu in the Git Status footer";
 "非阻塞操作提示升级为轻量 Toast 通知，减少设置页与更新检查的弹窗打断" = "Replaced interrupting confirmation alerts in Settings and update checks with lightweight non-blocking toast notifications";
 
-"搜索设置" = "Search settings";
-"没有匹配的设置" = "No matching settings";
 "打开方式" = "Open With";
-"功能" = "Features";
-"调整顺序与场景预览" = "Reorder and Preview";
-"设置布局" = "Settings Layout";
-"经典" = "Classic";
-"简约" = "Minimal";
 "仅支持主目录或外接磁盘。" = "Home folder or external drives only.";
 "可能覆盖其他应用的快捷键。" = "May override shortcuts in other apps.";
 "关闭后清空本机记录。" = "Turning this off clears local history.";
@@ -2076,7 +2064,4 @@
 "不显示结果窗口。" = "Hides the output window.";
 "仅支持 PDF、图片和纯文本的打印设置，其他格式交由默认应用。" = "Print settings apply to PDFs, images and plain text. Other formats use the default app.";
 "预览使用示例数据。" = "Preview uses sample data.";
-"版本" = "Version";
-"支持与反馈" = "Support & Feedback";
-"菜单项" = "Menu Items";
-"记录设置" = "History Settings";
+"尚未添加自定义排除规则" = "No custom exclusions yet";

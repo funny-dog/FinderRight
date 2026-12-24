@@ -3,7 +3,6 @@ import AppKit
 import FinderRightKit
 
 struct OperationHistoryView: View {
-    @Environment(\.frSimple) private var simple
     let store: RecentOperations
     @AppStorage(RecentOperations.capacityKey) private var savedLimit = 100
     @FRState private var records: [OperationRecord]
@@ -25,14 +24,7 @@ struct OperationHistoryView: View {
 
     var body: some View {
         FRPage(title: "操作历史") {
-            if simple {
-                FRSection("记录设置") {
-                    preferences
-                    FRFootnote(retentionHelp)
-                }
-            } else {
-                preferences
-            }
+            preferences
 
             if persistenceError != nil {
                 persistenceWarning
@@ -47,7 +39,7 @@ struct OperationHistoryView: View {
                 if visible.isEmpty {
                     noMatches
                 } else {
-                    LazyVStack(alignment: .leading, spacing: simple ? 12 : 18) {
+                    LazyVStack(alignment: .leading, spacing: 18) {
                         ForEach(OperationHistoryPresentation.dayGroups(visible)) { group in
                             daySection(group)
                         }
@@ -120,41 +112,16 @@ struct OperationHistoryView: View {
 
     // MARK: - 搜索与筛选
 
-    @ViewBuilder private func toolbar(counts: [OperationHistoryFilter.Status: Int], visibleCount: Int) -> some View {
-        if simple {
-            VStack(alignment: .leading, spacing: 6) {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) {
-                        searchField.frame(minWidth: 165)
-                        kindFilter
-                        statusPicker(counts)
-                    }
-                    VStack(alignment: .leading, spacing: 8) {
-                        searchField
-                        HStack {
-                            kindFilter
-                            statusPicker(counts)
-                        }
-                    }
-                }
-                resultSummary(visibleCount)
-            }
-        } else {
-            classicToolbar(counts: counts, visibleCount: visibleCount)
-        }
-    }
-
-    private func statusPicker(_ counts: [OperationHistoryFilter.Status: Int]) -> some View {
+    private var statusPicker: some View {
         FRPicker(label: "操作状态", titleKey: filter.status.titleKey, selection: $filter.status) {
             ForEach(OperationHistoryFilter.Status.allCases, id: \.self) { status in
-                let title = Text(LocalizedStringKey(status.titleKey))
-                (simple ? title + Text(verbatim: "  \(counts[status, default: 0])") : title).tag(status)
+                Text(LocalizedStringKey(status.titleKey)).tag(status)
             }
         }
         .controlSize(.small)
     }
 
-    private func classicToolbar(counts: [OperationHistoryFilter.Status: Int], visibleCount: Int) -> some View {
+    private func toolbar(counts: [OperationHistoryFilter.Status: Int], visibleCount: Int) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 searchField
@@ -171,7 +138,7 @@ struct OperationHistoryView: View {
                     resultSummary(visibleCount)
                 }
                 VStack(alignment: .leading, spacing: 8) {
-                    statusPicker(counts)
+                    statusPicker
                     resultSummary(visibleCount)
                 }
             }
@@ -276,7 +243,7 @@ struct OperationHistoryView: View {
         } content: {
             FRCard {
                 ForEach(Array(group.records.enumerated()), id: \.element.id) { index, record in
-                    if index > 0 { FRDivider().padding(.leading, simple ? 48 : 52) }
+                    if index > 0 { FRDivider().padding(.leading, 52) }
                     OperationHistoryRow(record: record, isExpanded: Binding(
                         get: { expanded.contains(record.id) },
                         set: { isOn in
@@ -296,9 +263,6 @@ struct OperationHistoryView: View {
             Text("没有找到匹配的记录")
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundColor(FRTheme.text)
-            Text("试试其他关键词，或重置操作类型和状态筛选。")
-                .font(.system(size: 12.5))
-                .multilineTextAlignment(.center)
             Button("重置筛选") { filter = OperationHistoryFilter() }
                 .buttonStyle(.frSecondary)
                 .padding(.top, 4)
@@ -317,14 +281,6 @@ struct OperationHistoryView: View {
             Text(LocalizedStringKey(savedLimit == 0 ? "操作历史已关闭" : "还没有操作记录"))
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundColor(FRTheme.text)
-            Text(LocalizedStringKey(savedLimit == 0
-                 ? "选择保留条数后即可记录操作；关闭时失败仍会提示。"
-                 : "执行文件操作后会显示在这里。"))
-                .font(.system(size: 12.5))
-                .foregroundColor(FRTheme.mute)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: 330)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 36)

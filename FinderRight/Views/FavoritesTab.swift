@@ -6,7 +6,6 @@ import FinderRightKit
 
 /// 管理右键「移动到 / 复制到」使用的常用目录：添加、移除、拖动排序或按最近使用排序。
 struct FavoritesTab: View {
-    @Environment(\.frSimple) private var simple
     @StateObject private var directoryStatus = FavoriteDirectoryStatus()
     /// 手动顺序；按最近使用排序时只用于显示从未用过的目录，本身不被改写
     @FRState private var paths: [String] = SharedConfig.shared.favoriteDirectories
@@ -40,8 +39,8 @@ struct FavoritesTab: View {
             } content: {
                 FRCard {
                     pathInputRow
-                        .padding(.horizontal, simple ? 14 : 16)
-                        .padding(.vertical, simple ? 8 : 12)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
 
                     FRDivider()
 
@@ -77,7 +76,6 @@ struct FavoritesTab: View {
                         .padding(.horizontal, 4)
                 }
 
-                FRFootnote(Text("仅支持主目录或外接磁盘。"))
             }
         }
         .onAppear {
@@ -142,17 +140,15 @@ struct FavoritesTab: View {
 
             Image(nsImage: entry?.icon ?? NSImage(systemSymbolName: "folder", accessibilityDescription: nil)!)
                 .resizable()
-                .frame(width: simple ? 24 : 28, height: simple ? 24 : 28)
+                .frame(width: 28, height: 28)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: name)
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(FRTheme.text)
-                Text(verbatim: PathFormatter.string(for: [URL(fileURLWithPath: path)], format: .tilde, home: home))
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundColor(FRTheme.mute)
                     .lineLimit(1)
                     .truncationMode(.middle)
+                    .help(path)
                 if entry == nil {
                     FRWorkingText(Text("正在检查目录…"))
                         .font(.system(size: 12))
@@ -173,9 +169,8 @@ struct FavoritesTab: View {
                 remove(path)
             }
         }
-        .padding(.horizontal, simple ? 14 : 16)
-        .padding(.vertical, simple ? 5 : 10)
-        .frame(minHeight: simple ? 46 : nil)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
         .frDropTarget(dropTargetPath == path)
         .dropDestination(for: String.self) { dropped, _ in
             guard let moved = dropped.first else { return false }

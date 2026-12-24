@@ -5,7 +5,6 @@ import FinderRightKit
 // MARK: - 快捷键 Tab
 
 struct ShortcutsTab: View {
-    @Environment(\.frSimple) private var simple
 
     private var actions: [(id: String, name: String, icon: String)] {
         let regular: [(id: String, name: String, icon: String)] = [
@@ -101,10 +100,6 @@ struct ShortcutsTab: View {
                             Text("快捷键需要「辅助功能」权限")
                                 .font(.system(size: 13, weight: .semibold))
                                 .foregroundColor(FRTheme.text)
-                            Text("授权后立即生效且支持剪切/粘贴；未授权需重启访达。")
-                                .font(.system(size: 12))
-                                .foregroundColor(FRTheme.mute)
-                                .fixedSize(horizontal: false, vertical: true)
                         }
 
                         Spacer(minLength: 8)
@@ -118,14 +113,14 @@ struct ShortcutsTab: View {
                                 .buttonStyle(.frPrimary)
                         }
                     }
-                    .padding(.horizontal, simple ? 14 : 16)
-                    .padding(.vertical, simple ? 8 : 12)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
                     .background(
-                        RoundedRectangle(cornerRadius: simple ? 10 : 12, style: .continuous)
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
                             .fill(FRTheme.warnBackground)
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: simple ? 10 : 12, style: .continuous)
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
                             .strokeBorder(FRTheme.warnText.opacity(0.25), lineWidth: 1)
                     )
                 }
@@ -134,8 +129,7 @@ struct ShortcutsTab: View {
                 if needsFinderRestart && !hasAccessibility {
                     FRCard {
                         FRRow(title: Text("重启访达后新快捷键生效"),
-                              subtitle: Text("会关闭访达窗口。"),
-                              keepsSubtitle: true) {
+                              subtitle: Text("会关闭访达窗口。")) {
                             Button("重启访达") {
                                 FinderRelauncher.relaunch()
                                 needsFinderRestart = false
@@ -155,13 +149,15 @@ struct ShortcutsTab: View {
                                      isRecording: recordingActionId == action.id,
                                      interceptorAvailable: interceptorAvailable(for: action.id),
                                      subtitleOverride: subtitleOverride(for: action.id),
+                                     subtitleIsWarning: action.id == FinderKeyTakeover.goToDirectoryActionId
+                                         && globalShortcut.isEnabled
+                                         && globalShortcut.errorMessage != nil,
                                      conflictHint: recordingConflict?.actionId == action.id ? recordingConflict?.message : nil,
                                      onToggleRecording: { toggleRecording(for: action.id) },
                                      onClear: { clearShortcut(for: action.id) })
                     }
                 }
 
-                FRFootnote(Text("Delete 清除，Esc 取消。"))
             }
 
             FRSection("全局快捷键") {
@@ -234,6 +230,10 @@ struct ShortcutsTab: View {
         if actionId == FinderKeyTakeover.printActionId && !printEnabled {
             return NSLocalizedString("需先在「右键菜单」中开启", comment: "")
         }
+        if actionId == FinderKeyTakeover.goToDirectoryActionId && globalShortcut.isEnabled,
+           let error = globalShortcut.errorMessage {
+            return error
+        }
         return nil
     }
 
@@ -241,7 +241,7 @@ struct ShortcutsTab: View {
         if actionId == clipboardAction.id || actionId == screenshotAction.id {
             return true
         }
-        return hasAccessibility || (actionId == FinderKeyTakeover.goToDirectoryActionId && globalShortcut.isEnabled)
+        return hasAccessibility || (actionId == FinderKeyTakeover.goToDirectoryActionId && globalShortcut.isRegistered)
     }
 
     private func toggleRecording(for actionId: String) {
@@ -394,33 +394,19 @@ struct ShortcutCell: View {
 
     @FRState private var isHoveringKey = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.frSimple) private var simple
-
-    private var hasSecondLine: Bool {
-        if conflictHint != nil { return true }
-        if (actionId == FinderKeyTakeover.copyAdaptiveLinkActionId || actionId == FinderKeyTakeover.printActionId),
-           subtitleOverride != nil {
-            return true
-        }
-        if shortcut.flatMap({
-            FinderKeyTakeover.recordingConflict(for: $0, actionId: actionId, interceptorAvailable: interceptorAvailable)
-        }) != nil {
-            return true
-        }
-        if actionId == FinderKeyTakeover.toggleHiddenActionId && !interceptorAvailable {
-            return true
-        }
-        return subtitleOverride != nil
-    }
 
     var body: some View {
         HStack(spacing: 12) {
-            if !simple { FRIconChip(systemName: actionIcon, size: 30, style: .subtle) }
+            FRIconChip(systemName: actionIcon, size: 26, style: .subtle)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(LocalizedStringKey(actionName))
-                    .font(.system(size: 13, weight: .semibold))
+                let label = Text(LocalizedStringKey(actionName))
+                    .font(.system(size: 13, weight: .medium))
                     .foregroundColor(FRTheme.text)
+                let hint = actionId == FinderKeyTakeover.toggleHiddenActionId && !interceptorAvailable
+                    ? Text("需辅助功能权限，否则仅右键展开时生效")
+                    : subtitleOverride.map { Text(verbatim: $0) } ?? Text("Delete 清除，Esc 取消。")
+                label.help(hint)
                 if let conflictHint {
                     Label {
                         Text(verbatim: conflictHint)
@@ -430,11 +416,6 @@ struct ShortcutCell: View {
                     .font(.system(size: 12))
                     .foregroundColor(FRTheme.warnText)
                     .fixedSize(horizontal: false, vertical: true)
-                } else if (actionId == FinderKeyTakeover.copyAdaptiveLinkActionId || actionId == FinderKeyTakeover.printActionId),
-                   let subtitleOverride {
-                    Text(verbatim: subtitleOverride)
-                        .font(.system(size: 12))
-                        .foregroundColor(subtitleIsWarning ? FRTheme.warnText : FRTheme.mute)
                 } else if let reserved = shortcut.flatMap({
                     FinderKeyTakeover.recordingConflict(for: $0, actionId: actionId, interceptorAvailable: interceptorAvailable)
                 }) {
@@ -454,14 +435,10 @@ struct ShortcutCell: View {
                     }
                     .font(.system(size: 12))
                     .foregroundColor(FRTheme.warnText)
-                } else if actionId == FinderKeyTakeover.toggleHiddenActionId && !interceptorAvailable {
-                    Text("需辅助功能权限，否则仅右键展开时生效")
-                        .font(.system(size: 12))
-                        .foregroundColor(FRTheme.mute)
-                } else if let subtitleOverride {
+                } else if subtitleIsWarning, let subtitleOverride {
                     Text(verbatim: subtitleOverride)
                         .font(.system(size: 12))
-                        .foregroundColor(subtitleIsWarning ? FRTheme.warnText : FRTheme.mute)
+                        .foregroundColor(FRTheme.warnText)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -482,20 +459,20 @@ struct ShortcutCell: View {
                 }
                 .font(.system(size: 12, design: .monospaced))
                 .padding(.horizontal, 10)
-                .padding(.vertical, simple ? 3 : 5)
-                .frame(minWidth: simple ? 78 : 84, minHeight: simple ? 24 : nil)
+                .padding(.vertical, 5)
+                .frame(minWidth: 84)
                 .background(
-                    RoundedRectangle(cornerRadius: simple ? 12 : 8, style: .continuous)
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .fill(isRecording ? FRTheme.selection : (isHoveringKey ? FRTheme.dropdownHoverFill : FRTheme.field))
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: simple ? 12 : 8, style: .continuous)
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .strokeBorder(
                             isRecording ? FRTheme.accentText : (isHoveringKey ? FRTheme.accentText.opacity(0.35) : FRTheme.fieldBorder),
                             lineWidth: 1
                         )
                 )
-                .contentShape(RoundedRectangle(cornerRadius: simple ? 12 : 8, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
             .buttonStyle(.plain)
             .onHover { isHoveringKey = $0 }
@@ -508,9 +485,9 @@ struct ShortcutCell: View {
                 .allowsHitTesting(canClear)
                 .accessibilityHidden(!canClear)
         }
-        .padding(.horizontal, simple ? 14 : 16)
-        .padding(.vertical, simple ? 5 : 10)
-        .frame(minHeight: simple ? (hasSecondLine ? 52 : 38) : nil)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .frame(minHeight: 42)
     }
 
     private func displayString(_ s: ActionShortcut) -> String {
@@ -537,7 +514,7 @@ enum ServiceShortcutSync {
     @discardableResult
     static func run() -> Bool {
         var shortcuts = SharedConfig.shared.shortcuts
-        if SharedConfig.shared.globalOpenPathShortcut {
+        if GlobalDirectoryShortcut.shared.isRegistered {
             // 全局热键独占入口，移除服务回退，避免同一组合触发两次。
             shortcuts.removeValue(forKey: FinderKeyTakeover.goToDirectoryActionId)
         }

@@ -5,7 +5,6 @@ import FinderRightKit
 /// 单个功能开关行：前导图标 + 名称 + 开关。直接读写 SharedConfig，开关状态即时持久化。
 /// trailing：可在开关右侧插入额外控件（如"打开"按钮），保持各行开关位置对齐。
 struct FeatureToggleRow<Trailing: View>: View {
-    @Environment(\.frSimple) private var simple
     let feature: MenuFeature
     @FRState private var isEnabled: Bool
     private let trailing: Trailing
@@ -18,7 +17,7 @@ struct FeatureToggleRow<Trailing: View>: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            FRIconChip(systemName: feature.systemImage, size: simple ? 24 : 30, style: .subtle)
+            FRIconChip(systemName: feature.systemImage, size: 30, style: .subtle)
 
             Text(LocalizedStringKey(feature.nameKey))
                 .font(.system(size: 13, weight: .semibold))

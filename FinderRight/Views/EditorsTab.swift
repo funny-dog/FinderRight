@@ -8,7 +8,6 @@ import FinderRightKit
 
 /// 管理「打开编辑器」：默认编辑器（服务菜单 / 快捷键）、右键菜单可见性与手动添加；自动推荐通用编辑器，手动添加校验文本编辑能力。
 struct EditorsTab: View {
-    @Environment(\.frSimple) private var simple
     /// 已安装的编辑器，按用户保存的顺序显示
     @FRState private var editors: [KnownEditor] = []
     @FRState private var icons: [String: NSImage] = [:]
@@ -112,7 +111,7 @@ struct EditorsTab: View {
             if let icon = icons[editor.id] {
                 Image(nsImage: icon)
                     .resizable()
-                    .frame(width: simple ? 24 : 28, height: simple ? 24 : 28)
+                    .frame(width: 28, height: 28)
             }
             Text(verbatim: editor.name)
                 .font(.system(size: 13, weight: .semibold))
@@ -140,9 +139,8 @@ struct EditorsTab: View {
                 }
             ))
         }
-        .padding(.horizontal, simple ? 14 : 16)
-        .padding(.vertical, simple ? 5 : 10)
-        .frame(minHeight: simple ? 38 : nil)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
         .frDropTarget(dropTargetEditorId == editor.id)
         .dropDestination(for: String.self) { ids, _ in
             guard let id = ids.first else { return false }

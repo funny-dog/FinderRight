@@ -5,7 +5,6 @@ import FinderRightKit
 // MARK: - 通用 Tab
 
 struct GeneralTab: View {
-    @Binding var layout: SettingsLayout
     @AppStorage(UpdateChecker.automaticUpdatesKey) private var automaticUpdates = false
     @AppStorage("showMenuBarIcon") private var showMenuBarIcon = true
     @AppStorage("showDockIcon") private var showDockIcon = false
@@ -50,11 +49,6 @@ struct GeneralTab: View {
     private var appearanceSection: some View {
         FRSection("外观") {
             FRCard {
-                FRRow(title: Text("设置布局")) {
-                    FRSegmentedPicker(label: "设置布局", selection: $layout,
-                                      options: [(.classic, "经典"), (.modern, "简约")])
-                }
-                FRDivider()
                 let theme = FRThemeID(rawValue: themeRaw) ?? .midnight
                 FRRow(title: Text("主题色"), subtitle: Text(LocalizedStringKey(theme.titleKey))) {
                     FRThemeSwatches(selection: Binding(
@@ -75,7 +69,7 @@ struct GeneralTab: View {
 
                 FRDivider()
 
-                FRRow(title: Text("语言"), subtitle: Text("切换后自动重启。"), keepsSubtitle: true) {
+                FRRow(title: Text("语言"), subtitle: Text("切换后自动重启。")) {
                     FRSegmentedPicker(
                         label: "语言",
                         selection: Binding(
@@ -109,8 +103,7 @@ struct GeneralTab: View {
                 if servicesMenuNeedsRestart {
                     FRDivider()
                     FRRow(title: Text("重启访达以刷新服务菜单"),
-                          subtitle: Text("会关闭访达窗口。"),
-                          keepsSubtitle: true) {
+                          subtitle: Text("会关闭访达窗口。")) {
                         Button("重启访达") {
                             FinderRelauncher.relaunch()
                             servicesMenuNeedsRestart = false

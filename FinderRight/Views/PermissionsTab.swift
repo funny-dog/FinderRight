@@ -5,7 +5,6 @@ import FinderRightKit
 // MARK: - 权限与扩展 Tab
 
 struct PermissionsTab: View {
-    @Environment(\.frSimple) private var simple
     @ObservedObject private var guide = PermissionGuideController.shared
 
     var body: some View {
@@ -28,7 +27,6 @@ struct PermissionsTab: View {
                     AccessibilityView(source: .settings)
                 }
 
-                FRFootnote(Text("「完全磁盘访问」用于受保护目录；「辅助功能」用于免重启切换隐藏文件及快捷键。"))
             }
 
             FRSection {
@@ -100,14 +98,14 @@ struct PermissionsTab: View {
             }
             .buttonStyle(.frSecondary)
         }
-        .padding(.horizontal, simple ? 14 : 16)
-        .padding(.vertical, simple ? 8 : 12)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
         .background(
-            RoundedRectangle(cornerRadius: simple ? 10 : 12, style: .continuous)
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(FRTheme.warnBackground)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: simple ? 10 : 12, style: .continuous)
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .strokeBorder(FRTheme.warnText.opacity(0.25), lineWidth: 1)
         )
     }

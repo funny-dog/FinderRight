@@ -4,7 +4,6 @@ import FinderRightKit
 
 /// 快速搜索「索引范围与排除规则」管理弹窗（保持设置页紧凑，独立承载目录列表与规则编辑）。
 struct FileSearchScopeSheet: View {
-    @Environment(\.frSimple) private var simple
     private enum SectionTab: String, CaseIterable, Hashable {
         case roots
         case exclusions
@@ -66,14 +65,11 @@ struct FileSearchScopeSheet: View {
 
     private var headerBar: some View {
         HStack(spacing: 12) {
-            if !simple { FRIconChip(systemName: "folder.badge.gearshape", size: 36) }
+            FRIconChip(systemName: "folder.badge.gearshape", size: 36)
             VStack(alignment: .leading, spacing: 2) {
                 Text("索引范围与排除规则")
-                    .font(.system(size: simple ? 17 : 16, weight: .bold))
+                    .font(.system(size: 16, weight: .bold))
                     .foregroundColor(FRTheme.text)
-                Text("自定义文件名搜索涵盖的目录，或排除无需索引的文件夹")
-                    .font(.system(size: 12))
-                    .foregroundColor(FRTheme.mute)
             }
             Spacer(minLength: 8)
             Button("完成") {
@@ -140,13 +136,11 @@ struct FileSearchScopeSheet: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            FRFootnote(Text("支持添加工作区与外置磁盘目录；磁盘断开后保留配置并在重新挂载时自动恢复。变更将在后台自动生效。"))
         }
     }
 
     private func rootRow(_ root: FileSearchIndexRoot) -> some View {
         let status = indexService.rootStatuses[root.path]
-        let displayName = root.path == "/" ? "/" : URL(fileURLWithPath: root.path).lastPathComponent
         let abbreviated = PathFormatter.abbreviatingHome(root.path, home: home)
         let isExternal = root.volumeUUID != nil || FileSearchScopeResolver.isExternalVolumePath(root.path)
 
@@ -159,7 +153,8 @@ struct FileSearchScopeSheet: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text(verbatim: displayName)
+                    Text(verbatim: abbreviated)
+                        .help(root.path)
                         .font(.system(size: 13, weight: .medium))
                         .foregroundColor(FRTheme.text)
                         .lineLimit(1)
@@ -174,12 +169,6 @@ struct FileSearchScopeSheet: View {
                     }
                 }
 
-                Text(verbatim: abbreviated)
-                    .font(.system(size: 11.5, design: .monospaced))
-                    .foregroundColor(FRTheme.mute)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .help(root.path)
             }
 
             Spacer(minLength: 8)
@@ -268,7 +257,8 @@ struct FileSearchScopeSheet: View {
                         }
                         FRCard {
                             if customRules.isEmpty {
-                                Text("尚未添加自定义排除规则。自定义规则优先于索引包含范围生效。")
+                                Text("尚未添加自定义排除规则")
+                                    .help("尚未添加自定义排除规则。自定义规则优先于索引包含范围生效。")
                                     .font(.system(size: 12))
                                     .foregroundColor(FRTheme.mute)
                                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -321,10 +311,6 @@ struct FileSearchScopeSheet: View {
                                     .font(.system(size: 11, design: .monospaced))
                                     .foregroundColor(FRTheme.mute)
                                     .lineSpacing(4)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                Text("同时默认跳过 ~/go/pkg、~/Library 中除云盘外的系统缓存，且不深入 .app 等文件包与符号链接内部。")
-                                    .font(.system(size: 11))
-                                    .foregroundColor(FRTheme.mute)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                             .padding(.horizontal, 14)

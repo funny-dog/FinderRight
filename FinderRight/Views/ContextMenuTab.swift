@@ -3,10 +3,7 @@ import AppKit
 import FinderRightKit
 
 struct ContextMenuTab: View {
-    @Environment(\.frSimple) private var simple
-    let layout: SettingsLayout
     @Binding var iconStyle: MenuIconStyle
-    @Binding var selection: SettingsView.SettingsTab
     @ObservedObject private var printerService = PrinterService.shared
     @FRState private var copyPathFormat: CopyPathFormat = SharedConfig.shared.copyPathFormat
     @FRState private var copyFileNameFormat: CopyFileNameFormat = SharedConfig.shared.copyFileNameFormat
@@ -26,20 +23,15 @@ struct ContextMenuTab: View {
     @FRState private var scene = MenuPreviewScene.text
     @FRState private var query = ""
     @FocusState private var searchFocused: Bool
-    @FRState private var expandedGroup: MenuSettingsGroup? = .copy
-    @FRState private var showingSearch = false
+    @FRState private var expandedGroup: MenuSettingsGroup?
     @FRState private var detailID: String?
     @FRState private var dropTargetID: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if layout == .classic {
-                classicHeader
-            } else {
-                modernHeader
-            }
+            header
             ScrollView {
-                VStack(alignment: .leading, spacing: layout == .modern && mode == .all ? 14 : (simple ? 8 : 10)) {
+                VStack(alignment: .leading, spacing: 10) {
                     switch mode {
                     case .all: catalogue
                     case .order: orderList
@@ -53,9 +45,9 @@ struct ContextMenuTab: View {
             .id(mode.rawValue + query)
             .padding(.horizontal, -3)
         }
-        .padding(.horizontal, simple ? 28 : 32)
-        .padding(.top, layout == .classic ? 24 : 0)
-        .frame(maxWidth: layout.contentMaxWidth, alignment: .leading)
+        .padding(.horizontal, 32)
+        .padding(.top, 24)
+        .frame(maxWidth: FRPageLayout.maxWidth, alignment: .leading)
         .onChange(of: printMode) { SharedConfig.shared.printMode = $0 }
         .onChange(of: copyPathFormat) { SharedConfig.shared.copyPathFormat = $0 }
         .onChange(of: copyFileNameFormat) { SharedConfig.shared.copyFileNameFormat = $0 }
@@ -66,7 +58,7 @@ struct ContextMenuTab: View {
         }
     }
 
-    @ViewBuilder private var classicHeader: some View {
+    @ViewBuilder private var header: some View {
         let countText = String(format: NSLocalizedString("常规菜单 · 已开启 %d / %d", comment: ""),
                                enabled.count, order.count)
         HStack(alignment: .firstTextBaseline, spacing: 12) {
@@ -93,27 +85,6 @@ struct ContextMenuTab: View {
 
     private var modePicker: some View {
         FRSegmentedPicker(label: "右键菜单", selection: $mode, Mode.allCases, titleKey: \.rawValue)
-    }
-
-    @ViewBuilder private var modernHeader: some View {
-        SettingsSectionHeader(selection: $selection) {
-            if mode == .all {
-                FRIconButton(systemName: "magnifyingglass", help: "搜索菜单项") {
-                    showingSearch.toggle()
-                    if !showingSearch { query = "" }
-                }
-            }
-            FRPicker(label: "右键菜单", titleKey: mode.rawValue, selection: $mode) {
-                ForEach(Mode.allCases, id: \.self) { item in
-                    Text(LocalizedStringKey(item.rawValue)).tag(item)
-                }
-            }
-            .help("调整顺序与场景预览")
-            .accessibilityLabel("调整顺序与场景预览")
-        }
-        if mode == .all && showingSearch {
-            searchField.onAppear { searchFocused = true }
-        }
     }
 
     private var searchField: some View {
@@ -153,33 +124,21 @@ struct ContextMenuTab: View {
             FRFootnote(Text("没有匹配的菜单项"))
         }
         ForEach(results, id: \.group) { result in
-            if layout == .classic {
-                let group = result.group
-                let expanded = searching || expandedGroup == group
-                let count = result.items.filter { enabled.contains($0.id) }.count
-                FRCard {
-                    SettingsGroupHeader(title: group.rawValue, icon: group.icon,
-                                        count: "\(count) / \(result.items.count)", expanded: expanded,
-                                        toggle: searching ? nil : {
-                        expandedGroup = expanded ? nil : group
-                        detailID = nil
-                    })
-                    if expanded {
-                        ForEach(result.items) { feature in
-                            FRDivider()
-                            featureRow(feature)
-                        }
+            let group = result.group
+            let expanded = searching || expandedGroup == group
+            let count = result.items.filter { enabled.contains($0.id) }.count
+            FRCard {
+                SettingsGroupHeader(title: group.rawValue, icon: group.icon,
+                                    count: "\(count) / \(result.items.count)", expanded: expanded,
+                                    toggle: searching ? nil : {
+                    expandedGroup = expanded ? nil : group
+                    detailID = nil
+                })
+                if expanded {
+                    ForEach(result.items) { feature in
+                        FRDivider()
+                        featureRow(feature)
                     }
-                }
-            } else {
-                FRSection(LocalizedStringKey(result.group.rawValue)) {
-                    FRCard {
-                        ForEach(result.items) { feature in
-                            if feature.id != result.items.first?.id { FRDivider() }
-                            featureRow(feature)
-                        }
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
             }
         }
@@ -205,19 +164,17 @@ struct ContextMenuTab: View {
         let opt = option(id)
         let expanded = opt != nil && detailID == id
         let rowHeader = HStack(spacing: 10) {
-            if layout == .classic { Image(systemName: feature.systemImage).frame(width: 18) }
+            Image(systemName: feature.systemImage).frame(width: 18)
             Text(LocalizedStringKey(feature.nameKey))
-                .fontWeight(simple ? .medium : .regular)
+                .fontWeight(.regular)
                 .foregroundColor(FRTheme.text)
                 .layoutPriority(1)
             Spacer(minLength: 0)
             if let opt {
-                if !simple {
-                    Text(LocalizedStringKey(opt.value))
-                        .font(.system(size: 12))
-                        .lineLimit(1)
-                }
-                Image(systemName: simple ? (expanded ? "chevron.up" : "chevron.down") : (expanded ? "chevron.down" : "chevron.right"))
+                Text(LocalizedStringKey(opt.value))
+                    .font(.system(size: 12))
+                    .lineLimit(1)
+                Image(systemName: expanded ? "chevron.down" : "chevron.right")
                     .font(.system(size: 10, weight: .medium))
                     .frame(width: 12)
             } else if let tab = destination(id) {
@@ -229,7 +186,7 @@ struct ContextMenuTab: View {
         }
         .font(.system(size: 13))
         .foregroundColor(FRTheme.mute)
-        .frame(minHeight: simple ? 38 : 40)
+        .frame(minHeight: 40)
         .help(LocalizedStringKey(feature.descriptionKey))
 
         HStack(spacing: 14) {
@@ -253,12 +210,10 @@ struct ContextMenuTab: View {
                 }
             ))
         }
-        .padding(.leading, simple ? 14 : 32)
-        .padding(.trailing, simple ? 14 : 16)
+        .padding(.leading, 32)
+        .padding(.trailing, 16)
         if expanded {
-            if simple { FRDivider() }
             VStack(alignment: .leading, spacing: 0) { featureOptions(feature) }
-                .padding(.leading, simple ? 18 : 0)
                 .controlSize(.small)
                 .background(FRTheme.hover)
         }
@@ -267,19 +222,15 @@ struct ContextMenuTab: View {
     @ViewBuilder private func featureOptions(_ feature: MenuFeature) -> some View {
         switch feature.id {
         case MenuFeatureCatalog.copyPath:
-            FRRow(title: Text("复制路径格式"), subtitle: Text(verbatim: copyPathExample), keepsSubtitle: true) {
+            FRRow(title: Text("复制路径格式"), subtitle: Text(verbatim: copyPathExample)) {
                 FRPicker(label: "复制路径格式", titleKey: copyPathFormat.titleKey, selection: $copyPathFormat) {
                     ForEach(CopyPathFormat.allCases) { format in
                         Text(LocalizedStringKey(format.titleKey)).tag(format)
                     }
                 }
             }
-            if !simple {
-                FRFootnote(Text("多选时每行一条路径，终端转义格式用空格分隔。"))
-                    .padding([.horizontal, .bottom], 12)
-            }
         case MenuFeatureCatalog.copyFileName:
-            FRRow(title: Text("复制文件名格式"), subtitle: Text(verbatim: copyFileNameExample), keepsSubtitle: true) {
+            FRRow(title: Text("复制文件名格式"), subtitle: Text(verbatim: copyFileNameExample)) {
                 FRSegmentedPicker(
                     label: "复制文件名格式",
                     selection: $copyFileNameFormat,
@@ -304,8 +255,8 @@ struct ContextMenuTab: View {
 
     private func destination(_ id: String) -> SettingsView.SettingsTab? {
         switch id {
-        case MenuFeatureCatalog.newFile: return layout == .classic ? .newFile : nil
-        case MenuFeatureCatalog.moveTo, MenuFeatureCatalog.copyTo: return layout == .classic ? .favorites : nil
+        case MenuFeatureCatalog.newFile: return .newFile
+        case MenuFeatureCatalog.moveTo, MenuFeatureCatalog.copyTo: return .favorites
         case MenuFeatureCatalog.openTerminal: return .tools
         case MenuFeatureCatalog.openEditor: return .editors
         case MenuFeatureCatalog.goToDirectory, MenuFeatureCatalog.hideItems: return .extras
@@ -367,13 +318,11 @@ struct ContextMenuTab: View {
                     titleKey: \.titleKey
                 )
             }
-            FRRow(title: Text("本机打印机"), subtitle: Text(verbatim: printerStatusText), keepsSubtitle: true) {
+            FRRow(title: Text("本机打印机"), subtitle: Text(verbatim: printerStatusText)) {
                 Button("刷新") { printerService.refresh() }
                     .buttonStyle(.frSecondary)
                     .controlSize(.small)
             }
-            FRFootnote(Text("仅支持 PDF、图片和纯文本的打印设置，其他格式交由默认应用。"))
-                .padding([.horizontal, .bottom], 12)
         }
     }
 
@@ -413,8 +362,8 @@ struct ContextMenuTab: View {
                             if index + 1 < items.count { move(item.id, to: items[index + 1].id) }
                         }.disabled(index + 1 == items.count)
                     }
-                    .padding(.horizontal, simple ? 14 : 16)
-                    .frame(minHeight: simple ? 38 : 40)
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 40)
                     .frDropTarget(dropTargetID == item.id)
                     .dropDestination(for: String.self) { ids, _ in
                         dropTargetID = nil
@@ -478,7 +427,6 @@ struct ContextMenuTab: View {
         }
         .frame(maxWidth: 300)
         .frame(maxWidth: .infinity)
-        FRFootnote(Text("预览使用示例数据。"))
     }
 }
 

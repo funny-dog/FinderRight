@@ -52,7 +52,6 @@ public enum ChangelogCatalog {
                 ChangelogEntry(type: .feature, textKey: "快速搜索升级为四层排序（置顶 > 应用 > 可见文件 > 隐藏内容），支持标准应用中文名、首字母缩写与中文文件拼音检索，选中应用回车直接启动，按 ⌘D 或右键可置顶常用项"),
                 ChangelogEntry(type: .feature, textKey: "快速搜索新增同层常用优先与空输入最近使用：按近期打开或定位频率提升排序，空输入时在置顶下方展示最近使用项（右键可置顶或移除），并可在「设置 → 扩展功能 → 快速搜索」中随时清空记录"),
                 ChangelogEntry(type: .feature, textKey: "新增右键「隐藏 / 取消隐藏」选中项（默认关闭，可在「设置 → 右键菜单 → 文件操作」开启），并在「设置 → 扩展功能 → 访达增强」提供已隐藏文件找回与恢复管理"),
-                ChangelogEntry(type: .feature, textKey: "设置窗口新增「简约」布局选项"),
                 ChangelogEntry(type: .improvement, textKey: "Git 状态底栏整合「同步」菜单（包含检查远端、拉取与推送）"),
                 ChangelogEntry(type: .improvement, textKey: "非阻塞操作提示升级为轻量 Toast 通知，减少设置页与更新检查的弹窗打断")
             ]

@@ -29,7 +29,6 @@ struct HiddenFilesSheet: View {
             contentArea
                 .frame(maxWidth: .infinity, minHeight: 280, maxHeight: 380, alignment: .topLeading)
 
-            FRFootnote(Text("隐藏仅设置文件隐藏标记，不会加密或限制访问，搜索工具仍可能找到。在访达按 ⇧⌘. 可临时显示全部隐藏文件。"))
         }
         .padding(20)
         .frame(width: 580)
@@ -52,9 +51,6 @@ struct HiddenFilesSheet: View {
                 Text("通过 FinderRight 隐藏的文件")
                     .font(.system(size: 16, weight: .bold))
                     .foregroundColor(FRTheme.text)
-                Text("关闭右键开关或清空操作历史后，仍可在此找回")
-                    .font(.system(size: 12))
-                    .foregroundColor(FRTheme.mute)
             }
             Spacer(minLength: 8)
             Button("刷新") {
@@ -107,9 +103,6 @@ struct HiddenFilesSheet: View {
                         Text("通过 FinderRight 隐藏的文件会显示在这里")
                             .font(.system(size: 13, weight: .medium))
                             .foregroundColor(FRTheme.text)
-                        Text("在访达按 ⇧⌘. 可临时显示并恢复其他隐藏文件。")
-                            .font(.system(size: 12))
-                            .foregroundColor(FRTheme.mute)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(24)
@@ -139,7 +132,7 @@ struct HiddenFilesSheet: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text(verbatim: item.record.name)
+                    Text(verbatim: (abbreviatedDir as NSString).appendingPathComponent(item.record.name))
                         .font(.system(size: 13, weight: .medium))
                         .foregroundColor(FRTheme.text)
                         .lineLimit(1)
@@ -148,12 +141,6 @@ struct HiddenFilesSheet: View {
                         FRChip(text: Text("暂不可用"), kind: .warn)
                     }
                 }
-                Text(verbatim: abbreviatedDir)
-                    .font(.system(size: 11.5, design: .monospaced))
-                    .foregroundColor(FRTheme.mute)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .help(item.record.directoryPath)
                 if case .unavailable(let reason) = item.status {
                     Text(LocalizedStringKey(reason.messageKey))
                         .font(.system(size: 11))

@@ -49,7 +49,7 @@
 - 🕘 **操作历史** —— 按日期记录每次操作的结果与失败原因，支持搜索、筛选和在访达中定位。
 - ☁️ **云盘里也能用** —— 在 iCloud、Google Drive 等云盘目录中通过右键「服务」菜单使用各项操作。
 - 🪟 **简洁模式** —— 点击设置窗口右上角即可收拢为可拖动的紧凑小窗并记住状态，随时还原完整视图。
-- 🧩 **右键菜单管理** —— 按分组搜索菜单项、拖动排序、预览不同场景。在「通用 → 外观 → 设置布局」切换经典（默认）或简约布局。简约布局中，「文件模板」和「常用目录」在「右键菜单」下，终端和编辑器在「打开方式」下。搜索索引、剪贴板、截图和快速查看在「设置 → 扩展功能」中管理。
+- 🧩 **右键菜单管理** —— 按分组搜索菜单项、拖动排序、预览不同场景。在「打开方式」中设置终端和编辑器。搜索索引、剪贴板、截图和快速查看在「设置 → 扩展功能」中管理。
 - ⌨️ **自定义快捷键**，🌗 **中英双语**，🔄 **应用内自动更新**
 
 ### 📸 截图
@@ -270,8 +270,8 @@ bash scripts/build.sh          # 产出 .app 与 DMG / ZIP
 - 📸 **Quick Screenshot** — Switch between the macOS Screenshot panel and FinderRight instant snapshots, annotate with the color brush and undo or capture scrolling long screenshots (off by default, enable in Settings; requires Accessibility permission; click or hold the ↑↓ buttons or arrow keys to step up/down, press Esc to cancel or Return to copy), then copy (or double-click the selection) or save directly to favorite folders.
 - 🕘 **Operation History** — Review past action results and errors by date, with search, filtering, and Finder reveal.
 - ☁️ **Works in Cloud Folders** — Access FinderRight actions inside iCloud Drive, Google Drive, and other cloud folders via right-click → Services.
-- 🪟 **Compact Mode** — Collapse Settings into a small draggable window that remembers your preferred layout.
-- 🧩 **Context menu settings** — Search grouped items, drag to reorder and preview different selections. Choose Classic (default) or Minimal in General → Appearance → Settings Layout. In Minimal, find file templates and favorite folders under Context Menu, and terminals and editors under Open With. Manage indexing, clipboard, screenshots and Quick Look in Settings → Extras.
+- 🪟 **Compact Mode** — Collapse Settings into a small draggable window that remembers your choice.
+- 🧩 **Context menu settings** — Search grouped items, drag to reorder and preview different selections. Configure terminals and editors under Open With. Manage indexing, clipboard, screenshots and Quick Look in Settings → Extras.
 - ⌨️ **Custom shortcuts**, 🌗 **English & Chinese**, 🔄 **in-app auto-update**
 
 ### 📸 Screenshots

@@ -3,7 +3,6 @@ import AppKit
 import FinderRightKit
 
 struct DeveloperToolsTab: View {
-    @Environment(\.frSimple) private var simple
     @FRState private var isEnabled = SharedConfig.shared.developerToolsEnabled
     @FRState private var commands = SharedConfig.shared.developerCommands
     @FRState private var order = SharedConfig.shared.developerMenuOrder
@@ -52,7 +51,6 @@ struct DeveloperToolsTab: View {
                 } content: {
                     FRCard {
                         ForEach(Array(menuOrder.enumerated()), id: \.element) { index, id in
-                            let isCommand = MenuFeatureCatalog.feature(forId: id) == nil
                             if index > 0 { FRDivider() }
                             HStack(spacing: 10) {
                                 FRGrip().draggable(id)
@@ -77,9 +75,8 @@ struct DeveloperToolsTab: View {
                                     commandRow(command)
                                 }
                             }
-                            .padding(.horizontal, simple ? 14 : 16)
-                            .padding(.vertical, simple ? 5 : 10)
-                            .frame(minHeight: simple ? (isCommand ? 46 : 38) : nil)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
                             .frDropTarget(dropTargetId == id)
                             .dropDestination(for: String.self) { ids, _ in
                                 guard let source = ids.first else { return false }
@@ -103,20 +100,17 @@ struct DeveloperToolsTab: View {
 
     private func commandRow(_ command: DeveloperCommand) -> some View {
         HStack(spacing: 12) {
-            FRIconChip(systemName: command.resolvedSymbol, size: simple ? 24 : 30, theme: command.resolvedTheme)
+            FRIconChip(systemName: command.resolvedSymbol, size: 30, theme: command.resolvedTheme)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(verbatim: command.name)
+                        .help(command.script)
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundColor(FRTheme.text)
                     if command.isSilent {
                         FRChip(text: Text("静默"), kind: .neutral)
                     }
                 }
-                Text(verbatim: command.script)
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundColor(FRTheme.mute)
-                    .lineLimit(1)
             }
             Spacer(minLength: 12)
             HStack(spacing: 2) {
@@ -154,7 +148,6 @@ struct DeveloperToolsTab: View {
 }
 
 private struct EditDeveloperCommandSheet: View {
-    @Environment(\.frSimple) private var simple
     private enum Field: Hashable {
         case name
         case script
@@ -208,7 +201,7 @@ private struct EditDeveloperCommandSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("自定义命令").font(.system(size: simple ? 17 : 19, weight: .bold))
+                Text("自定义命令").font(.system(size: 19, weight: .bold))
                 Spacer()
                 Menu {
                     ForEach(DeveloperCommand.presets) { preset in
@@ -271,6 +264,7 @@ private struct EditDeveloperCommandSheet: View {
             }
             VStack(alignment: .leading, spacing: 6) {
                 Text("命令（zsh）").font(.system(size: 12, weight: .medium))
+                    .help("选中项经 \"$@\" 传入，后台运行且不支持交互。")
                 FRTextFieldContainer(isFocused: focusedField == .script, height: nil) {
                     TextEditor(text: $script)
                         .font(.system(size: 12.5, design: .monospaced))
@@ -278,21 +272,18 @@ private struct EditDeveloperCommandSheet: View {
                         .focused($focusedField, equals: .script)
                         .frame(height: 112)
                 }
-                Text("选中项经 \"$@\" 传入，后台运行且不支持交互。")
-                    .font(.system(size: 12)).foregroundColor(FRTheme.mute)
             }
             HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("静默运行").font(.system(size: 13, weight: .medium))
-                    Text("不显示结果窗口。")
-                        .font(.system(size: 11.5)).foregroundColor(FRTheme.mute)
-                }
+                Text("静默运行").font(.system(size: 13, weight: .medium))
+                    .help("不显示结果窗口。")
                 Spacer(minLength: 12)
                 FRSwitch(label: "静默运行", isOn: $isSilent)
             }
             HStack(spacing: 8) {
-                Text("命令可修改文件，不支持撤销。")
-                    .font(.system(size: 12)).foregroundColor(FRTheme.mute)
+                Image(systemName: "exclamationmark.triangle")
+                    .foregroundColor(FRTheme.warnText)
+                    .help("命令可修改文件，不支持撤销。")
+                    .accessibilityLabel("命令可修改文件，不支持撤销。")
                 Spacer()
                 Button("取消") { dismiss() }
                     .buttonStyle(.frSecondary).keyboardShortcut(.cancelAction)

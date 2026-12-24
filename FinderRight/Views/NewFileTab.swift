@@ -10,31 +10,21 @@ private extension Notification.Name {
 
 /// 管理右键「新建文件」子菜单中的文件类型与模板：内置类型启用/禁用、自定义模板增删改、拖动调整全局排序。
 struct NewFileTab: View {
-    @Environment(\.frSimple) private var simple
     @FRState private var customTemplates: [FileTemplate] = SharedConfig.shared.customFileTemplates
     @FRState private var newFileOrder: [String] = SharedConfig.shared.newFileOrder
     @FRState private var hiddenTemplates: Set<String> = SharedConfig.shared.hiddenNewFileTemplates
-    @FRState private var removedTemplates: Set<String> = SharedConfig.shared.removedNewFileTemplates
     @FRState private var showingAddSheet = false
     @FRState private var editingTemplate: FileTemplate?
     @FRState private var dropTargetId: String?
     @FRState private var newFileFromClipboard = SharedConfig.shared.newFileFromClipboard
 
-    /// 列表中的项：已移除的内置类型不列出
     private var items: [NewFileTemplateItem] {
         NewFileTemplateCatalog.resolvedTemplates(order: newFileOrder, customTemplates: customTemplates)
-            .filter { !removedTemplates.contains($0.id) }
-    }
-
-    /// 已移除的内置类型，按默认顺序列出供恢复
-    private var removedItems: [NewFileTemplateItem] {
-        NewFileTemplateCatalog.builtInItems.filter { removedTemplates.contains($0.id) }
     }
 
     private var isDefaultOrder: Bool {
         let currentIds = items.map(\.id)
-        let defaultIds = (NewFileTemplateCatalog.defaultOrder + customTemplates.map(\.id))
-            .filter { !removedTemplates.contains($0) }
+        let defaultIds = NewFileTemplateCatalog.defaultOrder + customTemplates.map(\.id)
         return currentIds == defaultIds
     }
 
@@ -57,9 +47,6 @@ struct NewFileTab: View {
                 }
             }
             templatesSection
-            if !removedItems.isEmpty {
-                removedSection
-            }
         }
         .sheet(isPresented: $showingAddSheet) {
             EditTemplateSheet(
@@ -122,13 +109,12 @@ struct NewFileTab: View {
                 }
             }
 
-            FRFootnote(Text("双击编辑自定义模板。"))
         }
     }
 
     private func templateRow(_ item: NewFileTemplateItem) -> some View {
         let isEnabled = !hiddenTemplates.contains(item.id)
-        let title = Self.displayTitle(of: item)
+        let title = displayTitle(item)
 
         return HStack(spacing: 10) {
             // 只有把手可以拖起，避免与开关、按钮的点击冲突；整行都是放置目标
@@ -139,17 +125,11 @@ struct NewFileTab: View {
             HStack(spacing: 12) {
                 NewFileTemplateIcon(item: item)
 
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text(verbatim: title)
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundColor(FRTheme.text)
-                            .lineLimit(1)
-                        if item.isCustom {
-                            FRChip(text: Text("自定义"))
-                        }
+                HStack(spacing: 6) {
+                    templateTitle(item)
+                    if item.isCustom {
+                        FRChip(text: Text("自定义"))
                     }
-                    detailLine(item, showsExtension: title != ".\(item.fileExtension)")
                 }
             }
             .opacity(isEnabled ? 1 : 0.45)
@@ -164,9 +144,6 @@ struct NewFileTab: View {
                     FRIconButton(systemName: "pencil", help: "编辑模板") { edit(item) }
                     FRIconButton(systemName: "trash", help: "删除", isDestructive: true) { deleteCustomTemplate(item, title: title) }
                 }
-            } else {
-                // 内置类型可以随时从下方「已移除的内置类型」恢复，不必确认
-                FRIconButton(systemName: "minus.circle", help: "从列表移除", isDestructive: true) { removeBuiltIn(item) }
             }
 
             FRSwitch(label: LocalizedStringKey(item.name), isOn: Binding(
@@ -177,9 +154,9 @@ struct NewFileTab: View {
                 }
             ))
         }
-        .padding(.horizontal, simple ? 14 : 16)
-        .padding(.vertical, simple ? 5 : 10)
-        .frame(minHeight: simple ? 46 : nil)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .frame(minHeight: 42)
         .frDropTarget(dropTargetId == item.id)
         .dropDestination(for: String.self) { ids, _ in
             guard let id = ids.first else { return false }
@@ -193,88 +170,50 @@ struct NewFileTab: View {
         }
     }
 
-    // MARK: - 已移除的内置类型
-
-    private var removedSection: some View {
-        FRSection("已移除的内置类型") {
-            FRCard {
-                ForEach(Array(removedItems.enumerated()), id: \.element.id) { index, item in
-                    if index > 0 { FRDivider() }
-                    HStack(spacing: 12) {
-                        NewFileTemplateIcon(item: item)
-                            .opacity(0.6)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(verbatim: Self.displayTitle(of: item))
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundColor(FRTheme.text)
-                            detailLine(item, showsExtension: true)
-                        }
-                        Spacer(minLength: 8)
-                        Button("恢复") { restoreBuiltIn(item) }
-                            .buttonStyle(.frSecondary)
-                    }
-                    .padding(.horizontal, simple ? 14 : 12)
-                    .padding(.vertical, simple ? 5 : 8)
-                    .frame(minHeight: simple ? 46 : nil)
-                }
+    private func titleParts(_ item: NewFileTemplateItem) -> (name: String, extensionText: String?) {
+        let raw = item.isCustom ? item.name : NSLocalizedString(item.name, comment: "")
+        let ext = ".\(item.fileExtension)"
+        let wrappedSuffix = "(\(ext))"
+        if raw.hasSuffix(wrappedSuffix) {
+            let base = raw.dropLast(wrappedSuffix.count).trimmingCharacters(in: .whitespaces)
+            if !base.isEmpty {
+                return (base, ext)
             }
+            return (raw, nil)
         }
+        if raw == ext || raw.hasSuffix(ext) {
+            return (raw, nil)
+        }
+        return (raw, ext)
     }
 
-    /// 第二行：后缀 + 新建出来的文件里有什么（Office 空白文档 / 空白文件 / 默认内容的首行）
-    private func detailLine(_ item: NewFileTemplateItem, showsExtension: Bool) -> some View {
-        HStack(spacing: 6) {
-            if showsExtension {
-                Text(verbatim: ".\(item.fileExtension)")
-                    .font(.system(size: 11.5, design: .monospaced))
-                Text(verbatim: "·")
-            }
-            if item.isOffice {
-                Text("空白 Office 文档")
-            } else if let firstLine = Self.firstLine(of: item.content) {
-                Text(verbatim: firstLine)
-                    .font(.system(size: 11.5, design: .monospaced))
+    @ViewBuilder
+    private func templateTitle(_ item: NewFileTemplateItem) -> some View {
+        let parts = titleParts(item)
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(verbatim: parts.name)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundColor(FRTheme.text)
+                .lineLimit(1)
+            if let ext = parts.extensionText {
+                Text(verbatim: ext)
+                    .font(.system(size: 12))
+                    .foregroundColor(FRTheme.mute)
                     .lineLimit(1)
-                    .truncationMode(.tail)
-            } else {
-                Text("空白文件")
             }
         }
-        .font(.system(size: 12))
-        .foregroundColor(FRTheme.mute)
-        .lineLimit(1)
     }
 
-    /// 内置名称自带「(.txt)」这类后缀，第二行已单独显示后缀，这里去掉避免重复。
-    /// 自定义模板的名称是用户原文，不查本地化表
-    private static func displayTitle(of item: NewFileTemplateItem) -> String {
-        guard !item.isCustom else { return item.name }
-        let localized = NSLocalizedString(item.name, comment: "")
-        let suffix = " (.\(item.fileExtension))"
-        return localized.hasSuffix(suffix) ? String(localized.dropLast(suffix.count)) : localized
-    }
-
-    /// 默认内容里第一行非空文字；全空时返回 nil
-    private static func firstLine(of content: String) -> String? {
-        content.split(whereSeparator: \.isNewline)
-            .lazy
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .first { !$0.isEmpty }
+    private func displayTitle(_ item: NewFileTemplateItem) -> String {
+        let title = item.isCustom ? item.name : NSLocalizedString(item.name, comment: "")
+        let suffix = ".\(item.fileExtension)"
+        guard !title.hasSuffix(suffix), !title.hasSuffix("(\(suffix))") else { return title }
+        return "\(title) (\(suffix))"
     }
 
     private func edit(_ item: NewFileTemplateItem) {
         guard item.isCustom, let target = customTemplates.first(where: { $0.id == item.id }) else { return }
         editingTemplate = target
-    }
-
-    private func removeBuiltIn(_ item: NewFileTemplateItem) {
-        SharedConfig.shared.removeBuiltInNewFileTemplate(item.id)
-        reload()
-    }
-
-    private func restoreBuiltIn(_ item: NewFileTemplateItem) {
-        SharedConfig.shared.restoreBuiltInNewFileTemplate(item.id)
-        reload()
     }
 
     private func moveItem(_ id: String, to targetId: String) -> Bool {
@@ -321,24 +260,22 @@ struct NewFileTab: View {
         customTemplates = SharedConfig.shared.customFileTemplates
         newFileOrder = SharedConfig.shared.newFileOrder
         hiddenTemplates = SharedConfig.shared.hiddenNewFileTemplates
-        removedTemplates = SharedConfig.shared.removedNewFileTemplates
     }
 }
 
 // MARK: - 图标视图
 
 private struct NewFileTemplateIcon: View {
-    @Environment(\.frSimple) private var simple
     let item: NewFileTemplateItem
 
     var body: some View {
-        let size: CGFloat = simple ? 24 : 30
+        let size: CGFloat = 26
         Image(systemName: item.systemImage)
-            .font(.system(size: simple ? 12 : 14, weight: .medium))
+            .font(.system(size: 13, weight: .medium))
             .foregroundColor(Color(nsColor: item.tint.dynamicLineColor()))
             .frame(width: size, height: size)
             .background(
-                RoundedRectangle(cornerRadius: simple ? 6 : 8, style: .continuous)
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .fill(Color(nsColor: item.tint.dynamicTileColor()).opacity(0.16))
             )
     }
@@ -347,7 +284,6 @@ private struct NewFileTemplateIcon: View {
 // MARK: - 编辑/新建模板 Sheet
 
 struct EditTemplateSheet: View {
-    @Environment(\.frSimple) private var simple
     private enum Field: Hashable {
         case name
         case ext
@@ -390,16 +326,13 @@ struct EditTemplateSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: simple ? 12 : 18) {
+        VStack(alignment: .leading, spacing: 18) {
             HStack(spacing: 12) {
-                if !simple { FRIconChip(systemName: "doc.badge.plus", size: 36) }
+                FRIconChip(systemName: "doc.badge.plus", size: 36)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(LocalizedStringKey(isEditing ? "编辑文件模板" : "新建文件模板"))
                         .font(.system(size: 17, weight: .bold))
                         .foregroundColor(FRTheme.text)
-                    Text("出现在访达右键「新建文件」子菜单中")
-                        .font(.system(size: 12))
-                        .foregroundColor(FRTheme.mute)
                 }
             }
 
@@ -504,11 +437,10 @@ struct EditTemplateSheet: View {
             Text(title)
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundColor(FRTheme.text)
-            content()
             if let hint {
-                Text(hint)
-                    .font(.system(size: 11.5))
-                    .foregroundColor(FRTheme.mute)
+                content().help(Text(hint))
+            } else {
+                content()
             }
         }
     }

@@ -99,37 +99,34 @@ struct CompactSettingsView: View {
         )
     }
 
+    private var appTitle: some View {
+        HStack(spacing: 6) {
+            Text(verbatim: "FinderRight")
+                .font(.system(size: 15, weight: .bold))
+                .foregroundColor(FRTheme.text)
+            if hasUnreadChangelog {
+                Button(action: onOpenChangelog) {
+                    FRChip(text: Text(verbatim: "New"), kind: .accent)
+                }
+                .buttonStyle(.plain)
+                .help("查看新版更新日志")
+            }
+        }
+    }
+
     private var headerView: some View {
         HStack(spacing: 12) {
             appIconView
 
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text(verbatim: "FinderRight")
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundColor(FRTheme.text)
-                    if hasUnreadChangelog {
-                        Button(action: onOpenChangelog) {
-                            FRChip(text: Text(verbatim: "New"), kind: .accent)
-                        }
-                        .buttonStyle(.plain)
-                        .help("查看新版更新日志")
-                    }
-                }
-
-                HStack(spacing: 6) {
-                    Text("访达扩展")
-                        .font(.system(size: 12))
-                        .foregroundColor(FRTheme.mute)
-                    FRChip(
-                        text: Text(LocalizedStringKey(isExtensionEnabled ? "已启用" : "未启用")),
-                        kind: isExtensionEnabled ? .ok : .warn
-                    )
-                }
-            }
-
-            Spacer(minLength: 8)
-
+            appTitle
+            Spacer(minLength: 4)
+            FRChip(
+                text: Text(LocalizedStringKey(isExtensionEnabled ? "已启用" : "未启用")),
+                kind: isExtensionEnabled ? .ok : .warn
+            )
+            .help("访达扩展")
+            .accessibilityLabel("访达扩展")
+            .accessibilityValue(isExtensionEnabled ? Text("已启用") : Text("未启用"))
         }
     }
 

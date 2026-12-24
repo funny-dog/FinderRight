@@ -63,7 +63,6 @@ public final class SharedConfig {
         static let clipboardTextFileExtension = "clipboardTextFileExtension"
         static let clipboardImageFileExtension = "clipboardImageFileExtension"
         static let hiddenNewFileTemplates = "hiddenNewFileTemplates"
-        static let removedNewFileTemplates = "removedNewFileTemplates"
         static let appLanguage = "appLanguage"
         static let shortcuts = "shortcuts"
         static let globalOpenPathShortcut = "globalOpenPathShortcut"

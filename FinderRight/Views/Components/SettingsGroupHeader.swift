@@ -1,7 +1,6 @@
 import SwiftUI
 
 struct SettingsGroupHeader: View {
-    @Environment(\.frSimple) private var simple
     let title: String
     let icon: String
     var count: String? = nil
@@ -38,8 +37,8 @@ struct SettingsGroupHeader: View {
         }
         .font(.system(size: 12))
         .foregroundColor(FRTheme.mute)
-        .padding(.horizontal, simple ? 14 : 16)
-        .frame(minHeight: simple ? 38 : 44)
+        .padding(.horizontal, 16)
+        .frame(minHeight: 44)
         .contentShape(Rectangle())
     }
 }
