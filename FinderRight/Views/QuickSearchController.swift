@@ -1815,19 +1815,27 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
         let pinnedPaths = cachedPinnedPaths
         let home = homePath
         let service = indexService
+        let usageStore = config.quickSearchUsage
         let mode = QuickSearchEngine.mode(for: rawQuery)
 
         let work = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            self.generationLock.lock()
-            if self.latestQueryGeneration == gen {
-                self.pendingSearchWork = nil
+            if let controller = self {
+                controller.generationLock.lock()
+                if controller.latestQueryGeneration == gen {
+                    controller.pendingSearchWork = nil
+                }
+                controller.generationLock.unlock()
+                if controller.isQueryCancelled(gen) { return }
+            } else {
+                return
             }
-            self.generationLock.unlock()
-            guard !self.isQueryCancelled(gen) else { return }
+            let isCancelled: () -> Bool = { [weak self] in
+                self?.isQueryCancelled(gen) ?? true
+            }
             var usedIndexRevision = service.currentCommittedRevision
             let standardApps = service.standardApps
-            let usage = mode == .path ? QuickSearchUsage() : self.config.quickSearchUsage.snapshot()
+            let usage = mode == .path ? QuickSearchUsage() : usageStore.snapshot()
+            guard !isCancelled() else { return }
             let result = QuickSearchEngine.search(
                 query: rawQuery,
                 home: home,
@@ -1836,17 +1844,15 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
                 standardApps: standardApps,
                 usage: usage,
                 recallScope: mode == .files && !usage.entries.isEmpty ? service.recallScope : nil,
-                isCancelled: { self.isQueryCancelled(gen) },
+                isCancelled: isCancelled,
                 indexSearch: { q, limit in
-                    let (matches, rev) = service.searchWithRevision(query: q, limit: limit, isCancelled: { [weak self] in
-                        self?.isQueryCancelled(gen) ?? true
-                    })
+                    let (matches, rev) = service.searchWithRevision(query: q, limit: limit, isCancelled: isCancelled)
                     usedIndexRevision = rev
                     return matches
                 },
                 limit: 60
             )
-            guard !self.isQueryCancelled(gen) else { return }
+            guard !isCancelled() else { return }
             let hasConfigured = result.mode == .favorites
                 ? QuickSearchEngine.hasExistingFavoriteDirectories(favorites)
                 : nil

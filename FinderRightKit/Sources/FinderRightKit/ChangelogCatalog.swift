@@ -46,7 +46,7 @@ public enum ChangelogCatalog {
 
     public static let entries: [ChangelogRelease] = [
         ChangelogRelease(
-            version: "1.15.2",
+            version: "1.15.3",
             date: "2026-12-24",
             items: [
                 ChangelogEntry(type: .feature, textKey: "快速搜索升级为四层排序（置顶 > 应用 > 可见文件 > 隐藏内容），支持标准应用中文名、首字母缩写与中文文件拼音检索"),

@@ -55,6 +55,10 @@ struct GlobalDirectoryShortcutTests {
             controller.windowWillClose(Notification(name: NSWindow.willCloseNotification))
             precondition(delegate.quickSearchController == nil, "取消后应清除搜索面板状态")
         }
+        let firstReleaseDeadline = Date(timeIntervalSinceNow: 2)
+        while releasedController != nil && Date() < firstReleaseDeadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+        }
         precondition(releasedController == nil, "关闭后不能因闭包引用而泄漏")
         autoreleasepool {
             delegate.openGoToDirectory()
@@ -63,6 +67,10 @@ struct GlobalDirectoryShortcutTests {
             precondition(!reopened.isPinned, "关闭后再次打开应恢复为非固定状态")
             reopened.windowWillClose(Notification(name: NSWindow.willCloseNotification))
             precondition(delegate.quickSearchController == nil, "再次取消后应清除搜索面板状态")
+        }
+        let secondReleaseDeadline = Date(timeIntervalSinceNow: 2)
+        while releasedController != nil && Date() < secondReleaseDeadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
         }
         precondition(releasedController == nil, "再次关闭后不能因闭包引用而泄漏")
         precondition(application.attentionRequests == 0, "显示快速搜索面板不应请求 Dock 提醒")
