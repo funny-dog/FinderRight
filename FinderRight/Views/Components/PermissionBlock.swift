@@ -29,23 +29,31 @@ struct PermissionBlock: View {
     let onOpen: () -> Void
     let onRecheck: () -> Void
 
+    @Environment(\.frSimple) private var simple
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: simple ? 8 : 14) {
             HStack(spacing: 12) {
-                statusIcon
+                if !simple { statusIcon }
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundColor(FRTheme.text)
-                    Text(granted ? grantedDetail : deniedDetail)
-                        .font(.system(size: 12))
-                        .foregroundColor(granted ? FRTheme.okText : FRTheme.warnText)
-                        .fixedSize(horizontal: false, vertical: true)
+                    if !granted || !simple {
+                        Text(granted ? grantedDetail : deniedDetail)
+                            .font(.system(size: 12))
+                            .foregroundColor(granted ? FRTheme.okText : FRTheme.warnText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 Spacer(minLength: 8)
                 if granted {
-                    FRChip(text: Text(grantedDetail), kind: .ok)
+                    if simple {
+                        Text(grantedDetail).font(.system(size: 12)).foregroundColor(FRTheme.okText)
+                    } else {
+                        FRChip(text: Text(grantedDetail), kind: .ok)
+                    }
                 }
             }
             .accessibilityElement(children: .combine)
@@ -65,8 +73,8 @@ struct PermissionBlock: View {
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
+                .padding(.horizontal, simple ? 8 : 10)
+                .padding(.vertical, simple ? 5 : 7)
                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(FRTheme.field))
                 .overlay(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -131,15 +139,17 @@ struct PermissionBlock: View {
                 .accessibilityIdentifier("\(accessibilityScope).steps")
             }
         }
-        .padding(16)
+        .padding(.horizontal, simple ? 14 : 16)
+        .padding(.vertical, simple ? 10 : 16)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var statusIcon: some View {
-        Image(systemName: granted ? "checkmark.shield.fill" : "exclamationmark.shield.fill")
+        let iconSize: CGFloat = 30
+        return Image(systemName: granted ? "checkmark.shield.fill" : "exclamationmark.shield.fill")
             .font(.system(size: 15, weight: .medium))
             .foregroundColor(granted ? FRTheme.okText : FRTheme.warnText)
-            .frame(width: 30, height: 30)
+            .frame(width: iconSize, height: iconSize)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(granted ? FRTheme.okBackground : FRTheme.warnBackground)

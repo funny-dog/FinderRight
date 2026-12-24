@@ -5,6 +5,7 @@ import FinderRightKit
 
 /// 两种设置窗口共用的开机启动开关，保留授权提示与失败回滚。
 struct LaunchAtLoginControl: View {
+    @Environment(\.frSimple) private var simple
     var embedInCard: Bool = true
     @AppStorage("launchAtLogin") private var launchAtLogin = false
     @FRState private var launchAtLoginError: String?
@@ -44,8 +45,8 @@ struct LaunchAtLoginControl: View {
                 .font(.system(size: 12))
                 .foregroundColor(FRTheme.danger)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
+                .padding(.horizontal, simple ? 14 : 16)
+                .padding(.vertical, simple ? 6 : 10)
         }
 
         if currentLoginStatus == .requiresApproval {
@@ -61,8 +62,8 @@ struct LaunchAtLoginControl: View {
                 }
                 .buttonStyle(.frSecondary)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
+            .padding(.horizontal, simple ? 14 : 16)
+            .padding(.vertical, simple ? 6 : 10)
         }
     }
 

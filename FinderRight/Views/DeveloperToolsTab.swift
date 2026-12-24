@@ -3,6 +3,7 @@ import AppKit
 import FinderRightKit
 
 struct DeveloperToolsTab: View {
+    @Environment(\.frSimple) private var simple
     @FRState private var isEnabled = SharedConfig.shared.developerToolsEnabled
     @FRState private var commands = SharedConfig.shared.developerCommands
     @FRState private var order = SharedConfig.shared.developerMenuOrder
@@ -32,9 +33,9 @@ struct DeveloperToolsTab: View {
 
             if isEnabled {
                 FRSection {
-                    HStack {
+                    FRSectionToolbar {
                         FRCaption("右键菜单功能")
-                        Spacer()
+                    } actions: {
                         Button("恢复默认顺序") {
                             order = []
                             SharedConfig.shared.developerMenuOrder = []
@@ -51,6 +52,7 @@ struct DeveloperToolsTab: View {
                 } content: {
                     FRCard {
                         ForEach(Array(menuOrder.enumerated()), id: \.element) { index, id in
+                            let isCommand = MenuFeatureCatalog.feature(forId: id) == nil
                             if index > 0 { FRDivider() }
                             HStack(spacing: 10) {
                                 FRGrip().draggable(id)
@@ -75,8 +77,9 @@ struct DeveloperToolsTab: View {
                                     commandRow(command)
                                 }
                             }
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 10)
+                            .padding(.horizontal, simple ? 14 : 16)
+                            .padding(.vertical, simple ? 5 : 10)
+                            .frame(minHeight: simple ? (isCommand ? 46 : 38) : nil)
                             .frDropTarget(dropTargetId == id)
                             .dropDestination(for: String.self) { ids, _ in
                                 guard let source = ids.first else { return false }
@@ -100,7 +103,7 @@ struct DeveloperToolsTab: View {
 
     private func commandRow(_ command: DeveloperCommand) -> some View {
         HStack(spacing: 12) {
-            FRIconChip(systemName: command.resolvedSymbol, theme: command.resolvedTheme)
+            FRIconChip(systemName: command.resolvedSymbol, size: simple ? 24 : 30, theme: command.resolvedTheme)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(verbatim: command.name)
@@ -151,6 +154,7 @@ struct DeveloperToolsTab: View {
 }
 
 private struct EditDeveloperCommandSheet: View {
+    @Environment(\.frSimple) private var simple
     private enum Field: Hashable {
         case name
         case script
@@ -204,7 +208,7 @@ private struct EditDeveloperCommandSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("自定义命令").font(.system(size: 19, weight: .bold))
+                Text("自定义命令").font(.system(size: simple ? 17 : 19, weight: .bold))
                 Spacer()
                 Menu {
                     ForEach(DeveloperCommand.presets) { preset in

@@ -75,7 +75,7 @@ struct GeneralTab: View {
 
                 FRDivider()
 
-                FRRow(title: Text("语言"), subtitle: Text("切换后自动重启。")) {
+                FRRow(title: Text("语言"), subtitle: Text("切换后自动重启。"), keepsSubtitle: true) {
                     FRSegmentedPicker(
                         label: "语言",
                         selection: Binding(
@@ -109,7 +109,8 @@ struct GeneralTab: View {
                 if servicesMenuNeedsRestart {
                     FRDivider()
                     FRRow(title: Text("重启访达以刷新服务菜单"),
-                          subtitle: Text("会关闭访达窗口。")) {
+                          subtitle: Text("会关闭访达窗口。"),
+                          keepsSubtitle: true) {
                         Button("重启访达") {
                             FinderRelauncher.relaunch()
                             servicesMenuNeedsRestart = false

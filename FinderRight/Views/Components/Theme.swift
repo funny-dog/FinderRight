@@ -227,31 +227,41 @@ private struct FRPageLayoutKey: EnvironmentKey {
     static let defaultValue = FRPageLayout()
 }
 
+private struct FRSimpleKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 extension EnvironmentValues {
     var frPageLayout: FRPageLayout {
         get { self[FRPageLayoutKey.self] }
         set { self[FRPageLayoutKey.self] = newValue }
     }
+
+    var frSimple: Bool {
+        get { self[FRSimpleKey.self] }
+        set { self[FRSimpleKey.self] = newValue }
+    }
 }
 
 struct FRPage<Content: View>: View {
     @Environment(\.frPageLayout) private var pageLayout
+    @Environment(\.frSimple) private var simple
     let title: LocalizedStringKey
     @ViewBuilder let content: Content
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
+            VStack(alignment: .leading, spacing: simple ? 14 : 24) {
                 if !pageLayout.isEmbedded {
                     Text(title)
-                        .font(.system(size: 24, weight: .bold))
+                        .font(.system(size: simple ? 20 : 24, weight: .bold))
                         .foregroundColor(FRTheme.text)
                 }
                 content
             }
-            .padding(.horizontal, 32)
-            .padding(.top, pageLayout.isEmbedded ? 2 : 30)
-            .padding(.bottom, 32)
+            .padding(.horizontal, simple ? 28 : 32)
+            .padding(.top, pageLayout.isEmbedded ? 2 : (simple ? 16 : 30))
+            .padding(.bottom, simple ? 24 : 32)
             .frame(maxWidth: pageLayout.maxWidth, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .center)
         }
@@ -260,11 +270,12 @@ struct FRPage<Content: View>: View {
 
 /// 一组设置：小标题 + 卡片 + 可选脚注
 struct FRSection<Content: View, Header: View>: View {
+    @Environment(\.frSimple) private var simple
     @ViewBuilder let header: Header
     @ViewBuilder let content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: simple ? 6 : 8) {
             header
             content
         }
@@ -275,6 +286,36 @@ extension FRSection where Header == FRCaption {
     init(_ title: LocalizedStringKey, @ViewBuilder content: () -> Content) {
         self.header = FRCaption(title)
         self.content = content()
+    }
+}
+
+/// 标题和操作放不下时整组换行，避免按钮文字逐字折行。
+struct FRSectionToolbar<Title: View, Actions: View>: View {
+    @Environment(\.frSimple) private var simple
+    @ViewBuilder let title: Title
+    @ViewBuilder let actions: Actions
+
+    var body: some View {
+        if simple {
+            ViewThatFits(in: .horizontal) {
+                inline
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) { title }
+                    HStack(spacing: 8) { actions }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            inline
+        }
+    }
+
+    private var inline: some View {
+        HStack(spacing: 8) {
+            title
+            Spacer()
+            actions
+        }
     }
 }
 
@@ -298,9 +339,7 @@ struct FRCaption: View {
 struct FRFootnote: View {
     let text: Text
 
-    init(_ text: Text) {
-        self.text = text
-    }
+    init(_ text: Text) { self.text = text }
 
     var body: some View {
         text
@@ -314,16 +353,18 @@ struct FRFootnote: View {
 // MARK: - 卡片与行
 
 struct FRCard<Content: View>: View {
+    @Environment(\.frSimple) private var simple
     @ViewBuilder let content: Content
 
     var body: some View {
+        let radius: CGFloat = simple ? 10 : 12
         VStack(alignment: .leading, spacing: 0) {
             content
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(FRTheme.card))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(FRTheme.border, lineWidth: 1))
-        .shadow(color: FRTheme.cardShadow, radius: 3, y: 1)
+        .background(RoundedRectangle(cornerRadius: radius, style: .continuous).fill(FRTheme.card))
+        .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(FRTheme.border, lineWidth: 1))
+        .shadow(color: simple ? .clear : FRTheme.cardShadow, radius: simple ? 0 : 3, y: simple ? 0 : 1)
     }
 }
 
@@ -338,17 +379,20 @@ struct FRDivider: View {
 
 /// 标准设置行：左侧标题 + 说明，右侧放任意控件
 struct FRRow<Trailing: View>: View {
+    @Environment(\.frSimple) private var simple
     let title: Text
     var subtitle: Text? = nil
+    var keepsSubtitle: Bool = false
     @ViewBuilder let trailing: Trailing
 
     var body: some View {
-        HStack(spacing: 12) {
+        let hidesSubtitle = simple && !keepsSubtitle
+        let row = HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 title
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(FRTheme.text)
-                if let subtitle {
+                if let subtitle, !hidesSubtitle {
                     subtitle
                         .font(.system(size: 12))
                         .foregroundColor(FRTheme.mute)
@@ -358,16 +402,25 @@ struct FRRow<Trailing: View>: View {
             Spacer(minLength: 12)
             trailing
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 11)
-        .frame(minHeight: 48)
+        .padding(.horizontal, simple ? 14 : 16)
+        .padding(.vertical, simple ? 6 : 11)
+        .frame(minHeight: simple ? (subtitle != nil && !hidesSubtitle ? 52 : 38) : 48)
+
+        if hidesSubtitle, let subtitle {
+            row
+                .contentShape(Rectangle())
+                .help(subtitle)
+        } else {
+            row
+        }
     }
 }
 
 extension FRRow where Trailing == EmptyView {
-    init(title: Text, subtitle: Text? = nil) {
+    init(title: Text, subtitle: Text? = nil, keepsSubtitle: Bool = false) {
         self.title = title
         self.subtitle = subtitle
+        self.keepsSubtitle = keepsSubtitle
         self.trailing = EmptyView()
     }
 }
@@ -435,7 +488,8 @@ struct FRSegmentedPicker<Selection: Hashable>: View {
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var isSmall: Bool { controlSize == .small }
+    @Environment(\.frSimple) private var simple
+    private var isSmall: Bool { simple || controlSize == .small }
 
     init(label: LocalizedStringKey, selection: Binding<Selection>, options: [(value: Selection, titleKey: String)]) {
         self.label = label
@@ -455,6 +509,18 @@ struct FRSegmentedPicker<Selection: Hashable>: View {
     }
 
     var body: some View {
+        if simple, options.count > 2, let current = options.first(where: { $0.value == selection }) {
+            FRPicker(label: label, titleKey: current.titleKey, selection: $selection) {
+                ForEach(options, id: \.value) { option in
+                    Text(LocalizedStringKey(option.titleKey)).tag(option.value)
+                }
+            }
+        } else {
+            segments
+        }
+    }
+
+    private var segments: some View {
         HStack(spacing: 2) {
             ForEach(Array(options.enumerated()), id: \.offset) { _, option in
                 let isSelected = selection == option.value
@@ -582,7 +648,8 @@ struct FRPicker<Selection: Hashable, Content: View>: View {
         )
     }
 
-    private var isSmall: Bool { controlSize == .small }
+    @Environment(\.frSimple) private var simple
+    private var isSmall: Bool { simple || controlSize == .small }
 
     var body: some View {
         let activeHover = isHovering && isEnabled
@@ -818,6 +885,7 @@ struct FRButtonStyle: ButtonStyle {
 }
 
 private struct FRButtonBody: View {
+    @Environment(\.frSimple) private var simple
     let kind: FRButtonStyle.Kind
     let isCapsule: Bool
     let configuration: ButtonStyleConfiguration
@@ -830,7 +898,7 @@ private struct FRButtonBody: View {
 
     // 胶囊危险按钮（高 28、圆角 14）用于与同行 FRPicker 胶囊对齐；常规按钮统一圆角 8
     private var shape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: isCapsule ? 14 : 8, style: .continuous)
+        RoundedRectangle(cornerRadius: simple || isCapsule ? 14 : 8, style: .continuous)
     }
 
     private var textColor: Color {
@@ -869,19 +937,19 @@ private struct FRButtonBody: View {
     var body: some View {
         let primary = kind == .primary
         configuration.label
-            .font(.system(size: 12.5, weight: primary ? .semibold : .medium))
+            .font(.system(size: simple ? 12 : 12.5, weight: primary ? .semibold : .medium))
             .foregroundColor(textColor)
             .lineLimit(1)
             .fixedSize()
-            .padding(.horizontal, isCapsule ? 14 : 12)
-            .padding(.vertical, isCapsule ? 0 : 5)
-            .frame(height: isCapsule ? 28 : nil)
+            .padding(.horizontal, simple ? 10 : (isCapsule ? 14 : 12))
+            .padding(.vertical, simple || isCapsule ? 0 : 5)
+            .frame(height: simple ? 24 : (isCapsule ? 28 : nil))
             .background(
                 shape.fill(fillStyle)
                     .overlay(shape.fill(primary && activeHover ? Color.white.opacity(0.10) : Color.clear))
             )
             .overlay(shape.strokeBorder(borderColor, lineWidth: 1))
-            .shadow(color: .black.opacity(isCapsule ? 0.06 : 0), radius: 2, y: 1)
+            .shadow(color: .black.opacity(isCapsule && !simple ? 0.06 : 0), radius: 2, y: 1)
             .opacity(pressedOpacity)
             .contentShape(shape)
             .onHover { isHovering = $0 }

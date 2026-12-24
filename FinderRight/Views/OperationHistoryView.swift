@@ -3,6 +3,7 @@ import AppKit
 import FinderRightKit
 
 struct OperationHistoryView: View {
+    @Environment(\.frSimple) private var simple
     let store: RecentOperations
     @AppStorage(RecentOperations.capacityKey) private var savedLimit = 100
     @FRState private var records: [OperationRecord]
@@ -24,7 +25,14 @@ struct OperationHistoryView: View {
 
     var body: some View {
         FRPage(title: "操作历史") {
-            preferences
+            if simple {
+                FRSection("记录设置") {
+                    preferences
+                    FRFootnote(retentionHelp)
+                }
+            } else {
+                preferences
+            }
 
             if persistenceError != nil {
                 persistenceWarning
@@ -39,7 +47,7 @@ struct OperationHistoryView: View {
                 if visible.isEmpty {
                     noMatches
                 } else {
-                    LazyVStack(alignment: .leading, spacing: 18) {
+                    LazyVStack(alignment: .leading, spacing: simple ? 12 : 18) {
                         ForEach(OperationHistoryPresentation.dayGroups(visible)) { group in
                             daySection(group)
                         }
@@ -92,7 +100,11 @@ struct OperationHistoryView: View {
                 }
             }
         }
-        .help(Text("仅保存在这台 Mac，重启后仍保留。超出条数时移除最早的记录，不会删除你的文件。"))
+        .help(retentionHelp)
+    }
+
+    private var retentionHelp: Text {
+        Text("仅保存在这台 Mac，重启后仍保留。超出条数时移除最早的记录，不会删除你的文件。")
     }
 
     private var persistenceWarning: some View {
@@ -108,7 +120,41 @@ struct OperationHistoryView: View {
 
     // MARK: - 搜索与筛选
 
-    private func toolbar(counts: [OperationHistoryFilter.Status: Int], visibleCount: Int) -> some View {
+    @ViewBuilder private func toolbar(counts: [OperationHistoryFilter.Status: Int], visibleCount: Int) -> some View {
+        if simple {
+            VStack(alignment: .leading, spacing: 6) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        searchField.frame(minWidth: 165)
+                        kindFilter
+                        statusPicker(counts)
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        searchField
+                        HStack {
+                            kindFilter
+                            statusPicker(counts)
+                        }
+                    }
+                }
+                resultSummary(visibleCount)
+            }
+        } else {
+            classicToolbar(counts: counts, visibleCount: visibleCount)
+        }
+    }
+
+    private func statusPicker(_ counts: [OperationHistoryFilter.Status: Int]) -> some View {
+        FRPicker(label: "操作状态", titleKey: filter.status.titleKey, selection: $filter.status) {
+            ForEach(OperationHistoryFilter.Status.allCases, id: \.self) { status in
+                let title = Text(LocalizedStringKey(status.titleKey))
+                (simple ? title + Text(verbatim: "  \(counts[status, default: 0])") : title).tag(status)
+            }
+        }
+        .controlSize(.small)
+    }
+
+    private func classicToolbar(counts: [OperationHistoryFilter.Status: Int], visibleCount: Int) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 searchField
@@ -125,12 +171,7 @@ struct OperationHistoryView: View {
                     resultSummary(visibleCount)
                 }
                 VStack(alignment: .leading, spacing: 8) {
-                    FRPicker(label: "操作状态", titleKey: filter.status.titleKey, selection: $filter.status) {
-                        ForEach(OperationHistoryFilter.Status.allCases, id: \.self) { status in
-                            Text(LocalizedStringKey(status.titleKey)).tag(status)
-                        }
-                    }
-                    .controlSize(.small)
+                    statusPicker(counts)
                     resultSummary(visibleCount)
                 }
             }
@@ -235,7 +276,7 @@ struct OperationHistoryView: View {
         } content: {
             FRCard {
                 ForEach(Array(group.records.enumerated()), id: \.element.id) { index, record in
-                    if index > 0 { FRDivider().padding(.leading, 52) }
+                    if index > 0 { FRDivider().padding(.leading, simple ? 48 : 52) }
                     OperationHistoryRow(record: record, isExpanded: Binding(
                         get: { expanded.contains(record.id) },
                         set: { isOn in

@@ -10,6 +10,7 @@ private extension Notification.Name {
 
 /// 管理右键「新建文件」子菜单中的文件类型与模板：内置类型启用/禁用、自定义模板增删改、拖动调整全局排序。
 struct NewFileTab: View {
+    @Environment(\.frSimple) private var simple
     @FRState private var customTemplates: [FileTemplate] = SharedConfig.shared.customFileTemplates
     @FRState private var newFileOrder: [String] = SharedConfig.shared.newFileOrder
     @FRState private var hiddenTemplates: Set<String> = SharedConfig.shared.hiddenNewFileTemplates
@@ -93,11 +94,11 @@ struct NewFileTab: View {
 
     private var templatesSection: some View {
         FRSection {
-            HStack(spacing: 8) {
+            FRSectionToolbar {
                 FRCaption("文件类型与模板")
                 FRChip(text: Text(verbatim: "\(enabledCount)/\(items.count)"), kind: enabledCount == 0 ? .warn : .neutral)
                     .help(Text("已启用的类型数"))
-                Spacer()
+            } actions: {
                 Button("恢复默认顺序") {
                     SharedConfig.shared.newFileOrder = []
                     newFileOrder = []
@@ -176,8 +177,9 @@ struct NewFileTab: View {
                 }
             ))
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        .padding(.horizontal, simple ? 14 : 16)
+        .padding(.vertical, simple ? 5 : 10)
+        .frame(minHeight: simple ? 46 : nil)
         .frDropTarget(dropTargetId == item.id)
         .dropDestination(for: String.self) { ids, _ in
             guard let id = ids.first else { return false }
@@ -211,8 +213,9 @@ struct NewFileTab: View {
                         Button("恢复") { restoreBuiltIn(item) }
                             .buttonStyle(.frSecondary)
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
+                    .padding(.horizontal, simple ? 14 : 12)
+                    .padding(.vertical, simple ? 5 : 8)
+                    .frame(minHeight: simple ? 46 : nil)
                 }
             }
         }
@@ -325,15 +328,17 @@ struct NewFileTab: View {
 // MARK: - 图标视图
 
 private struct NewFileTemplateIcon: View {
+    @Environment(\.frSimple) private var simple
     let item: NewFileTemplateItem
 
     var body: some View {
+        let size: CGFloat = simple ? 24 : 30
         Image(systemName: item.systemImage)
-            .font(.system(size: 14, weight: .medium))
+            .font(.system(size: simple ? 12 : 14, weight: .medium))
             .foregroundColor(Color(nsColor: item.tint.dynamicLineColor()))
-            .frame(width: 30, height: 30)
+            .frame(width: size, height: size)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: simple ? 6 : 8, style: .continuous)
                     .fill(Color(nsColor: item.tint.dynamicTileColor()).opacity(0.16))
             )
     }
@@ -342,6 +347,7 @@ private struct NewFileTemplateIcon: View {
 // MARK: - 编辑/新建模板 Sheet
 
 struct EditTemplateSheet: View {
+    @Environment(\.frSimple) private var simple
     private enum Field: Hashable {
         case name
         case ext
@@ -384,9 +390,9 @@ struct EditTemplateSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: simple ? 12 : 18) {
             HStack(spacing: 12) {
-                FRIconChip(systemName: "doc.badge.plus", size: 36)
+                if !simple { FRIconChip(systemName: "doc.badge.plus", size: 36) }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(LocalizedStringKey(isEditing ? "编辑文件模板" : "新建文件模板"))
                         .font(.system(size: 17, weight: .bold))

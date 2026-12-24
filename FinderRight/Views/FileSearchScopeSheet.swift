@@ -4,6 +4,7 @@ import FinderRightKit
 
 /// 快速搜索「索引范围与排除规则」管理弹窗（保持设置页紧凑，独立承载目录列表与规则编辑）。
 struct FileSearchScopeSheet: View {
+    @Environment(\.frSimple) private var simple
     private enum SectionTab: String, CaseIterable, Hashable {
         case roots
         case exclusions
@@ -65,10 +66,10 @@ struct FileSearchScopeSheet: View {
 
     private var headerBar: some View {
         HStack(spacing: 12) {
-            FRIconChip(systemName: "folder.badge.gearshape", size: 36)
+            if !simple { FRIconChip(systemName: "folder.badge.gearshape", size: 36) }
             VStack(alignment: .leading, spacing: 2) {
                 Text("索引范围与排除规则")
-                    .font(.system(size: 16, weight: .bold))
+                    .font(.system(size: simple ? 17 : 16, weight: .bold))
                     .foregroundColor(FRTheme.text)
                 Text("自定义文件名搜索涵盖的目录，或排除无需索引的文件夹")
                     .font(.system(size: 12))

@@ -5,6 +5,7 @@ import FinderRightKit
 // MARK: - 关于 Tab
 
 struct AboutTab: View {
+    @Environment(\.frSimple) private var simple
     private let appVersion = UpdateChecker.shared.currentAppVersion
 
     @FRState private var updateStatus: UpdateCheckStatus = UpdateChecker.shared.currentStatus
@@ -18,6 +19,93 @@ struct AboutTab: View {
     }
 
     var body: some View {
+        Group {
+            if simple { simplePage } else { classicPage }
+        }
+        .onAppear {
+            performCheck(force: false)
+        }
+        .sheet(isPresented: $showingFeedback) {
+            FeedbackSheet(isPresented: $showingFeedback)
+        }
+        .sheet(isPresented: $showingChangelog) {
+            ChangelogSheet(isPresented: $showingChangelog)
+        }
+        .sheet(isPresented: $showingWebsite) {
+            WebsiteSheet(isPresented: $showingWebsite)
+        }
+        // 菜单栏「检查更新…」发起的检查与下载也同步到这里
+        .onReceive(NotificationCenter.default.publisher(for: UpdateChecker.statusDidChangeNotification)) { _ in
+            updateStatus = UpdateChecker.shared.currentStatus
+        }
+    }
+
+    private var simplePage: some View {
+        FRPage(title: "关于") {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 14) {
+                    appIdentity
+                    Spacer()
+                    updateArea
+                }
+                VStack(alignment: .leading, spacing: 10) {
+                    appIdentity
+                    updateArea
+                }
+            }
+            FRSection("版本") {
+                FRCard {
+                    aboutLink("更新日志", "各版本功能演进") { showingChangelog = true }
+                }
+            }
+            FRSection("支持与反馈") {
+                FRCard {
+                    aboutLink("GitHub 仓库", "源码与版本发布", external: true) {
+                        NSWorkspace.shared.open(ChangelogCatalog.repositoryURL)
+                    }
+                    FRDivider()
+                    aboutLink("官方网站", "介绍与安装包") { showingWebsite = true }
+                    FRDivider()
+                    aboutLink("反馈与建议", "问题与功能想法") { showingFeedback = true }
+                }
+            }
+            HStack {
+                Text(verbatim: "Copyright © 2026 FinderRight · MIT License")
+                    .font(.system(size: 11.5))
+                    .foregroundColor(FRTheme.mute)
+                Spacer()
+                starButton
+            }
+        }
+    }
+
+    private var appIdentity: some View {
+        HStack(spacing: 12) {
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable()
+                .frame(width: 64, height: 64)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(verbatim: "FinderRight").font(.system(size: 18, weight: .semibold))
+                    .foregroundColor(FRTheme.text)
+                Text("版本 \(appVersion)").font(.system(size: 12)).foregroundColor(FRTheme.mute)
+            }
+        }
+        .fixedSize()
+    }
+
+    private func aboutLink(_ title: LocalizedStringKey, _ detail: LocalizedStringKey,
+                           external: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            FRRow(title: Text(title), subtitle: Text(detail), keepsSubtitle: true) {
+                Image(systemName: external ? "arrow.up.right" : "chevron.right")
+                    .foregroundColor(FRTheme.mute)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var classicPage: some View {
         GeometryReader { geometry in
             ScrollView {
                 VStack(spacing: 0) {
@@ -99,22 +187,6 @@ struct AboutTab: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onAppear {
-            performCheck(force: false)
-        }
-        .sheet(isPresented: $showingFeedback) {
-            FeedbackSheet(isPresented: $showingFeedback)
-        }
-        .sheet(isPresented: $showingChangelog) {
-            ChangelogSheet(isPresented: $showingChangelog)
-        }
-        .sheet(isPresented: $showingWebsite) {
-            WebsiteSheet(isPresented: $showingWebsite)
-        }
-        // 菜单栏「检查更新…」发起的检查与下载也同步到这里
-        .onReceive(NotificationCenter.default.publisher(for: UpdateChecker.statusDidChangeNotification)) { _ in
-            updateStatus = UpdateChecker.shared.currentStatus
-        }
     }
 
     @ViewBuilder
@@ -232,6 +304,7 @@ private struct AboutGridCard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let radius: CGFloat = 12
         Button(action: action) {
             HStack(spacing: 10) {
                 FRIconChip(systemName: icon, size: 28, style: .subtle)
@@ -249,15 +322,15 @@ private struct AboutGridCard: View {
             .padding(.vertical, 11)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .fill(isHovering ? FRTheme.hover : FRTheme.card)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .strokeBorder(isHovering ? FRTheme.text.opacity(0.20) : FRTheme.border, lineWidth: 1)
             )
             .shadow(color: FRTheme.cardShadow, radius: 3, y: 1)
-            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { isHovering = $0 }

@@ -40,6 +40,7 @@ struct OperationHistoryRow: View {
     @FRState private var isHovering = false
     @FRState private var showTechnicalDetails = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.frSimple) private var simple
 
     private var outcome: OperationHistoryPresentation.Outcome { OperationHistoryPresentation.Outcome(record) }
     private var actionTitle: String { OperationHistoryPresentation.actionTitle(record.kind) }
@@ -87,7 +88,8 @@ struct OperationHistoryRow: View {
                 .frame(width: 12)
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 9)
+        .padding(.vertical, simple ? 5 : 9)
+        .frame(minHeight: simple ? 46 : nil)
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(isHovering ? FRTheme.hover : Color.clear)
@@ -104,10 +106,11 @@ struct OperationHistoryRow: View {
     }
 
     private var icon: some View {
-        Image(systemName: OperationHistoryPresentation.symbol(record.kind))
-            .font(.system(size: 13, weight: .medium))
+        let size: CGFloat = simple ? 24 : 28
+        return Image(systemName: OperationHistoryPresentation.symbol(record.kind))
+            .font(.system(size: simple ? 12 : 13, weight: .medium))
             .foregroundColor(tint)
-            .frame(width: 28, height: 28)
+            .frame(width: size, height: size)
             .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(tintBackground))
             .accessibilityHidden(true)
     }
@@ -145,7 +148,7 @@ struct OperationHistoryRow: View {
     // MARK: 展开详情
 
     private var details: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: simple ? 8 : 10) {
             if outcome.needsAttention || (record.cancelled && record.failure != nil) {
                 failureCallout
             }
@@ -183,9 +186,9 @@ struct OperationHistoryRow: View {
         }
         .font(.system(size: 12))
         .fixedSize(horizontal: false, vertical: true)
-        .padding(.leading, 52)
-        .padding(.trailing, 16)
-        .padding(.bottom, 12)
+        .padding(.leading, simple ? 48 : 52)
+        .padding(.trailing, simple ? 14 : 16)
+        .padding(.bottom, simple ? 8 : 12)
     }
 
     private func detailLabel(_ key: LocalizedStringKey) -> some View {
@@ -236,7 +239,7 @@ struct OperationHistoryRow: View {
             }
         }
         .foregroundColor(FRTheme.text)
-        .padding(10)
+        .padding(simple ? 8 : 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(FRTheme.warnBackground))
     }

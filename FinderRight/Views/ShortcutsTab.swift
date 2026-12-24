@@ -5,6 +5,7 @@ import FinderRightKit
 // MARK: - 快捷键 Tab
 
 struct ShortcutsTab: View {
+    @Environment(\.frSimple) private var simple
 
     private var actions: [(id: String, name: String, icon: String)] {
         let regular: [(id: String, name: String, icon: String)] = [
@@ -117,14 +118,14 @@ struct ShortcutsTab: View {
                                 .buttonStyle(.frPrimary)
                         }
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
+                    .padding(.horizontal, simple ? 14 : 16)
+                    .padding(.vertical, simple ? 8 : 12)
                     .background(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        RoundedRectangle(cornerRadius: simple ? 10 : 12, style: .continuous)
                             .fill(FRTheme.warnBackground)
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        RoundedRectangle(cornerRadius: simple ? 10 : 12, style: .continuous)
                             .strokeBorder(FRTheme.warnText.opacity(0.25), lineWidth: 1)
                     )
                 }
@@ -133,7 +134,8 @@ struct ShortcutsTab: View {
                 if needsFinderRestart && !hasAccessibility {
                     FRCard {
                         FRRow(title: Text("重启访达后新快捷键生效"),
-                              subtitle: Text("会关闭访达窗口。")) {
+                              subtitle: Text("会关闭访达窗口。"),
+                              keepsSubtitle: true) {
                             Button("重启访达") {
                                 FinderRelauncher.relaunch()
                                 needsFinderRestart = false
@@ -392,10 +394,28 @@ struct ShortcutCell: View {
 
     @FRState private var isHoveringKey = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.frSimple) private var simple
+
+    private var hasSecondLine: Bool {
+        if conflictHint != nil { return true }
+        if (actionId == FinderKeyTakeover.copyAdaptiveLinkActionId || actionId == FinderKeyTakeover.printActionId),
+           subtitleOverride != nil {
+            return true
+        }
+        if shortcut.flatMap({
+            FinderKeyTakeover.recordingConflict(for: $0, actionId: actionId, interceptorAvailable: interceptorAvailable)
+        }) != nil {
+            return true
+        }
+        if actionId == FinderKeyTakeover.toggleHiddenActionId && !interceptorAvailable {
+            return true
+        }
+        return subtitleOverride != nil
+    }
 
     var body: some View {
         HStack(spacing: 12) {
-            FRIconChip(systemName: actionIcon, style: .subtle)
+            if !simple { FRIconChip(systemName: actionIcon, size: 30, style: .subtle) }
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(LocalizedStringKey(actionName))
@@ -462,20 +482,20 @@ struct ShortcutCell: View {
                 }
                 .font(.system(size: 12, design: .monospaced))
                 .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .frame(minWidth: 84)
+                .padding(.vertical, simple ? 3 : 5)
+                .frame(minWidth: simple ? 78 : 84, minHeight: simple ? 24 : nil)
                 .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    RoundedRectangle(cornerRadius: simple ? 12 : 8, style: .continuous)
                         .fill(isRecording ? FRTheme.selection : (isHoveringKey ? FRTheme.dropdownHoverFill : FRTheme.field))
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    RoundedRectangle(cornerRadius: simple ? 12 : 8, style: .continuous)
                         .strokeBorder(
                             isRecording ? FRTheme.accentText : (isHoveringKey ? FRTheme.accentText.opacity(0.35) : FRTheme.fieldBorder),
                             lineWidth: 1
                         )
                 )
-                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: simple ? 12 : 8, style: .continuous))
             }
             .buttonStyle(.plain)
             .onHover { isHoveringKey = $0 }
@@ -488,8 +508,9 @@ struct ShortcutCell: View {
                 .allowsHitTesting(canClear)
                 .accessibilityHidden(!canClear)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        .padding(.horizontal, simple ? 14 : 16)
+        .padding(.vertical, simple ? 5 : 10)
+        .frame(minHeight: simple ? (hasSecondLine ? 52 : 38) : nil)
     }
 
     private func displayString(_ s: ActionShortcut) -> String {

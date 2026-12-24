@@ -6,6 +6,7 @@ import FinderRightKit
 
 /// 管理右键「移动到 / 复制到」使用的常用目录：添加、移除、拖动排序或按最近使用排序。
 struct FavoritesTab: View {
+    @Environment(\.frSimple) private var simple
     @StateObject private var directoryStatus = FavoriteDirectoryStatus()
     /// 手动顺序；按最近使用排序时只用于显示从未用过的目录，本身不被改写
     @FRState private var paths: [String] = SharedConfig.shared.favoriteDirectories
@@ -39,8 +40,8 @@ struct FavoritesTab: View {
             } content: {
                 FRCard {
                     pathInputRow
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 12)
+                        .padding(.horizontal, simple ? 14 : 16)
+                        .padding(.vertical, simple ? 8 : 12)
 
                     FRDivider()
 
@@ -141,7 +142,7 @@ struct FavoritesTab: View {
 
             Image(nsImage: entry?.icon ?? NSImage(systemSymbolName: "folder", accessibilityDescription: nil)!)
                 .resizable()
-                .frame(width: 28, height: 28)
+                .frame(width: simple ? 24 : 28, height: simple ? 24 : 28)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: name)
@@ -172,8 +173,9 @@ struct FavoritesTab: View {
                 remove(path)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        .padding(.horizontal, simple ? 14 : 16)
+        .padding(.vertical, simple ? 5 : 10)
+        .frame(minHeight: simple ? 46 : nil)
         .frDropTarget(dropTargetPath == path)
         .dropDestination(for: String.self) { dropped, _ in
             guard let moved = dropped.first else { return false }

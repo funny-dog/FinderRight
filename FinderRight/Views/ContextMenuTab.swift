@@ -3,6 +3,7 @@ import AppKit
 import FinderRightKit
 
 struct ContextMenuTab: View {
+    @Environment(\.frSimple) private var simple
     let layout: SettingsLayout
     @Binding var iconStyle: MenuIconStyle
     @Binding var selection: SettingsView.SettingsTab
@@ -31,14 +32,14 @@ struct ContextMenuTab: View {
     @FRState private var dropTargetID: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: layout == .classic ? 14 : 24) {
+        VStack(alignment: .leading, spacing: 14) {
             if layout == .classic {
                 classicHeader
             } else {
                 modernHeader
             }
             ScrollView {
-                VStack(alignment: .leading, spacing: layout == .modern && mode == .all ? 24 : 10) {
+                VStack(alignment: .leading, spacing: layout == .modern && mode == .all ? 14 : (simple ? 8 : 10)) {
                     switch mode {
                     case .all: catalogue
                     case .order: orderList
@@ -52,7 +53,7 @@ struct ContextMenuTab: View {
             .id(mode.rawValue + query)
             .padding(.horizontal, -3)
         }
-        .padding(.horizontal, 32)
+        .padding(.horizontal, simple ? 28 : 32)
         .padding(.top, layout == .classic ? 24 : 0)
         .frame(maxWidth: layout.contentMaxWidth, alignment: .leading)
         .onChange(of: printMode) { SharedConfig.shared.printMode = $0 }
@@ -66,12 +67,13 @@ struct ContextMenuTab: View {
     }
 
     @ViewBuilder private var classicHeader: some View {
+        let countText = String(format: NSLocalizedString("常规菜单 · 已开启 %d / %d", comment: ""),
+                               enabled.count, order.count)
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text("右键菜单")
                 .font(.system(size: 24, weight: .bold))
                 .foregroundColor(FRTheme.text)
-            Text(String(format: NSLocalizedString("常规菜单 · 已开启 %d / %d", comment: ""),
-                        enabled.count, order.count))
+            Text(countText)
                 .font(.system(size: 12))
                 .monospacedDigit()
                 .foregroundColor(FRTheme.mute)
@@ -101,25 +103,11 @@ struct ContextMenuTab: View {
                     if !showingSearch { query = "" }
                 }
             }
-            Menu {
-                Picker("右键菜单", selection: $mode) {
-                    ForEach(Mode.allCases, id: \.self) { item in
-                        Text(LocalizedStringKey(item.rawValue)).tag(item)
-                    }
-                }
-                .pickerStyle(.inline)
-            } label: {
-                if mode == .all {
-                    Image(systemName: "ellipsis.circle")
-                        .font(.system(size: 16))
-                        .frame(width: 26, height: 26)
-                } else {
-                    Text(LocalizedStringKey(mode.rawValue))
+            FRPicker(label: "右键菜单", titleKey: mode.rawValue, selection: $mode) {
+                ForEach(Mode.allCases, id: \.self) { item in
+                    Text(LocalizedStringKey(item.rawValue)).tag(item)
                 }
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
             .help("调整顺序与场景预览")
             .accessibilityLabel("调整顺序与场景预览")
         }
@@ -184,19 +172,14 @@ struct ContextMenuTab: View {
                     }
                 }
             } else {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(LocalizedStringKey(result.group.title))
-                        .font(.system(size: 11))
-                        .foregroundColor(FRTheme.mute)
-                    VStack(spacing: 0) {
+                FRSection(LocalizedStringKey(result.group.rawValue)) {
+                    FRCard {
                         ForEach(result.items) { feature in
                             if feature.id != result.items.first?.id { FRDivider() }
                             featureRow(feature)
                         }
                     }
-                    .background(FRTheme.card, in: RoundedRectangle(cornerRadius: 10))
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
-                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(FRTheme.border))
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
             }
         }
@@ -224,14 +207,17 @@ struct ContextMenuTab: View {
         let rowHeader = HStack(spacing: 10) {
             if layout == .classic { Image(systemName: feature.systemImage).frame(width: 18) }
             Text(LocalizedStringKey(feature.nameKey))
+                .fontWeight(simple ? .medium : .regular)
                 .foregroundColor(FRTheme.text)
                 .layoutPriority(1)
             Spacer(minLength: 0)
             if let opt {
-                Text(LocalizedStringKey(opt.value))
-                    .font(.system(size: 12))
-                    .lineLimit(1)
-                Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                if !simple {
+                    Text(LocalizedStringKey(opt.value))
+                        .font(.system(size: 12))
+                        .lineLimit(1)
+                }
+                Image(systemName: simple ? (expanded ? "chevron.up" : "chevron.down") : (expanded ? "chevron.down" : "chevron.right"))
                     .font(.system(size: 10, weight: .medium))
                     .frame(width: 12)
             } else if let tab = destination(id) {
@@ -243,7 +229,7 @@ struct ContextMenuTab: View {
         }
         .font(.system(size: 13))
         .foregroundColor(FRTheme.mute)
-        .frame(minHeight: layout == .classic ? 40 : 44)
+        .frame(minHeight: simple ? 38 : 40)
         .help(LocalizedStringKey(feature.descriptionKey))
 
         HStack(spacing: 14) {
@@ -267,10 +253,12 @@ struct ContextMenuTab: View {
                 }
             ))
         }
-        .padding(.leading, layout == .classic ? 32 : 16)
-        .padding(.trailing, 16)
+        .padding(.leading, simple ? 14 : 32)
+        .padding(.trailing, simple ? 14 : 16)
         if expanded {
+            if simple { FRDivider() }
             VStack(alignment: .leading, spacing: 0) { featureOptions(feature) }
+                .padding(.leading, simple ? 18 : 0)
                 .controlSize(.small)
                 .background(FRTheme.hover)
         }
@@ -279,17 +267,19 @@ struct ContextMenuTab: View {
     @ViewBuilder private func featureOptions(_ feature: MenuFeature) -> some View {
         switch feature.id {
         case MenuFeatureCatalog.copyPath:
-            FRRow(title: Text("复制路径格式"), subtitle: Text(verbatim: copyPathExample)) {
+            FRRow(title: Text("复制路径格式"), subtitle: Text(verbatim: copyPathExample), keepsSubtitle: true) {
                 FRPicker(label: "复制路径格式", titleKey: copyPathFormat.titleKey, selection: $copyPathFormat) {
                     ForEach(CopyPathFormat.allCases) { format in
                         Text(LocalizedStringKey(format.titleKey)).tag(format)
                     }
                 }
             }
-            FRFootnote(Text("多选时每行一条路径，终端转义格式用空格分隔。"))
-                .padding([.horizontal, .bottom], 12)
+            if !simple {
+                FRFootnote(Text("多选时每行一条路径，终端转义格式用空格分隔。"))
+                    .padding([.horizontal, .bottom], 12)
+            }
         case MenuFeatureCatalog.copyFileName:
-            FRRow(title: Text("复制文件名格式"), subtitle: Text(verbatim: copyFileNameExample)) {
+            FRRow(title: Text("复制文件名格式"), subtitle: Text(verbatim: copyFileNameExample), keepsSubtitle: true) {
                 FRSegmentedPicker(
                     label: "复制文件名格式",
                     selection: $copyFileNameFormat,
@@ -377,7 +367,7 @@ struct ContextMenuTab: View {
                     titleKey: \.titleKey
                 )
             }
-            FRRow(title: Text("本机打印机"), subtitle: Text(verbatim: printerStatusText)) {
+            FRRow(title: Text("本机打印机"), subtitle: Text(verbatim: printerStatusText), keepsSubtitle: true) {
                 Button("刷新") { printerService.refresh() }
                     .buttonStyle(.frSecondary)
                     .controlSize(.small)
@@ -423,8 +413,8 @@ struct ContextMenuTab: View {
                             if index + 1 < items.count { move(item.id, to: items[index + 1].id) }
                         }.disabled(index + 1 == items.count)
                     }
-                    .padding(.horizontal, 16)
-                    .frame(minHeight: layout == .classic ? 40 : 44)
+                    .padding(.horizontal, simple ? 14 : 16)
+                    .frame(minHeight: simple ? 38 : 40)
                     .frDropTarget(dropTargetID == item.id)
                     .dropDestination(for: String.self) { ids, _ in
                         dropTargetID = nil

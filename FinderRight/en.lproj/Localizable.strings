@@ -2076,3 +2076,7 @@
 "不显示结果窗口。" = "Hides the output window.";
 "仅支持 PDF、图片和纯文本的打印设置，其他格式交由默认应用。" = "Print settings apply to PDFs, images and plain text. Other formats use the default app.";
 "预览使用示例数据。" = "Preview uses sample data.";
+"版本" = "Version";
+"支持与反馈" = "Support & Feedback";
+"菜单项" = "Menu Items";
+"记录设置" = "History Settings";

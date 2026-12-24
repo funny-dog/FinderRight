@@ -5,6 +5,7 @@ import FinderRightKit
 // MARK: - 权限与扩展 Tab
 
 struct PermissionsTab: View {
+    @Environment(\.frSimple) private var simple
     @ObservedObject private var guide = PermissionGuideController.shared
 
     var body: some View {
@@ -99,14 +100,14 @@ struct PermissionsTab: View {
             }
             .buttonStyle(.frSecondary)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        .padding(.horizontal, simple ? 14 : 16)
+        .padding(.vertical, simple ? 8 : 12)
         .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: simple ? 10 : 12, style: .continuous)
                 .fill(FRTheme.warnBackground)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: simple ? 10 : 12, style: .continuous)
                 .strokeBorder(FRTheme.warnText.opacity(0.25), lineWidth: 1)
         )
     }

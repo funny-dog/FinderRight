@@ -5,9 +5,11 @@ import FinderRightKit
 // MARK: - 扩展功能
 
 struct FeaturesTab: View {
+    @Environment(\.frSimple) private var simple
     @FRState private var badgeOwnershipReclaim: Bool = SharedConfig.shared.badgeOwnershipReclaim
     @FRState private var screenshotScroll: Bool = SharedConfig.shared.screenshotScrollEnabled
     @FRState private var expanded: String?
+    @FRState private var collapsedSections: Set<String> = []
     @FRState private var showIndexScopeSheet = false
     @FRState private var showHiddenFilesSheet = false
     @ObservedObject private var globalShortcut = GlobalDirectoryShortcut.shared
@@ -18,11 +20,12 @@ struct FeaturesTab: View {
 
     var body: some View {
         FRPage(title: "扩展功能") {
-            VStack(spacing: 10) {
+            VStack(spacing: simple ? 14 : 10) {
                 quickSearchSection
+                if simple { enhancementsSection }
                 clipboardSection
                 screenshotSection
-                enhancementsSection
+                if !simple { enhancementsSection }
                 quickLookSection
             }
         }
@@ -44,14 +47,38 @@ struct FeaturesTab: View {
         indexService.refreshRootStatuses()
     }
 
-    private func section<Content: View>(_ key: String, icon: String, @ViewBuilder content: () -> Content) -> some View {
-        FRCard {
-            SettingsGroupHeader(title: key, icon: icon, expanded: expanded == key) {
-                expanded = expanded == key ? nil : key
+    @ViewBuilder private func section<Content: View>(_ key: String, icon: String, @ViewBuilder content: () -> Content) -> some View {
+        if simple {
+            let collapsed = collapsedSections.contains(key)
+            FRSection {
+                Button {
+                    if collapsed { collapsedSections.remove(key) } else { collapsedSections.insert(key) }
+                } label: {
+                    HStack {
+                        FRCaption(LocalizedStringKey(key))
+                        Spacer()
+                        Image(systemName: collapsed ? "chevron.right" : "chevron.down")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundColor(FRTheme.mute)
+                    }
+                    .padding(.trailing, 6)
+                    .frame(minHeight: 24)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityValue(collapsed ? Text("已收起") : Text("已展开"))
+            } content: {
+                if !collapsed { FRCard { content() } }
             }
-            if expanded == key {
-                FRDivider()
-                content()
+        } else {
+            FRCard {
+                SettingsGroupHeader(title: key, icon: icon, expanded: expanded == key) {
+                    expanded = expanded == key ? nil : key
+                }
+                if expanded == key {
+                    FRDivider()
+                    content()
+                }
             }
         }
     }
@@ -102,7 +129,8 @@ struct FeaturesTab: View {
                 FRDivider()
                 FRRow(title: Text(verbatim: indexService.state.statusText)
                             .foregroundColor(indexService.state.isWatchFailed ? FRTheme.warnText : FRTheme.text),
-                      subtitle: Text(verbatim: indexStorageSubtitle)) {
+                      subtitle: Text(verbatim: indexStorageSubtitle),
+                      keepsSubtitle: true) {
                     HStack(spacing: 8) {
                         if indexService.isEnabled {
                             Button("重新索引") {
@@ -124,16 +152,16 @@ struct FeaturesTab: View {
                     Text("实时监听启动失败，新文件不会自动同步，可点击「重新索引」重试")
                         .font(.system(size: 12))
                         .foregroundColor(FRTheme.warnText)
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 10)
+                        .padding(.horizontal, simple ? 14 : 16)
+                        .padding(.bottom, simple ? 6 : 10)
                 }
 
                 if indexService.isEnabled && !indexService.hasFullDiskAccess {
                     Text("尚未授予「完全磁盘访问」权限，部分目录（如桌面、文稿、下载）可能无法搜到")
                         .font(.system(size: 12))
                         .foregroundColor(FRTheme.warnText)
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 10)
+                        .padding(.horizontal, simple ? 14 : 16)
+                        .padding(.bottom, simple ? 6 : 10)
                 }
             }
 
@@ -142,7 +170,8 @@ struct FeaturesTab: View {
                 FRRow(
                     title: Text("索引范围与排除规则"),
                     subtitle: Text(verbatim: indexScopeSummary)
-                        .foregroundColor(indexService.unavailableRootCount > 0 || indexService.isScopeEmpty ? FRTheme.warnText : FRTheme.mute)
+                        .foregroundColor(indexService.unavailableRootCount > 0 || indexService.isScopeEmpty ? FRTheme.warnText : FRTheme.mute),
+                    keepsSubtitle: true
                 ) {
                     Button("管理…") {
                         showIndexScopeSheet = true
@@ -173,7 +202,8 @@ struct FeaturesTab: View {
             FRDivider()
 
             FRRow(title: Text("快速搜索全局快捷键"),
-                  subtitle: Text("可能覆盖其他应用的快捷键。")) {
+                  subtitle: Text("可能覆盖其他应用的快捷键。"),
+                  keepsSubtitle: true) {
                 FRSwitch(label: "快速搜索快捷键全局生效", isOn: Binding(
                     get: { globalShortcut.isEnabled },
                     set: { setGlobalShortcut($0) }))
@@ -182,8 +212,8 @@ struct FeaturesTab: View {
                 Text(message)
                     .font(.system(size: 12))
                     .foregroundColor(FRTheme.warnText)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 10)
+                    .padding(.horizontal, simple ? 14 : 16)
+                    .padding(.bottom, simple ? 6 : 10)
             }
         }
     }
@@ -204,7 +234,7 @@ struct FeaturesTab: View {
             }
 
             FRFootnote(Text("开启后可能隐藏网盘等扩展的同步角标。"))
-                .padding([.horizontal, .bottom], 12)
+                .padding([.horizontal, .bottom], simple ? 10 : 12)
 
             FRDivider()
 
@@ -235,7 +265,8 @@ struct FeaturesTab: View {
     private var clipboardSection: some View {
         section("剪贴板", icon: "clipboard") {
             FRRow(title: Text("启用剪贴板"),
-                  subtitle: Text("关闭后清空本机记录。")) {
+                  subtitle: Text("关闭后清空本机记录。"),
+                  keepsSubtitle: true) {
                 FRSwitch(label: "启用剪贴板", isOn: Binding(
                     get: { clipboardService.isEnabled },
                     set: { clipboardService.setEnabled($0) }))
@@ -255,8 +286,8 @@ struct FeaturesTab: View {
                 Text(verbatim: message)
                     .font(.system(size: 12))
                     .foregroundColor(FRTheme.warnText)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
+                    .padding(.horizontal, simple ? 14 : 16)
+                    .padding(.vertical, simple ? 6 : 10)
             }
         }
     }
@@ -288,7 +319,8 @@ struct FeaturesTab: View {
                 if screenshotService.mode == .snapshot {
                     FRDivider()
                     FRRow(title: Text("滚动长截图"),
-                          subtitle: Text("需辅助功能权限")) {
+                          subtitle: Text("需辅助功能权限"),
+                          keepsSubtitle: true) {
                         FRSwitch(label: "滚动长截图", isOn: Binding(
                             get: { screenshotScroll },
                             set: { screenshotScroll = $0; SharedConfig.shared.screenshotScrollEnabled = $0 }))
@@ -313,8 +345,8 @@ struct FeaturesTab: View {
                 Text(verbatim: message)
                     .font(.system(size: 12))
                     .foregroundColor(FRTheme.warnText)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
+                    .padding(.horizontal, simple ? 14 : 16)
+                    .padding(.vertical, simple ? 6 : 10)
             }
         }
     }
@@ -350,6 +382,7 @@ private struct PreviewExtensionToggle: View {
     let switchLabel: LocalizedStringKey
     var checksMarkdownConflicts = false
 
+    @Environment(\.frSimple) private var simple
     @FRState private var enabled: Bool? = nil
     @FRState private var busy = false
     @FRState private var errorMessage: String? = nil
@@ -383,8 +416,8 @@ private struct PreviewExtensionToggle: View {
                         .buttonStyle(.frSecondary)
                         .disabled(busy)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
+                .padding(.horizontal, simple ? 14 : 16)
+                .padding(.vertical, simple ? 6 : 10)
             }
             if enabled == true, hasConflict {
                 FRDivider()
@@ -393,8 +426,8 @@ private struct PreviewExtensionToggle: View {
                     .foregroundColor(FRTheme.mute)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
+                    .padding(.horizontal, simple ? 14 : 16)
+                    .padding(.vertical, simple ? 6 : 10)
             }
         }
         .onAppear { update() }

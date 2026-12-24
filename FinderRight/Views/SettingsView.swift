@@ -233,6 +233,7 @@ struct SettingsView: View {
             }
             .sheet(isPresented: $showingChangelog) {
                 ChangelogSheet(isPresented: $showingChangelog)
+                    .environment(\.frSimple, layout == .modern)
             }
             // 主题色变化时整棵视图重建，让所有动态颜色按新主题重新取值
             .id(themeRaw)
@@ -268,23 +269,24 @@ struct SettingsView: View {
                 .frame(width: 1)
 
             page
-                .padding(.top, layout == .classic ? 28 : (navigation.selectedTab.sections.isEmpty ? 10 : 40))
+                .padding(.top, layout == .classic ? 28 : (navigation.selectedTab.sections.isEmpty ? 26 : 40))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background {
                     if layout == .modern && colorScheme == .light && FRThemeID.current == .midnight { Color.white }
                     else { FRWindowBackground() }
                 }
         }
+        .environment(\.frSimple, layout == .modern)
     }
 
     @ViewBuilder
     private var page: some View {
         let tab = navigation.selectedTab
         let isEmbedded = layout == .modern && !tab.sections.isEmpty
-        VStack(alignment: .leading, spacing: 24) {
+        VStack(alignment: .leading, spacing: isEmbedded ? 14 : 24) {
             if isEmbedded && tab != .features {
                 SettingsSectionHeader(selection: $navigation.selectedTab) { EmptyView() }
-                    .padding(.horizontal, 32)
+                    .padding(.horizontal, 28)
                     .frame(maxWidth: layout.contentMaxWidth, alignment: .leading)
                     .frame(maxWidth: .infinity)
             }
@@ -316,17 +318,33 @@ struct SettingsSectionHeader<Actions: View>: View {
     @ViewBuilder let actions: Actions
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 24) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text(LocalizedStringKey(selection.parent.sidebarTitle))
-                    .font(.system(size: 24, weight: .bold))
+                    .font(.system(size: 20, weight: .bold))
                     .foregroundColor(FRTheme.text)
                 Spacer()
                 actions
             }
-            FRSegmentedPicker(label: LocalizedStringKey(selection.parent.sidebarTitle),
-                              selection: $selection,
-                              options: selection.sections.map { ($0, $0 == .features ? "功能" : $0.rawValue) })
+            HStack(spacing: 20) {
+                ForEach(selection.sections, id: \.self) { tab in
+                    let selected = selection == tab
+                    Button { selection = tab } label: {
+                        Text(LocalizedStringKey(tab == .features ? "菜单项" : tab.rawValue))
+                            .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                            .foregroundColor(selected ? FRTheme.text : FRTheme.mute)
+                            .padding(.bottom, 8)
+                            .contentShape(Rectangle())
+                            .overlay(alignment: .bottom) {
+                                if selected { Rectangle().fill(FRTheme.accent).frame(height: 2) }
+                            }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(alignment: .bottom) { FRDivider() }
         }
     }
 }
@@ -411,7 +429,7 @@ private struct SettingsSidebar: View {
                 .background(FRTheme.card, in: RoundedRectangle(cornerRadius: 6))
                 .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(FRTheme.fieldBorder))
                 .padding(.horizontal, 10)
-                .padding(.top, 48)
+                .padding(.top, 40)
             }
 
             ScrollViewReader { proxy in
@@ -449,14 +467,16 @@ private struct SettingsSidebar: View {
                     }
                 }
             }
-            .padding(.top, layout == .classic ? 22 : 12)
+            .padding(.top, layout == .classic ? 22 : 6)
             .padding(.horizontal, 10)
 
             Spacer(minLength: 0)
 
-            FRDivider()
-                .padding(.horizontal, 14)
-                .padding(.bottom, 6)
+            if layout == .classic {
+                FRDivider()
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 6)
+            }
 
             HStack {
                 SidebarVersionButton(
@@ -480,7 +500,7 @@ private struct SettingsSidebar: View {
             }
             .padding(.leading, 14)
             .padding(.trailing, 14)
-            .padding(.bottom, 10)
+            .padding(.bottom, layout == .classic ? 10 : 6)
         }
         .frame(width: 200)
         .frame(maxHeight: .infinity)
@@ -566,7 +586,7 @@ private struct SidebarItem: View {
                     .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
                     .padding(.horizontal, 10)
                     .background(RoundedRectangle(cornerRadius: 6)
-                        .fill(isSelected ? FRTheme.text.opacity(0.08) : (isHovering ? FRTheme.hover : .clear)))
+                        .fill(isSelected ? FRTheme.selection : (isHovering ? FRTheme.hover : .clear)))
                     .contentShape(Rectangle())
             }
         }
