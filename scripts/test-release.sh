@@ -50,9 +50,20 @@ with (root / "calls").open("a") as f:
     f.write(json.dumps([tool, *args]) + "\\n")
 if tool == "gh":
     if args[:2] == ["run", "list"]:
-        print(123)
+        assert all(x in args for x in ("ci.yml", "main", "workflow_dispatch", "--commit"))
+        if (root / "dispatched").exists() or mode == "running":
+            print("123 in_progress")
+        elif mode == "passed":
+            print("123 completed success")
+        elif mode == "failed":
+            print("122 completed failure")
+    elif args[:2] == ["workflow", "run"]:
+        assert args[2:] == ["ci.yml", "--ref", "main"]
+        (root / "dispatched").touch()
     elif args[:2] == ["run", "watch"]:
-        sys.exit(37)
+        assert args[2:] == ["123", "--exit-status"]
+        if mode not in ("running", "failed", "moved", "fresh"):
+            sys.exit(37)
     elif args[:2] == ["release", "create"]:
         assert "--draft" in args and "--verify-tag" in args
         if mode == "create-fails":
@@ -90,8 +101,12 @@ if tool == "gh":
 elif tool == "git":
     if args == ["rev-parse", "HEAD"]:
         print("offline-sha")
-    elif args[:1] == ["tag"] and "--points-at" in args:
-        print("v1.12.4")
+    elif args[:2] == ["rev-parse", "--git-path"]:
+        print("manifest")
+    elif args[0] == "ls-remote":
+        print(("other" if mode == "moved" else "offline-sha") + " refs/heads/main")
+    elif args[0] == "show-ref":
+        sys.exit(1)
     elif args[:1] in (["add"], ["commit"], ["tag"], ["push"]):
         if args[0] == os.environ.get("RELEASE_TEST_GIT_FAIL"):
             sys.exit(41)
@@ -119,6 +134,7 @@ else:
     def run(name, code, status=0, **extra_env):
         global count
         (root / "calls").write_text("")
+        (root / "dispatched").unlink(missing_ok=True)
         (root / "published").unlink(missing_ok=True)
         result = subprocess.run(
             ["/bin/bash", "-c", prefix + code], env={**env, **extra_env},
@@ -138,10 +154,10 @@ else:
     run("CI 失败保留退出码", 'run_timed_step ci wait_for_remote_ci dummy\necho UNREACHABLE', 37)
     calls = run("dry-run 失败阻断正式部署", 'run_timed_step deploy deploy_website\necho UNREACHABLE', 38)
     assert len(calls) == 1 and "--dry-run" in calls[0]
-    calls = run("提交失败阻断 tag", 'run_timed_step commit git_commit_and_tag 1.12.4 48\necho UNREACHABLE', 41, RELEASE_TEST_GIT_FAIL="commit")
+    calls = run("提交失败阻断 tag", 'run_timed_step commit git_commit_version 1.12.4 48\necho UNREACHABLE', 41, RELEASE_TEST_GIT_FAIL="commit")
     assert [c[1] for c in calls] == ["add", "commit"]
-    calls = run("main/tag 单次原子推送", 'run_timed_step push git_push_main_and_tag 1.12.4')
-    assert calls == [["git", "push", "--atomic", "origin", "main", "v1.12.4"]]
+    calls = run("本地准备仅提交版本", 'git_commit_version 1.12.4 48')
+    assert [c[1] for c in calls] == ["add", "commit"]
     run("Python 深度资产校验失败阻断后续", 'run_timed_step assets verify_assets 1.12.4 48\necho UNREACHABLE', 1)
     stage = root / "build/dmg-stage/FinderRight.app"
     bundles = [stage] + [stage / "Contents/PlugIns" / (name + ".appex") for name in ("FinderRightSync", "FinderRightPreview", "FinderRightMarkdown")]
@@ -176,8 +192,19 @@ echo UNREACHABLE
         calls = run("Bash 3.2 正式/草稿路径", f'run_timed_step release create_and_verify_release 1.12.4 notes {draft}')
         assert any(c[:3] == ["gh", "release", "edit"] for c in calls) == (draft == "0")
         assert (root / "published").exists() == (draft == "0")
-    calls = run("完整发布管线在 CI 失败后停止", 'publish_full_pipeline 1.12.4 notes 0\necho UNREACHABLE', 37)
-    assert [c[:3] for c in calls] == [["git", "push", "--atomic"], ["git", "rev-parse", "HEAD"], ["gh", "run", "list"], ["gh", "run", "watch"]], calls
+    pipeline = "publish_full_pipeline 1.12.4 notes 1 offline-sha"
+    calls = run("CI 失败不打标签", pipeline, 37)
+    assert [c[1] for c in calls] == ["rev-parse", "push", "run", "workflow", "run", "run"], calls
+    assert calls[1][2:] == ["--no-follow-tags", "origin", "offline-sha:refs/heads/main"]
+    for mode in ("fresh", "failed", "running", "passed"):
+        calls = run("CI 去重与标签顺序 " + mode, pipeline, RELEASE_TEST_MODE=mode)
+        assert sum(c[:3] == ["gh", "workflow", "run"] for c in calls) == (mode in ("fresh", "failed"))
+        assert sum(c[:3] == ["gh", "run", "watch"] for c in calls) == (mode != "passed")
+        assert [c for c in calls if c[1] == "tag"] == [["git", "tag", "-a", "v1.12.4", "offline-sha", "-m", "v1.12.4"]]
+        assert calls[-3] == ["git", "push", "origin", "refs/tags/v1.12.4"]
+        assert calls[-2][:3] == ["gh", "release", "create"]
+    calls = run("远端 main 变化阻断标签", pipeline, 1, RELEASE_TEST_MODE="moved")
+    assert calls[-1][1] == "ls-remote"
     for mode in ("bad-size", "bad-digest", "bad-checksum-digest", "missing", "duplicate", "uploading", "prerelease", "view-fails", "create-fails", "publish-fails"):
         status = 38 if mode == "create-fails" else 1
         calls = run(mode, 'run_timed_step release create_and_verify_release 1.12.4 notes 0\necho UNREACHABLE',
@@ -197,10 +224,19 @@ check_ci_state() { echo ci >> checks; }
 check_signing_identity() { echo signing >> checks; }
 current_version() { echo 1.12.4; }
 current_build() { echo 48; }
-prepare_local_release() { echo UNREACHABLE; }
-generate_release_notes() { echo notes > "$2"; }
+bash() { echo local-ci >> checks; }
+env() { echo build >> checks; }
+check_installed_app_safety() { :; }
+generate_release_notes() { echo notes > "$1"; }
 publish_full_pipeline() { echo publish >> checks; }
 '''
+    (root / "manifest").write_text("old-sha\n")
+    (root / "checks").write_text("")
+    run("修复后沿用版本与构建号并重新打包", prepared + """
+verify_assets() { [ "$1/$2" = "1.12.4/48" ]; }
+main 1.12.4 --publish
+""")
+    assert (root / "checks").read_text().splitlines()[-3:] == ["local-ci", "build", "publish"]
     for check in ("check_git_state", "check_versions_consistent", "check_signing_identity", "verify_assets"):
         (root / "checks").write_text("")
         run("恢复发布必须通过 " + check, prepared + f'\n{check}() {{ return 42; }}\nmain 1.12.4 --publish\necho UNREACHABLE', 42)
@@ -213,7 +249,7 @@ main 1.12.4 --publish
     run("恢复发布重新校验且不重复准备", code)
     assert (root / "checks").read_text().splitlines() == ["git", "versions", "ci", "signing", "assets", "publish"]
     assert not list(root.glob("finderright-release-notes-*")), "成功发布后应清理临时说明"
-    unique_notes = code.replace('generate_release_notes() { echo notes > "$2"; }', 'generate_release_notes() { echo "$2" >> note-paths; echo notes > "$2"; }')
+    unique_notes = code.replace('generate_release_notes() { echo notes > "$1"; }', 'generate_release_notes() { echo "$1" >> note-paths; echo notes > "$1"; }')
     run("首次生成临时说明", unique_notes)
     run("再次生成临时说明", unique_notes)
     assert len(set((root / "note-paths").read_text().splitlines())) == 2

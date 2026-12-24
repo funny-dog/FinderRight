@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# 发版脚本：固化「校验 → 本地发版准备 → 单次推送 → 等待远端CI → GitHub正式发布 → 官网/Gitee镜像 → Cloudflare部署 → 官网curl核验 → Homebrew Cask同步」的主线流程。
+# 发版脚本：固化「校验 → 本地发版准备 → 推送 main → 远端 CI → 推送标签 → GitHub正式发布 → 官网/Gitee镜像 → Cloudflare部署 → 官网curl核验 → Homebrew Cask同步」的主线流程。
 #
 #   scripts/release.sh --check                      # 发版前只读校验，不修改任何文件
-#   scripts/release.sh 1.12.4                       # 本地准备：校验 → 递增版本 → 本地完整CI → 提交与打tag → 签名打包 → 资产深度校验，输出就绪汇总与耗时表
-#   scripts/release.sh 1.12.4 --publish             # 全流程自动化发布：单次推送main+tag → 等待远端CI → 创建正式Release → 同步官网/Gitee → 部署官网 → curl核验 → 同步Homebrew Cask → 耗时统计
+#   scripts/release.sh 1.12.4                       # 本地准备：校验 → 递增版本 → 本地完整CI → 提交 → 签名打包 → 资产深度校验，输出就绪汇总与耗时表
+#   scripts/release.sh 1.12.4 --publish             # 全流程自动化发布：推送 main → 远端 CI → 推送标签 → 创建正式Release → 同步官网/Gitee → 部署官网 → curl核验 → 同步Homebrew Cask → 耗时统计
 #   scripts/release.sh 1.12.4 --publish --draft      # 仅推送到 draft Release（如需手动在网页端核验）
 #   scripts/release.sh 1.12.4 --publish --notes-file <file> # 指定更新说明文件发布
 #   scripts/release.sh 1.12.4 --sync-only           # 仅对已正式发布的版本执行全渠道同步（官网、Gitee、Cloudflare、Homebrew Cask）
@@ -142,22 +142,9 @@ $(git status --short)"
 }
 
 check_ci_state() {
-  command -v gh >/dev/null 2>&1 || { echo "提示：未安装 gh，跳过远端 CI 状态检查"; return 0; }
-  local origin_head
-  origin_head="$(git rev-parse origin/main 2>/dev/null || true)"
-  local conclusion=""
-  if [ -n "$origin_head" ]; then
-    conclusion="$(gh run list --workflow CI --commit "$origin_head" --json conclusion -q '.[0].conclusion' 2>/dev/null || true)"
-  fi
-  if [ -z "$conclusion" ]; then
-    # 日常 push main 不跑远端 CI，fallback 查询最近一次运行（如上个版本的 tag 构建或手动运行）
-    conclusion="$(gh run list --workflow CI --limit 1 --json conclusion -q '.[0].conclusion' 2>/dev/null || true)"
-  fi
-  case "$conclusion" in
-    success) echo "CI 状态：远端最近一次运行成功" ;;
-    "") echo "提示：读不到远端 CI 运行记录，本地将执行完整 CI" ;;
-    *) fail "远端最近一次 CI 结果是 ${conclusion}，必须修复后再发版" ;;
-  esac
+  command -v gh >/dev/null || fail "发版需要 GitHub CLI"
+  # 上一次失败可能正是本次要修复的问题，只预检查询权限。
+  gh run list --workflow ci.yml --limit 1 --json status >/dev/null
 }
 
 check_signing_identity() {
@@ -284,13 +271,12 @@ PY
 }
 
 generate_release_notes() {
-  local version="$1"
-  local target_file="$2"
+  local target_file="$1"
   local prev_tag
-  prev_tag="$(git describe --tags --abbrev=0 "v${version}^" 2>/dev/null || true)"
-  local range="v$version"
+  prev_tag="$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || true)"
+  local range=HEAD
   if [ -n "$prev_tag" ]; then
-    range="${prev_tag}..v$version"
+    range="${prev_tag}..HEAD"
   fi
   {
     echo "### 新增与优化"
@@ -299,35 +285,52 @@ generate_release_notes() {
   } > "$target_file"
 }
 
-git_commit_and_tag() {
+git_commit_version() {
   local version="$1"
   local build="$2"
   git add "${PLISTS[@]}"
   git commit -m "chore: 发布 v${version}（构建号 ${build}）"
-  git tag -a "v$version" -m "v$version"
-}
-
-git_push_main_and_tag() {
-  local version="$1"
-  echo "推送 main 与 tag v$version 到 GitHub..."
-  git push --atomic origin main "v$version"
 }
 
 wait_for_remote_ci() {
-  local target_sha="$1"
-  echo "等待远端针对提交 $target_sha 的 GitHub Actions CI 启动..."
-  local run_id=""
-  for i in {1..30}; do
-    run_id="$(gh run list --workflow CI --commit "$target_sha" --json databaseId -q '.[0].databaseId' 2>/dev/null || true)"
-    if [ -n "$run_id" ]; then
-      break
-    fi
-    sleep 3
-  done
-  [ -n "$run_id" ] || fail "未能在 90 秒内检测到针对提交 $target_sha 的 CI 运行记录"
-  echo "远端 CI 正在运行 (Run ID: $run_id)，等待完成..."
+  local target_sha="$1" run previous_id="" run_id status conclusion i
+  local query=(gh run list --workflow ci.yml --branch main --event workflow_dispatch
+    --commit "$target_sha" --limit 1 --json databaseId,status,conclusion
+    -q '.[0] | select(. != null) | [.databaseId, .status, .conclusion] | @tsv')
+  run="$("${query[@]}")"
+  read -r run_id status conclusion <<< "$run"
+  if [ "$status" = completed ] && [ "$conclusion" = success ]; then
+    echo "复用提交 $target_sha 已通过的 CI ($run_id)"
+    return
+  fi
+  if [ -z "$run_id" ] || [ "$status" = completed ]; then
+    previous_id="$run_id"
+    gh workflow run ci.yml --ref main
+    for i in {1..30}; do
+      run="$("${query[@]}")"
+      read -r run_id status conclusion <<< "$run"
+      if [ -n "$run_id" ] && [ "$run_id" != "$previous_id" ]; then
+        break
+      fi
+      sleep 3
+    done
+    [ -n "$run_id" ] && [ "$run_id" != "$previous_id" ] || fail "未找到提交 $target_sha 的新 CI 记录"
+  fi
+  echo "等待提交 $target_sha 的 CI ($run_id)"
   gh run watch "$run_id" --exit-status
-  echo "远端 GitHub Actions CI 运行通过！"
+}
+
+publish_tag() {
+  local tag="v$1" sha="$2" remote
+  remote="$(git ls-remote origin refs/heads/main)"
+  [ "${remote%%[[:space:]]*}" = "$sha" ] && [ "$(git rev-parse HEAD)" = "$sha" ] \
+    || fail "CI 期间 main 或 HEAD 已变化，停止发布"
+  if git show-ref --verify --quiet "refs/tags/$tag"; then
+    [ "$(git rev-parse "$tag^{commit}")" = "$sha" ] || fail "$tag 指向其他提交"
+  else
+    git tag -a "$tag" "$sha" -m "$tag"
+  fi
+  git push origin "refs/tags/$tag"
 }
 
 create_and_verify_release() {
@@ -436,16 +439,39 @@ PY
 
 prepare_local_release() {
   local new_version="$1"
-  check_new_version "$new_version"
-  local next_build=$(( $(current_build) + 1 ))
-
+  local build manifest
+  build="$(current_build)"
+  manifest="$(git rev-parse --git-path finderright-release)"
+  RELEASE_SHA="$(git rev-parse HEAD)"
   run_timed_step "校验应用内更新日志覆盖 v$new_version" check_changelog_version "$new_version"
-  run_timed_step "更新版本号与构建号 ($new_version build $next_build)" bump_version "$new_version"
-  run_timed_step "运行完整本地 CI (bash scripts/ci.sh)" bash scripts/ci.sh
-  run_timed_step "提交 Info.plist 并打本地 tag" git_commit_and_tag "$new_version" "$next_build"
+  if [ "$new_version" != "$(current_version)" ]; then
+    git show-ref --verify --quiet "refs/tags/v$(current_version)" \
+      || fail "v$(current_version) 尚未打标签，请沿用该版本恢复发布"
+    check_new_version "$new_version"
+    build=$((build + 1))
+    run_timed_step "更新版本号与构建号 ($new_version build $build)" bump_version "$new_version"
+    run_timed_step "运行完整本地 CI" bash scripts/ci.sh
+    run_timed_step "提交 Info.plist" git_commit_version "$new_version" "$build"
+    RELEASE_SHA="$(git rev-parse HEAD)"
+  else
+    if git show-ref --verify --quiet "refs/tags/v$new_version"; then
+      [ "$(git rev-parse "v$new_version^{commit}")" = "$RELEASE_SHA" ] || fail "已有标签指向其他提交"
+    fi
+    if [ -f "$manifest" ] && [ "$(head -1 "$manifest")" = "$RELEASE_SHA" ]; then
+      tail -n +2 "$manifest" | shasum -a 256 -c - || fail "已准备的发布件发生变化"
+      run_timed_step "恢复发布：深度校验发布资产与签名" verify_assets "$new_version" "$build"
+      return
+    fi
+    echo "沿用 v$new_version (build $build)，重新验证当前提交并打包"
+    run_timed_step "运行完整本地 CI" bash scripts/ci.sh
+  fi
   run_timed_step "签名并打包发布件 (RELEASE=1 bash scripts/build.sh)" env RELEASE=1 bash scripts/build.sh
-  run_timed_step "深度校验发布资产与签名" verify_assets "$new_version" "$next_build"
+  run_timed_step "深度校验发布资产与签名" verify_assets "$new_version" "$build"
   run_timed_step "安全复核（保留本机已安装版本）" check_installed_app_safety
+  {
+    echo "$RELEASE_SHA"
+    shasum -a 256 FinderRight.dmg "FinderRight-v$new_version.zip"
+  } > "$manifest"
 }
 
 sync_all_channels() {
@@ -541,11 +567,11 @@ publish_full_pipeline() {
   local notes_file="$2"
   local is_draft="$3"
 
-  run_timed_step "单次推送 main 与 tag 到 GitHub" git_push_main_and_tag "$version"
-
-  local release_sha
-  release_sha="$(git rev-parse HEAD)"
-  run_timed_step "等待远端 GitHub Actions CI 完成" wait_for_remote_ci "$release_sha"
+  local release_sha="$4"
+  [ "$(git rev-parse HEAD)" = "$release_sha" ] || fail "准备发布后 HEAD 已变化"
+  run_timed_step "推送 main" git push --no-follow-tags origin "$release_sha:refs/heads/main"
+  run_timed_step "远端 GitHub Actions CI" wait_for_remote_ci "$release_sha"
+  run_timed_step "创建并推送 v$version 标签" publish_tag "$version" "$release_sha"
 
   run_timed_step "创建 GitHub Release 并上传资产" create_and_verify_release "$version" "$notes_file" "$is_draft"
 
@@ -615,39 +641,26 @@ main() {
     exit 0
   fi
 
-  # 检查当前是否已经生成了该版本的 commit 与 tag
   echo "=== 发版前校验 ==="
   check_git_state
   check_versions_consistent
   check_ci_state
   check_signing_identity
 
-  TAG_AT_HEAD="$(git tag --points-at HEAD --list "v$VERSION")"
-  IS_PREPARED=0
-  if [ "$TAG_AT_HEAD" = "v$VERSION" ] && [ "$(current_version)" = "$VERSION" ]; then
-    echo "检测到 HEAD 已打上标签 v${VERSION}，重新校验发布资产。"
-    IS_PREPARED=1
-    run_timed_step "恢复发布：深度校验发布资产与签名" verify_assets "$VERSION" "$(current_build)"
-  fi
-
-  if [ "$IS_PREPARED" = "0" ]; then
-    echo ""
-    echo "=== 执行本地发版准备 (Phase 1) ==="
-    prepare_local_release "$VERSION"
-  fi
+  prepare_local_release "$VERSION"
 
   # 准备更新说明
   TMP_NOTES=""
   if [ -z "$NOTES_FILE" ]; then
     TMP_NOTES="$(mktemp "${TMPDIR:-/tmp}/finderright-release-notes-XXXXXX")"
-    generate_release_notes "$VERSION" "$TMP_NOTES"
+    generate_release_notes "$TMP_NOTES"
     NOTES_FILE="$TMP_NOTES"
   fi
 
   if [ "$PUBLISH" = "1" ]; then
     echo ""
     echo "=== 执行自动化发布与全渠道同步 (Phase 2) ==="
-    publish_full_pipeline "$VERSION" "$NOTES_FILE" "$DRAFT"
+    publish_full_pipeline "$VERSION" "$NOTES_FILE" "$DRAFT" "$RELEASE_SHA"
     [ -z "$TMP_NOTES" ] || rm -f "$TMP_NOTES"
     print_timing_summary
     echo "🎉 FinderRight v$VERSION 发布流程全部完成！"
@@ -662,7 +675,7 @@ main() {
   echo "版本号：v$VERSION (构建号 $(current_build))"
   echo "本地最新提交：$(git log -1 --oneline)"
   echo "待推送提交数：$(git rev-list --count origin/main..HEAD)"
-  echo "待推送标签：v$VERSION"
+  echo "远端 CI 通过后创建标签：v$VERSION"
   echo ""
   echo "更新说明草稿预览 ($NOTES_FILE)："
   echo "-----------------------------------------"
