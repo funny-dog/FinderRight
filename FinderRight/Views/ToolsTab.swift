@@ -114,7 +114,7 @@ struct ToolsTab: View {
                     .resizable()
                     .frame(width: 28, height: 28)
             } else {
-                FRIconChip(systemName: terminal.icon, size: 30, style: .subtle)
+                FRIconChip(systemName: terminal.icon, style: .subtle)
             }
             Text(NSLocalizedString(terminal.name, comment: ""))
                 .font(.system(size: 13, weight: .semibold))

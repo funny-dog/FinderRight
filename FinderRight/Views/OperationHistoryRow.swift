@@ -101,11 +101,10 @@ struct OperationHistoryRow: View {
     }
 
     private var icon: some View {
-        let size: CGFloat = 28
-        return Image(systemName: OperationHistoryPresentation.symbol(record.kind))
+        Image(systemName: OperationHistoryPresentation.symbol(record.kind))
             .font(.system(size: 13, weight: .medium))
             .foregroundColor(tint)
-            .frame(width: size, height: size)
+            .frame(width: 28, height: 28)
             .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(tintBackground))
             .accessibilityHidden(true)
     }

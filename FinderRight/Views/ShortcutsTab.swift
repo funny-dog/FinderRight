@@ -244,6 +244,13 @@ struct ShortcutsTab: View {
         return hasAccessibility || (actionId == FinderKeyTakeover.goToDirectoryActionId && globalShortcut.isRegistered)
     }
 
+    private func canInterceptWhenRecording(for actionId: String) -> Bool {
+        if actionId == clipboardAction.id || actionId == screenshotAction.id {
+            return true
+        }
+        return hasAccessibility || (actionId == FinderKeyTakeover.goToDirectoryActionId && globalShortcut.isEnabled)
+    }
+
     private func toggleRecording(for actionId: String) {
         if recordingActionId == actionId {
             stopRecording()
@@ -272,7 +279,7 @@ struct ShortcutsTab: View {
                 let rawChars = keyFromCode ?? event.charactersIgnoringModifiers?.lowercased()
                 guard let chars = rawChars, !chars.isEmpty else { return nil }
                 let hasPrimaryModifier = !cleanMods.intersection([.command, .option, .control]).isEmpty
-                let allowFunctionKey = self.interceptorAvailable(for: targetId) && FinderKeyTakeover.isFunctionKey(chars)
+                let allowFunctionKey = self.canInterceptWhenRecording(for: targetId) && FinderKeyTakeover.isFunctionKey(chars)
                 guard hasPrimaryModifier || allowFunctionKey else { return nil }
                 self.finishRecording(ActionShortcut(key: chars, modifiers: Int(cleanMods.rawValue)), for: targetId)
             }
@@ -300,7 +307,7 @@ struct ShortcutsTab: View {
 
     private func finishRecording(_ newShortcut: ActionShortcut?, for actionId: String) {
         if let candidate = newShortcut {
-            let available = interceptorAvailable(for: actionId)
+            let available = canInterceptWhenRecording(for: actionId)
             // 已授权：按键拦截抢在访达之前处理，只拦系统全局快捷键；未授权：除剪切 / 粘贴外退回服务快捷键，照旧拦截
             if let reserved = FinderKeyTakeover.recordingConflict(for: candidate, actionId: actionId,
                                                                    interceptorAvailable: available) {

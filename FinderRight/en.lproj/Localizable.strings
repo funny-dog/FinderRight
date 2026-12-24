@@ -1300,8 +1300,6 @@
 "FinderRight 快照" = "FinderRight Snapshot";
 "通过菜单栏或全局快捷键快速截图" = "Capture via menu bar or global shortcut";
 "唤起系统原生截图（⌘⇧5），免录制权限" = "Open macOS Screenshot (⌘⇧5), no permission needed";
-"定格框选，支持标注" = "Freeze screen to select and annotate";
-"在截图工具条显示长截图按钮，需辅助功能权限" = "Show a scroll-capture button in the toolbar; needs Accessibility permission";
 "长截图" = "Scroll";
 "滚动长截图" = "Scrolling Capture";
 "退出滚动长截图" = "Exit Scrolling Capture";
@@ -1971,13 +1969,9 @@
 "取消隐藏" = "Unhide";
 "隐藏或恢复选中项；可在「设置 → 扩展功能 → 访达增强」找回" = "Hide or unhide selected items; find them again in Settings → Extras → Finder Enhancements";
 "管理已隐藏文件" = "Manage Hidden Files";
-"查看并恢复通过 FinderRight 隐藏的文件与文件夹" = "View and restore files and folders hidden by FinderRight";
 "通过 FinderRight 隐藏的文件" = "Files Hidden by FinderRight";
-"关闭右键开关或清空操作历史后，仍可在此找回" = "Still available after turning off the menu option or clearing operation history";
-"隐藏仅设置文件隐藏标记，不会加密或限制访问，搜索工具仍可能找到。在访达按 ⇧⌘. 可临时显示全部隐藏文件。" = "Hiding only sets the hidden flag; it does not encrypt files or restrict access, and search tools may still find them. Press ⇧⌘. in Finder to temporarily show all hidden files.";
 "你仍可在访达按 ⇧⌘. 显示隐藏文件，再选中目标右键取消隐藏。" = "You can still press ⇧⌘. in Finder to show hidden files, then right-click an item to unhide it.";
 "通过 FinderRight 隐藏的文件会显示在这里" = "Files hidden by FinderRight will appear here";
-"在访达按 ⇧⌘. 可临时显示并恢复其他隐藏文件。" = "Press ⇧⌘. in Finder to temporarily show and restore other hidden items.";
 "暂不可用" = "Unavailable";
 "移除记录" = "Remove Record";
 "已取消隐藏" = "Unhidden";
@@ -2027,7 +2021,6 @@
 /* 弹窗精简提示 */
 "找不到结果文件，可能已被移动或删除" = "Result files not found; they may have been moved or deleted";
 "找不到这个文件夹，可能已被移动或删除" = "Folder not found; it may have been moved or deleted";
-"可在其他应用中用同一快捷键唤起，可能覆盖部分应用原有快捷键，可随时关闭" = "Invoke from other apps with the same shortcut. This may override existing app shortcuts and can be turned off anytime.";
 "FinderRight %@ 已是最新版本" = "FinderRight %@ is up to date";
 "已停止保留操作历史，不影响文件与撤销" = "Stopped keeping operation history; files and undo are unaffected";
 "已改为保留最近 %d 条，不影响文件与撤销" = "Now keeping the latest %d entries; files and undo are unaffected";
@@ -2053,15 +2046,11 @@
 "非阻塞操作提示升级为轻量 Toast 通知，减少设置页与更新检查的弹窗打断" = "Replaced interrupting confirmation alerts in Settings and update checks with lightweight non-blocking toast notifications";
 
 "打开方式" = "Open With";
-"仅支持主目录或外接磁盘。" = "Home folder or external drives only.";
 "可能覆盖其他应用的快捷键。" = "May override shortcuts in other apps.";
 "关闭后清空本机记录。" = "Turning this off clears local history.";
 "需辅助功能权限" = "Requires Accessibility permission";
-"双击编辑自定义模板。" = "Double-click to edit a custom template.";
 "Delete 清除，Esc 取消。" = "Delete to clear, Esc to cancel.";
 "会关闭访达窗口。" = "Closes Finder windows.";
 "切换后自动重启。" = "Restarts after switching.";
 "不显示结果窗口。" = "Hides the output window.";
-"仅支持 PDF、图片和纯文本的打印设置，其他格式交由默认应用。" = "Print settings apply to PDFs, images and plain text. Other formats use the default app.";
-"预览使用示例数据。" = "Preview uses sample data.";
 "尚未添加自定义排除规则" = "No custom exclusions yet";

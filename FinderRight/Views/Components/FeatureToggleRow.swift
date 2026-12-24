@@ -17,7 +17,7 @@ struct FeatureToggleRow<Trailing: View>: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            FRIconChip(systemName: feature.systemImage, size: 30, style: .subtle)
+            FRIconChip(systemName: feature.systemImage, style: .subtle)
 
             Text(LocalizedStringKey(feature.nameKey))
                 .font(.system(size: 13, weight: .semibold))

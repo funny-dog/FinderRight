@@ -44,7 +44,7 @@ struct FeaturesTab: View {
         indexService.refreshRootStatuses()
     }
 
-    @ViewBuilder private func section<Content: View>(_ key: String, icon: String, @ViewBuilder content: () -> Content) -> some View {
+    private func section<Content: View>(_ key: String, icon: String, @ViewBuilder content: () -> Content) -> some View {
         FRCard {
             SettingsGroupHeader(title: key, icon: icon, expanded: expanded == key) {
                 expanded = expanded == key ? nil : key

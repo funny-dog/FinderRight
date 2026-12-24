@@ -241,7 +241,6 @@ extension EnvironmentValues {
         get { self[FRSettingsKey.self] }
         set { self[FRSettingsKey.self] = newValue }
     }
-
 }
 
 struct FRPage<Content: View>: View {
@@ -340,13 +339,12 @@ struct FRCard<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
-        let radius: CGFloat = 12
         VStack(alignment: .leading, spacing: 0) {
             content
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: radius, style: .continuous).fill(FRTheme.card))
-        .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(FRTheme.border, lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(FRTheme.card))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(FRTheme.border, lineWidth: 1))
         .shadow(color: FRTheme.cardShadow, radius: 3, y: 1)
     }
 }

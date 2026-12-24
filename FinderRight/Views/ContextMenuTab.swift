@@ -110,7 +110,7 @@ struct ContextMenuTab: View {
         }
         return MenuSettingsGroup.allCases.compactMap { group in
             let items = group.features.filter { item in
-                term.isEmpty || contains(group.rawValue) || contains(group.title) || contains(item.nameKey)
+                term.isEmpty || contains(group.rawValue) || contains(item.nameKey)
                     || contains(item.descriptionKey) || (option(item.id).map { contains($0.name) || contains($0.value) } ?? false)
             }
             return items.isEmpty ? nil : (group, items)
@@ -439,15 +439,6 @@ private extension MenuSettingsGroup {
         case .media: return "photo"
         case .archive: return "archivebox"
         case .display: return "eye"
-        }
-    }
-
-    var title: String {
-        switch self {
-        case .copy: return "复制"
-        case .files: return "文件"
-        case .open: return "打开"
-        default: return rawValue
         }
     }
 }

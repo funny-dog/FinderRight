@@ -142,17 +142,15 @@ struct PermissionBlock: View {
                 .accessibilityIdentifier("\(accessibilityScope).steps")
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 16)
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var statusIcon: some View {
-        let iconSize: CGFloat = 30
-        return Image(systemName: granted ? "checkmark.shield.fill" : "exclamationmark.shield.fill")
+        Image(systemName: granted ? "checkmark.shield.fill" : "exclamationmark.shield.fill")
             .font(.system(size: 15, weight: .medium))
             .foregroundColor(granted ? FRTheme.okText : FRTheme.warnText)
-            .frame(width: iconSize, height: iconSize)
+            .frame(width: 30, height: 30)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(granted ? FRTheme.okBackground : FRTheme.warnBackground)

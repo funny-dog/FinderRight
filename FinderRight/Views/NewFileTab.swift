@@ -205,10 +205,8 @@ struct NewFileTab: View {
     }
 
     private func displayTitle(_ item: NewFileTemplateItem) -> String {
-        let title = item.isCustom ? item.name : NSLocalizedString(item.name, comment: "")
-        let suffix = ".\(item.fileExtension)"
-        guard !title.hasSuffix(suffix), !title.hasSuffix("(\(suffix))") else { return title }
-        return "\(title) (\(suffix))"
+        let parts = titleParts(item)
+        return parts.extensionText.map { "\(parts.name) (\($0))" } ?? parts.name
     }
 
     private func edit(_ item: NewFileTemplateItem) {
@@ -269,11 +267,10 @@ private struct NewFileTemplateIcon: View {
     let item: NewFileTemplateItem
 
     var body: some View {
-        let size: CGFloat = 26
         Image(systemName: item.systemImage)
             .font(.system(size: 13, weight: .medium))
             .foregroundColor(Color(nsColor: item.tint.dynamicLineColor()))
-            .frame(width: size, height: size)
+            .frame(width: 26, height: 26)
             .background(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .fill(Color(nsColor: item.tint.dynamicTileColor()).opacity(0.16))

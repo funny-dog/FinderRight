@@ -316,7 +316,6 @@ private struct SettingsSidebar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let rowSpacing: CGFloat = 2
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
                 Image(nsImage: NSApp.applicationIconImage)
@@ -332,9 +331,9 @@ private struct SettingsSidebar: View {
 
             ScrollViewReader { proxy in
                 ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: isCompactSidebar ? rowSpacing : 16) {
+                    VStack(alignment: .leading, spacing: isCompactSidebar ? 2 : 16) {
                         ForEach(SettingsView.SettingsTab.sidebarGroups) { group in
-                            VStack(alignment: .leading, spacing: rowSpacing) {
+                            VStack(alignment: .leading, spacing: 2) {
                                 if !isCompactSidebar {
                                     Text(group.titleKey)
                                         .font(.system(size: 11, weight: .semibold))

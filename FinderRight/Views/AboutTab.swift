@@ -231,7 +231,6 @@ private struct AboutGridCard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let radius: CGFloat = 12
         Button(action: action) {
             HStack(spacing: 10) {
                 FRIconChip(systemName: icon, size: 28, style: .subtle)
@@ -249,15 +248,15 @@ private struct AboutGridCard: View {
             .padding(.vertical, 11)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(isHovering ? FRTheme.hover : FRTheme.card)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .strokeBorder(isHovering ? FRTheme.text.opacity(0.20) : FRTheme.border, lineWidth: 1)
             )
             .shadow(color: FRTheme.cardShadow, radius: 3, y: 1)
-            .contentShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { isHovering = $0 }

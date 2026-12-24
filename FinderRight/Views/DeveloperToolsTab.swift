@@ -100,7 +100,7 @@ struct DeveloperToolsTab: View {
 
     private func commandRow(_ command: DeveloperCommand) -> some View {
         HStack(spacing: 12) {
-            FRIconChip(systemName: command.resolvedSymbol, size: 30, theme: command.resolvedTheme)
+            FRIconChip(systemName: command.resolvedSymbol, theme: command.resolvedTheme)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(verbatim: command.name)
