@@ -386,6 +386,13 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
             onTogglePinItem: { [weak self] item in
                 self?.togglePinnedItem(item)
             },
+            onRemoveRecent: { [weak self] item in
+                guard let self, item.kind == .recent else { return }
+                self.searchQueue.async { [store = self.config.quickSearchUsage] in
+                    store.hideRecent(item.path)
+                }
+                self.runSearch(for: self.viewModel.query, immediate: true)
+            },
             onOpenActionsForItem: { [weak self] item in
                 self?.enterActions(for: item)
             },
@@ -1820,7 +1827,7 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
             guard !self.isQueryCancelled(gen) else { return }
             var usedIndexRevision = service.currentCommittedRevision
             let standardApps = service.standardApps
-            let usage = mode == .files ? self.config.quickSearchUsage.snapshot() : QuickSearchUsage()
+            let usage = mode == .path ? QuickSearchUsage() : self.config.quickSearchUsage.snapshot()
             let result = QuickSearchEngine.search(
                 query: rawQuery,
                 home: home,
@@ -1828,7 +1835,7 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
                 pinnedPaths: pinnedPaths,
                 standardApps: standardApps,
                 usage: usage,
-                recallScope: usage.entries.isEmpty ? nil : service.recallScope,
+                recallScope: mode == .files && !usage.entries.isEmpty ? service.recallScope : nil,
                 isCancelled: { self.isQueryCancelled(gen) },
                 indexSearch: { q, limit in
                     let (matches, rev) = service.searchWithRevision(query: q, limit: limit, isCancelled: { [weak self] in
@@ -1843,7 +1850,6 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
             let hasConfigured = result.mode == .favorites
                 ? QuickSearchEngine.hasExistingFavoriteDirectories(favorites)
                 : nil
-            let hasPinned = result.mode == .favorites && result.items.contains(where: \.isPinned)
             DispatchQueue.main.async { [weak self] in
                 guard let self, !self.isClosing, !self.isQueryCancelled(gen),
                       self.viewModel.layer == .search else { return }
@@ -1853,9 +1859,6 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
                 }
                 if let hasConfigured, self.viewModel.hasConfiguredFavorites != hasConfigured {
                     self.viewModel.hasConfiguredFavorites = hasConfigured
-                }
-                if self.viewModel.hasPinnedItems != hasPinned {
-                    self.viewModel.hasPinnedItems = hasPinned
                 }
                 self.viewModel.mode = result.mode
                 self.viewModel.items = result.items

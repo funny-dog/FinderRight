@@ -41,7 +41,6 @@ final class QuickSearchViewModel: ObservableObject {
     @Published var selectedId: String?
     @Published var errorMessage: String?
     @Published var hasConfiguredFavorites: Bool = false
-    @Published var hasPinnedItems: Bool = false
     @Published var isIndexEnabled: Bool
     @Published var includeHiddenDirectories: Bool
     @Published var isIndexScopeEmpty: Bool
@@ -282,6 +281,7 @@ struct QuickSearchView: View {
     let onOpen: (QuickSearchResultItem) -> Void
     let onCopyPath: (QuickSearchResultItem) -> Void
     let onTogglePinItem: (QuickSearchResultItem) -> Void
+    let onRemoveRecent: (QuickSearchResultItem) -> Void
     let onOpenActionsForItem: (QuickSearchResultItem) -> Void
     let onOpenActionsForCurrentSelection: () -> Void
     let onActivateAction: (QuickSearchAvailableAction) -> Void
@@ -411,9 +411,8 @@ struct QuickSearchView: View {
         case .search:
             switch viewModel.mode {
             case .favorites:
-                if viewModel.hasPinnedItems {
-                    let hasNonPinned = viewModel.items.contains(where: { !$0.isPinned })
-                    FRChip(text: Text(hasNonPinned ? "置顶与常用" : "已置顶"), kind: .accent)
+                if viewModel.items.contains(where: { $0.isPinned || $0.kind == .recent }) {
+                    FRChip(text: Text("常用"), kind: .accent)
                         .accessibilityIdentifier("quickSearch.target")
                 } else {
                     FRChip(text: Text(viewModel.hasConfiguredFavorites ? "常用目录" : "快捷目录"), kind: .neutral)
@@ -645,6 +644,7 @@ struct QuickSearchView: View {
                                 onOpen: { onOpen($0) },
                                 onCopyPath: { onCopyPath($0) },
                                 onTogglePinItem: { onTogglePinItem($0) },
+                                onRemoveRecent: onRemoveRecent,
                                 onDragBegan: { onDragBegan($0) },
                                 onDragEnded: { op, outside in onDragEnded(op, outside) },
                                 onActivate: { onRevealInFinder(item) }
@@ -1005,6 +1005,7 @@ private struct QuickSearchResultRow: View {
     let onOpen: (QuickSearchResultItem) -> Void
     let onCopyPath: (QuickSearchResultItem) -> Void
     let onTogglePinItem: (QuickSearchResultItem) -> Void
+    let onRemoveRecent: (QuickSearchResultItem) -> Void
     let onDragBegan: (QuickSearchResultItem) -> Void
     let onDragEnded: (NSDragOperation, Bool) -> Void
     let onActivate: () -> Void
@@ -1052,6 +1053,12 @@ private struct QuickSearchResultRow: View {
                     .rotationEffect(.degrees(45))
                     .help(Text("已置顶"))
                     .accessibilityHidden(true)
+            } else if item.kind == .recent {
+                Image(systemName: "clock")
+                    .font(.system(size: 11))
+                    .foregroundColor(FRTheme.mute)
+                    .help(Text("最近使用"))
+                    .accessibilityHidden(true)
             }
 
             if item.kind == .exactPath {
@@ -1072,6 +1079,7 @@ private struct QuickSearchResultRow: View {
                 onOpen: onOpen,
                 onCopyPath: onCopyPath,
                 onTogglePinItem: onTogglePinItem,
+                onRemoveRecent: onRemoveRecent,
                 onHoverChanged: { isHovering = $0 },
                 onDragBegan: onDragBegan,
                 onDragEnded: onDragEnded

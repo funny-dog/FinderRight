@@ -4,6 +4,7 @@ public struct QuickSearchUsage: Codable, Equatable {
     public struct Entry: Codable, Equatable {
         public let count: Int
         public let lastUsedAt: Date
+        fileprivate var hiddenFromRecents: Bool?
 
         public func bonus(at now: Date) -> Int {
             let base: Int
@@ -39,6 +40,17 @@ public struct QuickSearchUsage: Codable, Equatable {
         }) {
             entries.removeValue(forKey: oldest.key)
         }
+    }
+
+    fileprivate mutating func hideRecent(_ path: String) {
+        entries[FileSearchIndexPolicy.normalizePath(path)]?.hiddenFromRecents = true
+    }
+
+    var recentPaths: [String] {
+        entries.filter { $0.value.hiddenFromRecents != true }.sorted {
+            if $0.value.lastUsedAt != $1.value.lastUsedAt { return $0.value.lastUsedAt > $1.value.lastUsedAt }
+            return $0.key < $1.key
+        }.map(\.key)
     }
 
     mutating func removeMissing() {
@@ -77,6 +89,18 @@ public final class QuickSearchUsageStore {
         usage.removeMissing()
         guard FileManager.default.fileExists(atPath: path) else { return }
         usage.record(path)
+        save(usage)
+    }
+
+    public func hideRecent(_ path: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        var usage = load()
+        usage.hideRecent(path)
+        save(usage)
+    }
+
+    private func save(_ usage: QuickSearchUsage) {
         cached = usage
         do {
             try PrivateStorage.ensurePrivateDirectory(fileURL.deletingLastPathComponent())

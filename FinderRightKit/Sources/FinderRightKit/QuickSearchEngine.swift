@@ -11,6 +11,7 @@ public enum QuickSearchMode: Equatable {
 public struct QuickSearchResultItem: Identifiable, Equatable {
     public enum Kind: Equatable {
         case pinned
+        case recent
         case favorite
         case exactPath
         case pathCompletion
@@ -109,14 +110,20 @@ public enum QuickSearchEngine {
                 appByPath: appByPath,
                 limit: limit
             )
-            let pinnedUsed = Set(pinned.map(\.path))
-            let remaining = max(0, limit - pinned.count)
-            let favorites = remaining > 0
-                ? favoriteItems(favoriteDirectories: favoriteDirectories, home: normalizedHome, limit: limit)
-                    .filter { !pinnedUsed.contains($0.path) }
-                    .prefix(remaining)
-                : [][...]
-            return (.favorites, pinned + Array(favorites))
+            var items = pinned
+            let slots = min(8, limit) - pinned.count
+            if slots > 0 {
+                items += homeItems(
+                    paths: usage.recentPaths.filter { !pinnedSet.contains($0) },
+                    home: normalizedHome, appByPath: appByPath, limit: slots, kind: .recent
+                )
+            }
+            if items.count < limit {
+                let used = Set(items.map(\.path))
+                let favorites = favoriteItems(favoriteDirectories: favoriteDirectories, home: normalizedHome, limit: limit)
+                items += favorites.filter { !used.contains($0.path) }.prefix(limit - items.count)
+            }
+            return (.favorites, items)
 
         case .path:
             let items = pathItems(for: rawInput, home: normalizedHome, limit: limit).map { item in
@@ -299,7 +306,7 @@ public enum QuickSearchEngine {
         return false
     }
 
-    // MARK: - 手动置顶项
+    // MARK: - 首页常用项
 
     public static func pinnedItems(
         pinnedPaths: [String],
@@ -307,27 +314,39 @@ public enum QuickSearchEngine {
         appByPath: [String: StandardAppEntry] = [:],
         limit: Int = 50
     ) -> [QuickSearchResultItem] {
-        guard limit > 0 else { return [] }
-        let normalizedHome = FileSearchIndexPolicy.normalizePath(home)
+        homeItems(paths: normalizedUniquePaths(pinnedPaths), home: FileSearchIndexPolicy.normalizePath(home),
+                  appByPath: appByPath, limit: limit, kind: .pinned)
+    }
+
+    private static func homeItems(
+        paths: [String], home: String, appByPath: [String: StandardAppEntry],
+        limit: Int, kind: QuickSearchResultItem.Kind
+    ) -> [QuickSearchResultItem] {
         var items: [QuickSearchResultItem] = []
         let fm = FileManager.default
-        for path in normalizedUniquePaths(pinnedPaths) {
+        for path in paths {
             if items.count >= limit { break }
             var isDir: ObjCBool = false
             guard fm.fileExists(atPath: path, isDirectory: &isDir) else { continue }
             let url = URL(fileURLWithPath: path, isDirectory: isDir.boolValue)
             let name = path == "/" ? "/" : url.lastPathComponent
-            let parent = path == "/" ? "/" : abbreviatePath(url.deletingLastPathComponent().path, home: normalizedHome)
+            let parent = url.deletingLastPathComponent().path
+            if kind == .recent {
+                var info = stat()
+                guard !name.hasPrefix("."), lstat(path, &info) == 0,
+                      info.st_flags & UInt32(UF_HIDDEN) == 0,
+                      !hasHiddenAncestor(parent, root: home) else { continue }
+            }
             let mtime = FileSearchIndexPolicy.fileModTime(atPath: path)
             items.append(QuickSearchResultItem(
                 path: path,
                 name: name,
-                displayParentPath: parent,
+                displayParentPath: abbreviatePath(parent, home: home),
                 isDirectory: isDir.boolValue,
                 isPackage: isDir.boolValue && FileSearchIndexPolicy.isPackageName(name),
-                kind: .pinned,
+                kind: kind,
                 mtime: mtime,
-                isPinned: true,
+                isPinned: kind == .pinned,
                 localizedDisplayName: appByPath[path]?.localizedName
             ))
         }

@@ -19,6 +19,7 @@ struct QuickSearchResultDragOverlay: NSViewRepresentable {
     let onOpen: (QuickSearchResultItem) -> Void
     let onCopyPath: (QuickSearchResultItem) -> Void
     let onTogglePinItem: (QuickSearchResultItem) -> Void
+    let onRemoveRecent: (QuickSearchResultItem) -> Void
     let onHoverChanged: (Bool) -> Void
     let onDragBegan: (QuickSearchResultItem) -> Void
     let onDragEnded: (NSDragOperation, Bool) -> Void
@@ -42,6 +43,7 @@ struct QuickSearchResultDragOverlay: NSViewRepresentable {
         view.onOpen = onOpen
         view.onCopyPath = onCopyPath
         view.onTogglePinItem = onTogglePinItem
+        view.onRemoveRecent = onRemoveRecent
         view.onHoverChanged = onHoverChanged
         view.onDragBegan = onDragBegan
         view.onDragEnded = onDragEnded
@@ -58,6 +60,7 @@ final class QuickSearchResultDragNSView: NSView, NSDraggingSource {
     var onOpen: ((QuickSearchResultItem) -> Void)?
     var onCopyPath: ((QuickSearchResultItem) -> Void)?
     var onTogglePinItem: ((QuickSearchResultItem) -> Void)?
+    var onRemoveRecent: ((QuickSearchResultItem) -> Void)?
     var onHoverChanged: ((Bool) -> Void)?
     var onDragBegan: ((QuickSearchResultItem) -> Void)?
     var onDragEnded: ((NSDragOperation, Bool) -> Void)?
@@ -149,6 +152,9 @@ final class QuickSearchResultDragNSView: NSView, NSDraggingSource {
             action: #selector(handleContextTogglePinItem(_:)),
             item: currentItem
         )
+        if currentItem.kind == .recent {
+            addMenuItem(to: menu, titleKey: "从最近使用中移除", action: #selector(handleRemoveRecent(_:)), item: currentItem)
+        }
         menu.addItem(.separator())
         if currentItem.isApplication {
             addMenuItem(to: menu, titleKey: "打开", action: #selector(handleContextOpen(_:)), item: currentItem)
@@ -194,6 +200,10 @@ final class QuickSearchResultDragNSView: NSView, NSDraggingSource {
 
     @objc private func handleContextTogglePinItem(_ sender: NSMenuItem) {
         if let targetItem = sender.representedObject as? QuickSearchResultItem { onTogglePinItem?(targetItem) }
+    }
+
+    @objc private func handleRemoveRecent(_ sender: NSMenuItem) {
+        if let item = sender.representedObject as? QuickSearchResultItem { onRemoveRecent?(item) }
     }
 
     // MARK: - NSDraggingSource

@@ -3,6 +3,59 @@ import FinderRightKit
 
 enum QuickSearchTests {
     static func run() {
+        runTest("快速搜索：首页置顶保序、最近使用补足八项、隐藏失效过滤与常用目录去重") {
+            let home = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: home) }
+            let paths = (0..<11).map { home.appendingPathComponent("item-\($0)").path }
+            let hidden = home.appendingPathComponent(".private/child").path
+            let now = Date()
+            var usage = QuickSearchUsage()
+            for (i, path) in (paths + [hidden, home.path + "/.private"]).enumerated() {
+                try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
+                usage.record(path, at: now.addingTimeInterval(Double(i)))
+            }
+            usage.record(home.path + "/missing", at: now.addingTimeInterval(20))
+            func homepage(_ pins: [String], limit: Int = 60) -> [QuickSearchResultItem] {
+                QuickSearchEngine.search(
+                    query: " ", home: home.path, favoriteDirectories: [paths[10], paths[1], home.path],
+                    pinnedPaths: pins, usage: usage, indexSearch: { _, _ in [] }, limit: limit
+                ).items
+            }
+            let pins = [paths[1], paths[9] + "/"]
+            let items = homepage(pins)
+            try assertEqual(items.map(\.path), [1, 9, 10, 8, 7, 6, 5, 4].map { paths[$0] } + [home.path])
+            try assertTrue(items.prefix(2).allSatisfy { $0.isPinned && $0.kind == .pinned })
+            try assertTrue(items[2..<8].allSatisfy { !$0.isPinned && $0.kind == .recent })
+            try assertEqual(items.last?.kind, .favorite)
+            try assertEqual(homepage([], limit: 2).map(\.path), [paths[10], paths[9]])
+            let many = Array(paths.prefix(9))
+            try assertEqual(homepage(many).map(\.path), many + [paths[10], home.path])
+        }
+
+        runTest("快速搜索：首页移除仅隐藏最近使用，重新打开恢复，保留应用名称与加分") {
+            let home = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: home) }
+            let app = home.appendingPathComponent("Notes.app")
+            try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+            let file = home.appendingPathComponent("usage.plist")
+            let store = QuickSearchUsageStore(fileURL: file)
+            func recent() -> QuickSearchResultItem? {
+                QuickSearchEngine.search(
+                    query: "", home: home.path, favoriteDirectories: [home.path],
+                    standardApps: [StandardAppEntry(path: app.path, fileName: "Notes.app", localizedName: "备忘录")],
+                    usage: QuickSearchUsageStore(fileURL: file).snapshot(), indexSearch: { _, _ in [] }
+                ).items.first { $0.kind == .recent }
+            }
+            store.record(app.path)
+            try assertEqual(recent()?.localizedDisplayName, "备忘录")
+            store.hideRecent(app.path)
+            try assertNil(recent())
+            try assertEqual(store.snapshot().entries[app.path]?.bonus(at: Date()), 20)
+            store.record(app.path)
+            try assertEqual(recent()?.isApplication, true)
+            try assertEqual(store.snapshot().entries[app.path]?.count, 2)
+        }
+
         runTest("快速搜索：常用加分防误点、封顶、衰减和最近 200 条淘汰") {
             let now = Date()
             var usage = QuickSearchUsage()
