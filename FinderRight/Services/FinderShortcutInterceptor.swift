@@ -131,7 +131,7 @@ final class FinderShortcutInterceptor {
             if actionId == FinderKeyTakeover.printActionId,
                !SharedConfig.shared.hasAvailablePrinters { continue }
             if actionId == FinderKeyTakeover.goToDirectoryActionId,
-               GlobalDirectoryShortcut.shared.isEnabled { continue }
+               GlobalDirectoryShortcut.shared.isRegistered { continue }
             newChords[actionId] = Self.chord(for: shortcut)
         }
         let newCopy = Self.chord(for: FinderKeyTakeover.copyShortcut)

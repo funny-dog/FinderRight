@@ -9,6 +9,7 @@ final class GlobalDirectoryShortcut: ObservableObject {
     private static let hotKeyID = EventHotKeyID(signature: 0x46525048, id: 1) // FRPH
 
     @Published private(set) var isEnabled = false
+    @Published private(set) var isRegistered = false
     @Published private(set) var errorMessage: String?
 
     private let config: SharedConfig
@@ -44,9 +45,14 @@ final class GlobalDirectoryShortcut: ObservableObject {
     }
 
     func refresh() {
+        config.reload()
         let nextEnabled = config.globalOpenPathShortcut
         if isEnabled != nextEnabled { isEnabled = nextEnabled }
-        guard isEnabled else { unregister(); return }
+        guard isEnabled else {
+            unregister()
+            if errorMessage != nil { errorMessage = nil }
+            return
+        }
         guard let shortcut = config.shortcut(forActionId: FinderKeyTakeover.goToDirectoryActionId) else {
             fail(NSLocalizedString("请先设置快速搜索的快捷键", comment: ""))
             return
@@ -73,7 +79,11 @@ final class GlobalDirectoryShortcut: ObservableObject {
             fail(NSLocalizedString("该组合不能用作全局快捷键，或已被系统使用，请重新录制", comment: ""))
             return
         }
-        if registeredChord == chord { return }
+        if registeredChord == chord {
+            if !isRegistered { isRegistered = true }
+            if errorMessage != nil { errorMessage = nil }
+            return
+        }
         unregister()
         if handler == nil {
             var type = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
@@ -104,13 +114,16 @@ final class GlobalDirectoryShortcut: ObservableObject {
                                         GetApplicationEventTarget(), OptionBits(kEventHotKeyExclusive), &hotKey)
         guard status == noErr else { registrationFailed(status); return }
         registeredChord = chord
+        isRegistered = true
         if errorMessage != nil { errorMessage = nil }
+        ServicesProvider.trace("globalDirectory: 已注册全局快捷键 keyCode=\(chord.keyCode) modifiers=\(chord.modifiers)")
     }
 
     private func unregister() {
         if let hotKey { UnregisterEventHotKey(hotKey) }
         hotKey = nil
         registeredChord = nil
+        if isRegistered { isRegistered = false }
         if let handler { RemoveEventHandler(handler) }
         handler = nil
     }
@@ -121,9 +134,10 @@ final class GlobalDirectoryShortcut: ObservableObject {
 
     private func fail(_ message: String) {
         unregister()
-        config.globalOpenPathShortcut = false
-        isEnabled = false
-        errorMessage = message
+        if errorMessage != message {
+            errorMessage = message
+            ServicesProvider.trace("globalDirectory: \(message)")
+        }
     }
 
     private static func carbonModifiers(_ modifiers: Int) -> UInt32 {

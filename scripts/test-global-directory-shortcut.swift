@@ -81,13 +81,13 @@ struct GlobalDirectoryShortcutTests {
         precondition(!controller.isEnabled && !config.globalOpenPathShortcut)
 
         controller.setEnabled(true)
-        precondition(!controller.isEnabled && controller.errorMessage != nil, "未设置组合时不能开启")
+        precondition(controller.isEnabled && !controller.isRegistered && controller.errorMessage != nil, "未设置组合时不能注册，但保留用户开关")
         config.setShortcut(first, forActionId: action)
         controller.setEnabled(true)
-        precondition(controller.isEnabled && controller.errorMessage == nil, "注册失败：\(controller.errorMessage ?? "")")
+        precondition(controller.isEnabled && controller.isRegistered && controller.errorMessage == nil, "注册失败：\(controller.errorMessage ?? "")")
         precondition(!canRegister(first), "应已独占注册全局热键")
         controller.refresh()
-        precondition(controller.isEnabled, "重复刷新不应与自己冲突")
+        precondition(controller.isEnabled && controller.isRegistered, "重复刷新不应与自己冲突")
 
         var event: EventRef?
         precondition(CreateEvent(nil, OSType(kEventClassKeyboard), UInt32(kEventHotKeyPressed),
@@ -123,19 +123,28 @@ struct GlobalDirectoryShortcutTests {
                                          GetApplicationEventTarget(), OptionBits(kEventHotKeyExclusive), &occupied) == noErr)
         config.setShortcut(first, forActionId: action)
         controller.setEnabled(true)
-        precondition(!controller.isEnabled && !config.globalOpenPathShortcut && controller.errorMessage != nil,
-                     "已被注册时保持关闭并给出错误")
+        precondition(controller.isEnabled && config.globalOpenPathShortcut && !controller.isRegistered && controller.errorMessage != nil,
+                     "已被注册时未注册且给出错误，但保留用户开关")
         UnregisterEventHotKey(occupied!)
+        controller.refresh()
+        precondition(controller.isEnabled && controller.isRegistered && controller.errorMessage == nil && !canRegister(first),
+                     "冲突解除后刷新应自动恢复注册")
 
         config.setShortcut(ActionShortcut(key: " ", modifiers: Int(NSEvent.ModifierFlags.command.rawValue)), forActionId: action)
         controller.setEnabled(true)
-        precondition(!controller.isEnabled && controller.errorMessage != nil, "系统组合不能全局注册")
+        precondition(controller.isEnabled && !controller.isRegistered && controller.errorMessage != nil, "系统组合不能全局注册")
         config.setShortcut(first, forActionId: action)
         controller.setEnabled(true)
+        precondition(controller.isRegistered && controller.errorMessage == nil, "恢复合法组合后应重新注册")
         config.setShortcut(nil, forActionId: action)
         controller.refresh()
-        precondition(!controller.isEnabled && canRegister(first), "清除组合时关闭全局入口")
-        print("✓ 全局打开路径：默认关闭、事件派发、重复刷新、录制暂停、改键、关闭、冲突和清除检查通过")
+        precondition(controller.isEnabled && !controller.isRegistered && canRegister(first), "清除组合时注销热键但保留用户开关")
+        config.setShortcut(first, forActionId: action)
+        controller.refresh()
+        precondition(controller.isRegistered && controller.errorMessage == nil && !canRegister(first), "重新设置组合后应自动恢复注册")
+        controller.setEnabled(false)
+        config.setShortcut(nil, forActionId: action)
+        print("✓ 全局打开路径：默认关闭、事件派发、重复刷新、录制暂停、改键、关闭、冲突自动恢复和清除检查通过")
 
         let menu = NSMenu()
         func toolItems() -> (quickSearch: NSMenuItem, clipboard: NSMenuItem, screenshot: NSMenuItem) {
