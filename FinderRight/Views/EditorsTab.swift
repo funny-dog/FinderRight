@@ -20,7 +20,7 @@ struct EditorsTab: View {
     @FRState private var addErrorMessage: String?
 
     var body: some View {
-        FRPage(title: "编辑器", subtitle: "配置右键「打开编辑器」使用的应用") {
+        FRPage(title: "编辑器") {
             FRSection("默认编辑器") {
                 FRCard {
                     FRRow(title: Text("默认编辑器")) {
@@ -39,7 +39,6 @@ struct EditorsTab: View {
                         .disabled(isSearching)
                     }
                 }
-                FRFootnote(Text("用于服务菜单和快捷键。"))
             }
 
             FRSection {
@@ -91,7 +90,6 @@ struct EditorsTab: View {
                         row(editor)
                     }
                 }
-                FRFootnote(Text("自动识别常见编辑器，也可手动添加；关闭可隐藏，拖动 ≡ 排序。"))
             }
         }
         .onAppear(perform: reload)

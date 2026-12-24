@@ -84,6 +84,10 @@ public enum QuickSearchEngine {
         favoriteDirectories: [String],
         pinnedPaths: [String] = [],
         standardApps: [StandardAppEntry] = [],
+        usage: QuickSearchUsage = QuickSearchUsage(),
+        now: Date = Date(),
+        recallScope: FileSearchIndexPolicy.PathMatcher? = nil,
+        isCancelled: () -> Bool = { false },
         indexSearch: (_ query: String, _ limit: Int) -> [FileSearchMatch],
         limit: Int = 60
     ) -> (mode: QuickSearchMode, items: [QuickSearchResultItem]) {
@@ -149,6 +153,7 @@ public enum QuickSearchEngine {
                 appByPath: appByPath,
                 prioritizeApps: prioritizeApps,
                 pinyinSnapshot: pinyinSnapshot,
+                now: now,
                 limit: limit
             )
             var emittedPaths = Set(tier0Pinned.map(\.path))
@@ -165,7 +170,9 @@ public enum QuickSearchEngine {
                               parsed: parsed,
                               pinyinSnapshot: pinyinSnapshot
                           ) else { continue }
-                    scoredApps.append((score, app))
+                    let entry = usage.entries[normPath]
+                    if entry != nil && !FileManager.default.fileExists(atPath: normPath) { continue }
+                    scoredApps.append((score + (entry?.bonus(at: now) ?? 0), app))
                 }
                 scoredApps.sort { lhs, rhs in
                     if lhs.score != rhs.score { return lhs.score > rhs.score }
@@ -198,15 +205,16 @@ public enum QuickSearchEngine {
             }
 
             // Tier 2 + Tier 3：常规索引结果（可见文件严格先于隐藏文件及隐藏目录内部子项）
-            let matches = indexSearch(trimmed, limit)
-            var regularItems: [QuickSearchResultItem] = []
-            regularItems.reserveCapacity(min(matches.count, max(0, limit - emittedPaths.count)))
-            for m in matches {
-                if emittedPaths.count + regularItems.count >= limit { break }
+            let remaining = limit - emittedPaths.count
+            guard remaining > 0 else { return (.files, tier0Pinned + tier1Apps) }
+            let matches = rankedMatches(
+                indexSearch(trimmed, limit), excluding: emittedPaths, usage: usage,
+                parsed: parsed, pinyinSnapshot: pinyinSnapshot, now: now,
+                home: normalizedHome, scope: recallScope, isCancelled: isCancelled
+            )
+            let regularItems = matches.prefix(remaining).map { m in
                 let normalizedPath = FileSearchIndexPolicy.normalizePath(m.path)
-                guard !emittedPaths.contains(normalizedPath) else { continue }
-                emittedPaths.insert(normalizedPath)
-                regularItems.append(QuickSearchResultItem(
+                return QuickSearchResultItem(
                     path: m.path,
                     name: m.name,
                     displayParentPath: abbreviatePath(m.parentPath, home: normalizedHome),
@@ -216,11 +224,79 @@ public enum QuickSearchEngine {
                     mtime: m.mtime,
                     isPinned: false,
                     localizedDisplayName: appByPath[normalizedPath]?.localizedName
-                ))
+                )
             }
 
-            return (.files, Array((tier0Pinned + tier1Apps + regularItems).prefix(limit)))
+            return (.files, tier0Pinned + tier1Apps + regularItems)
         }
+    }
+
+    private static func rankedMatches(
+        _ indexed: [FileSearchMatch], excluding emitted: Set<String>, usage: QuickSearchUsage,
+        parsed: ParsedFileQuery, pinyinSnapshot: [UInt32: [String]]?, now: Date,
+        home: String, scope: FileSearchIndexPolicy.PathMatcher?, isCancelled: () -> Bool
+    ) -> [FileSearchMatch] {
+        var seen = emitted
+        var matches = indexed.filter { match in
+            let path = FileSearchIndexPolicy.normalizePath(match.path)
+            guard seen.insert(path).inserted else { return false }
+            return usage.entries[path] == nil || FileManager.default.fileExists(atPath: path)
+        }
+        guard !usage.entries.isEmpty, !parsed.isEmpty else { return matches }
+
+        // 索引只返回前 limit 项。单独补算未入围的历史路径，保留索引已有结果的隐藏层标记。
+        for path in usage.entries.keys.sorted() where !seen.contains(path) {
+            if isCancelled() { return [] }
+            let url = URL(fileURLWithPath: path, isDirectory: false)
+            let name = url.lastPathComponent
+            let parent = url.deletingLastPathComponent().path
+            let root: String
+            if let scope {
+                guard let matched = scope.shouldProcessNormalizedEventPath(parent) else { continue }
+                root = matched.root
+            } else {
+                root = home
+            }
+            var info = stat()
+            guard lstat(path, &info) == 0 else { continue }
+            let directory = (info.st_mode & S_IFMT) == S_IFDIR
+            if scope?.isCustomExcludedEntry(named: name, parentPath: parent, isDirectory: directory) == true { continue }
+            let package = directory && FileSearchIndexPolicy.isPackageName(name)
+            let hidden = name.hasPrefix(".") || info.st_flags & UInt32(UF_HIDDEN) != 0
+            let mtime = UInt32(clamping: info.st_mtimespec.tv_sec)
+            guard let score = FileSearchIndex.matchScore(
+                name: name, fullPath: path, isDirectory: directory, isPackage: package,
+                isHidden: hidden, mtime: mtime, parsedQuery: parsed, pinyinSnapshot: pinyinSnapshot, now: now
+            ) else { continue }
+            let hiddenTier = !parsed.explicitlyQueryingHidden && (hidden || hasHiddenAncestor(parent, root: root))
+            matches.append(FileSearchMatch(
+                path: path, name: name, parentPath: parent, isDirectory: directory,
+                isPackage: package, isHidden: hidden, mtime: mtime, score: score, isHiddenTier: hiddenTier
+            ))
+        }
+
+        let ranked = matches.map { match in
+            let entry = usage.entries[FileSearchIndexPolicy.normalizePath(match.path)]
+            return (match: match, score: match.score + (entry?.bonus(at: now) ?? 0))
+        }
+        return ranked.sorted { lhs, rhs in
+            let a = lhs.match, b = rhs.match
+            if a.isHiddenTier != b.isHiddenTier { return !a.isHiddenTier }
+            if lhs.score != rhs.score { return lhs.score > rhs.score }
+            if a.mtime != b.mtime { return a.mtime > b.mtime }
+            return a.name.utf8.count < b.name.utf8.count
+        }.map(\.match)
+    }
+
+    private static func hasHiddenAncestor(_ parent: String, root: String) -> Bool {
+        var url = URL(fileURLWithPath: parent, isDirectory: true)
+        while url.path != "/" && url.path != root {
+            if url.lastPathComponent.hasPrefix(".") { return true }
+            var info = stat()
+            if lstat(url.path, &info) == 0 && info.st_flags & UInt32(UF_HIDDEN) != 0 { return true }
+            url.deleteLastPathComponent()
+        }
+        return false
     }
 
     // MARK: - 手动置顶项
@@ -265,10 +341,10 @@ public enum QuickSearchEngine {
         appByPath: [String: StandardAppEntry],
         prioritizeApps: Bool,
         pinyinSnapshot: [UInt32: [String]]?,
+        now: Date,
         limit: Int
     ) -> [QuickSearchResultItem] {
         guard !pinnedPaths.isEmpty, !parsedQuery.isEmpty, limit > 0 else { return [] }
-        let now = Date()
         let fm = FileManager.default
         var scored: [(score: Int, order: Int, item: QuickSearchResultItem)] = []
         for (order, path) in pinnedPaths.enumerated() {

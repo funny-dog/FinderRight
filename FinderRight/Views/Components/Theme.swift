@@ -217,31 +217,42 @@ extension View {
 
 // MARK: - 页面外壳
 
-/// 设置页统一外壳：大标题 + 可选副标题 + 可滚动内容
+/// 简约布局的子页由外层统一显示标题和分段导航。
+struct FRPageLayout {
+    var isEmbedded = false
+    var maxWidth: CGFloat = 680
+}
+
+private struct FRPageLayoutKey: EnvironmentKey {
+    static let defaultValue = FRPageLayout()
+}
+
+extension EnvironmentValues {
+    var frPageLayout: FRPageLayout {
+        get { self[FRPageLayoutKey.self] }
+        set { self[FRPageLayoutKey.self] = newValue }
+    }
+}
+
 struct FRPage<Content: View>: View {
+    @Environment(\.frPageLayout) private var pageLayout
     let title: LocalizedStringKey
-    var subtitle: LocalizedStringKey? = nil
     @ViewBuilder let content: Content
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                VStack(alignment: .leading, spacing: 4) {
+                if !pageLayout.isEmbedded {
                     Text(title)
                         .font(.system(size: 24, weight: .bold))
                         .foregroundColor(FRTheme.text)
-                    if let subtitle {
-                        Text(subtitle)
-                            .font(.system(size: 13.5))
-                            .foregroundColor(FRTheme.mute)
-                    }
                 }
                 content
             }
             .padding(.horizontal, 32)
-            .padding(.top, 30)
+            .padding(.top, pageLayout.isEmbedded ? 2 : 30)
             .padding(.bottom, 32)
-            .frame(maxWidth: 680, alignment: .leading)
+            .frame(maxWidth: pageLayout.maxWidth, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .center)
         }
     }

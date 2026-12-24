@@ -24,7 +24,7 @@ struct FavoritesTab: View {
     }
 
     var body: some View {
-        FRPage(title: "常用目录", subtitle: "右键「移动到 / 复制到」使用的目的地") {
+        FRPage(title: "常用目录") {
             FRSection {
                 HStack {
                     FRCaption("常用目录")
@@ -44,7 +44,7 @@ struct FavoritesTab: View {
 
                     FRDivider()
 
-                    FRRow(title: Text("按最近使用排序"), subtitle: Text("最近使用的目录排在前面，与右键菜单同步")) {
+                    FRRow(title: Text("按最近使用排序")) {
                         FRSwitch(label: "按最近使用排序", isOn: Binding(
                             get: { sortByRecent },
                             set: { newValue in
@@ -76,11 +76,7 @@ struct FavoritesTab: View {
                         .padding(.horizontal, 4)
                 }
 
-                if sortByRecent {
-                    FRFootnote(Text("仅支持主目录或外接磁盘目录；输入框可粘贴多行路径。关闭自动排序后可拖动调整顺序。"))
-                } else {
-                    FRFootnote(Text("仅支持主目录或外接磁盘目录；输入框可粘贴多行路径，拖动 ≡ 可排序。"))
-                }
+                FRFootnote(Text("仅支持主目录或外接磁盘。"))
             }
         }
         .onAppear {

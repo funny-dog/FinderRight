@@ -732,6 +732,11 @@ final class FileSearchIndexService: ObservableObject {
 
     // MARK: - 查询
 
+    // 索引关闭或未就绪时仅允许标准应用加权，不从历史补回普通文件。
+    var recallScope: FileSearchIndexPolicy.PathMatcher {
+        rwLock.read { index?.pathMatcher ?? FileSearchIndexPolicy.PathMatcher(roots: [], home: homePath) }
+    }
+
     func searchWithRevision(
         query: String,
         limit: Int = 60,

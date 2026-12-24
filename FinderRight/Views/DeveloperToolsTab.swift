@@ -280,7 +280,7 @@ private struct EditDeveloperCommandSheet: View {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("静默运行").font(.system(size: 13, weight: .medium))
-                    Text("不弹出结果窗口，后台执行；完成时轻提示，失败可点开查看输出。")
+                    Text("不显示结果窗口。")
                         .font(.system(size: 11.5)).foregroundColor(FRTheme.mute)
                 }
                 Spacer(minLength: 12)

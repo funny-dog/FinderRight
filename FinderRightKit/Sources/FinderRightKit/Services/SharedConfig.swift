@@ -39,6 +39,7 @@ public final class SharedConfig {
 
     let lock = NSRecursiveLock()
     let configFileURL: URL
+    public let quickSearchUsage: QuickSearchUsageStore
 
     var store: [String: Any] = [:]
     private var lastLoadedMtime: Date?
@@ -98,6 +99,9 @@ public final class SharedConfig {
 
     public init(fileURL: URL = SharedConfig.sharedFileURL) {
         self.configFileURL = fileURL
+        self.quickSearchUsage = QuickSearchUsageStore(
+            fileURL: fileURL.deletingLastPathComponent().appendingPathComponent("quick-search-usage.plist")
+        )
         load()
         migrateIconStyleDefaultIfNeeded()
     }

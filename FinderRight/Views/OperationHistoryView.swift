@@ -23,7 +23,7 @@ struct OperationHistoryView: View {
     }
 
     var body: some View {
-        FRPage(title: "操作历史", subtitle: "查看近期文件操作与结果") {
+        FRPage(title: "操作历史") {
             preferences
 
             if persistenceError != nil {

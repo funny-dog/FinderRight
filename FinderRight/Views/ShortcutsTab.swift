@@ -80,7 +80,7 @@ struct ShortcutsTab: View {
     }
 
     var body: some View {
-        FRPage(title: "快捷键", subtitle: "在访达中直接按键触发操作") {
+        FRPage(title: "快捷键") {
             FRSection {
                 HStack {
                     FRCaption("访达快捷键")
@@ -133,7 +133,7 @@ struct ShortcutsTab: View {
                 if needsFinderRestart && !hasAccessibility {
                     FRCard {
                         FRRow(title: Text("重启访达后新快捷键生效"),
-                              subtitle: Text("重启访达以载入新快捷键（会关闭访达窗口）")) {
+                              subtitle: Text("会关闭访达窗口。")) {
                             Button("重启访达") {
                                 FinderRelauncher.relaunch()
                                 needsFinderRestart = false
@@ -159,7 +159,7 @@ struct ShortcutsTab: View {
                     }
                 }
 
-                FRFootnote(Text("点击录制，Delete 清除，ESC 取消。多数操作需先选中文件。"))
+                FRFootnote(Text("Delete 清除，Esc 取消。"))
             }
 
             FRSection("全局快捷键") {
@@ -193,7 +193,6 @@ struct ShortcutsTab: View {
                                  onClear: { clearShortcut(for: screenshotAction.id) })
                 }
 
-                FRFootnote(Text("任意应用可用，无需辅助功能权限或重启访达。"))
             }
         }
         .onAppear {
@@ -435,10 +434,6 @@ struct ShortcutCell: View {
                     }
                     .font(.system(size: 12))
                     .foregroundColor(FRTheme.warnText)
-                } else if actionId == FinderKeyTakeover.pasteActionId {
-                    Text("粘贴到当前文件夹，空白处可用")
-                        .font(.system(size: 12))
-                        .foregroundColor(FRTheme.mute)
                 } else if actionId == FinderKeyTakeover.toggleHiddenActionId && !interceptorAvailable {
                     Text("需辅助功能权限，否则仅右键展开时生效")
                         .font(.system(size: 12))

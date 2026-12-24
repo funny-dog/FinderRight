@@ -5,6 +5,7 @@ import FinderRightKit
 // MARK: - 通用 Tab
 
 struct GeneralTab: View {
+    @Binding var layout: SettingsLayout
     @AppStorage(UpdateChecker.automaticUpdatesKey) private var automaticUpdates = false
     @AppStorage("showMenuBarIcon") private var showMenuBarIcon = true
     @AppStorage("showDockIcon") private var showDockIcon = false
@@ -14,7 +15,7 @@ struct GeneralTab: View {
     @AppStorage(FRThemeID.storageKey) private var themeRaw = FRThemeID.midnight.rawValue
 
     var body: some View {
-        FRPage(title: "通用", subtitle: "启动、显示与外观") {
+        FRPage(title: "通用") {
             startupAndUpdatesSection
             appearanceSection
             systemEntrySection
@@ -49,6 +50,11 @@ struct GeneralTab: View {
     private var appearanceSection: some View {
         FRSection("外观") {
             FRCard {
+                FRRow(title: Text("设置布局")) {
+                    FRSegmentedPicker(label: "设置布局", selection: $layout,
+                                      options: [(.classic, "经典"), (.modern, "简约")])
+                }
+                FRDivider()
                 let theme = FRThemeID(rawValue: themeRaw) ?? .midnight
                 FRRow(title: Text("主题色"), subtitle: Text(LocalizedStringKey(theme.titleKey))) {
                     FRThemeSwatches(selection: Binding(
@@ -69,7 +75,7 @@ struct GeneralTab: View {
 
                 FRDivider()
 
-                FRRow(title: Text("语言"), subtitle: Text("切换语言后将自动重启应用")) {
+                FRRow(title: Text("语言"), subtitle: Text("切换后自动重启。")) {
                     FRSegmentedPicker(
                         label: "语言",
                         selection: Binding(
@@ -90,8 +96,7 @@ struct GeneralTab: View {
     private var systemEntrySection: some View {
         FRSection("系统入口") {
             FRCard {
-                FRRow(title: Text("在「服务」中显示 FinderRight"),
-                      subtitle: Text("在系统与右键「服务」菜单中显示（云盘目录适用）")) {
+                FRRow(title: Text("在「服务」中显示 FinderRight")) {
                     FRSwitch(label: "在「服务」中显示 FinderRight", isOn: $showServicesMenu)
                 }
                 .onChange(of: showServicesMenu) { _ in
@@ -104,7 +109,7 @@ struct GeneralTab: View {
                 if servicesMenuNeedsRestart {
                     FRDivider()
                     FRRow(title: Text("重启访达以刷新服务菜单"),
-                          subtitle: Text("重启访达以刷新缓存（会关闭访达窗口）")) {
+                          subtitle: Text("会关闭访达窗口。")) {
                         Button("重启访达") {
                             FinderRelauncher.relaunch()
                             servicesMenuNeedsRestart = false
@@ -122,15 +127,13 @@ struct GeneralTab: View {
 
                 FRDivider()
 
-                FRRow(title: Text("显示程序坞图标"), subtitle: Text("关闭后隐藏 Dock 图标，仍在后台运行")) {
+                FRRow(title: Text("显示程序坞图标")) {
                     FRSwitch(label: "显示程序坞图标", isOn: $showDockIcon)
                 }
                 .onChange(of: showDockIcon) { newValue in
                     applyDockIconPreference(newValue)
                 }
             }
-
-            FRFootnote(Text("「服务」菜单语言跟随系统，不受此设置影响。"))
 
             if !showMenuBarIcon && !showDockIcon {
                 Label {

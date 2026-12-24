@@ -33,7 +33,7 @@
 - 📋 **复制路径 / 文件名 / 文件内容** —— 支持多种路径格式与可选扩展名，也能直接复制文件内容。
 - 🔗 **复制适应性链接** —— 为选中的本地文件或文件夹创建适应性链接（默认快捷键 ⌃H），粘贴到 Obsidian、Apple 备忘录等笔记应用即可点击打开，文件移动或重命名后仍保持有效。
 - 💾 **查看磁盘占用** —— 在右键菜单顶部实时显示文件或文件夹大小，点击可查看子项占用排行，大目录扫描时逐批即时展示已统计项与扫描中目录，并支持逐级进入子目录查看。
-- 🔍 **快速搜索** —— 默认按 ⇧⌘G 替代系统「前往文件夹」，支持本机文件名实时搜索、分层排序（置顶 > 应用 > 可见文件 > 隐藏内容）、中文拼音与首字母检索、应用中文名与缩写直搜并回车启动、⌘D 或右键置顶、路径直达与 Tab 补全。
+- 🔍 **快速搜索** —— 默认按 ⇧⌘G 替代系统「前往文件夹」，支持本机文件名实时搜索、分层排序（置顶 > 应用 > 可见文件 > 隐藏内容）、同层常用优先（置顶除外）、中文拼音与首字母检索、应用中文名与缩写直搜并回车启动、⌘D 或右键置顶、路径直达与 Tab 补全。
 - 📁 **移动到 / 复制到** —— 一键将选中项送到常用目录，支持按最近使用排序，耗时传输实时展示字节进度、支持中途取消并清理半成品，已完成项可按批撤销。
 - 🛠 **开发者工具** —— 集成复制哈希、符号链接、项目相对路径、目录树、文件比较、本地 Git 状态和自定义命令，可单独开关与排序。
 - 🖼️ **图片快速转换 / 缩放** —— 选中图片时可批量转换格式（PNG / JPEG / HEIC）或按常用尺寸等比缩放，并支持撤销。
@@ -49,7 +49,7 @@
 - 🕘 **操作历史** —— 按日期记录每次操作的结果与失败原因，支持搜索、筛选和在访达中定位。
 - ☁️ **云盘里也能用** —— 在 iCloud、Google Drive 等云盘目录中通过右键「服务」菜单使用各项操作。
 - 🪟 **简洁模式** —— 点击设置窗口右上角即可收拢为可拖动的紧凑小窗并记住状态，随时还原完整视图。
-- 🧩 **右键菜单管理** —— 按分组浏览或搜索菜单项，点击名称调整选项，拖动已开启项排序，按不同选中场景预览。搜索索引、剪贴板、截图和快速查看在「设置 → 扩展功能」中管理。
+- 🧩 **右键菜单管理** —— 按分组搜索菜单项、拖动排序、预览不同场景。在「通用 → 外观 → 设置布局」切换经典（默认）或简约布局。搜索索引、剪贴板、截图和快速查看在「设置 → 扩展功能」中管理。
 - ⌨️ **自定义快捷键**，🌗 **中英双语**，🔄 **应用内自动更新**
 
 ### 📸 截图
@@ -255,7 +255,7 @@ bash scripts/build.sh          # 产出 .app 与 DMG / ZIP
 - 📋 **Copy Path / File Name / File Content** — Copy paths in multiple formats, file names with or without extensions, or file contents directly.
 - 🔗 **Copy Adaptive Link** — Create resilient local file or folder links (default shortcut ⌃H) for Obsidian, Apple Notes, and other note apps that stay valid even after moving or renaming.
 - 💾 **Disk Usage** — View file or folder sizes right at the top of Finder’s right-click menu, with a drill-down breakdown that streams scanned items incrementally for large folders while showing pending subfolders.
-- 🔍 **Quick Search** — Replace Go to Folder (⇧⌘G by default) to search local files with tiered ranking (pinned > apps > visible files > hidden contents), Chinese pinyin and initials matching, localized app names and acronyms with Return-to-launch, ⌘D or right-click pinning, and path completion.
+- 🔍 **Quick Search** — Replace Go to Folder (⇧⌘G by default) to search local files with tiered ranking (pinned > apps > visible files > hidden contents), a boost for recently and frequently opened or revealed items within each unpinned tier, Chinese pinyin and initials matching, localized app names and acronyms with Return-to-launch, ⌘D or right-click pinning, and path completion.
 - 📁 **Move To / Copy To** — Send selected items to favorite folders in one click with optional recent-first sorting, real-time byte progress, mid-transfer cancellation with automatic cleanup, and per-batch undo.
 - 🛠 **Developer Tools** — Copy hashes, create symlinks, copy relative paths or directory trees, compare files, manage local Git status, and run custom commands, each toggleable and reorderable.
 - 🖼️ **Image Convert / Scale** — Batch convert selected images (PNG / JPEG / HEIC) or resize them proportionally to preset dimensions, with undo support.
@@ -271,7 +271,7 @@ bash scripts/build.sh          # 产出 .app 与 DMG / ZIP
 - 🕘 **Operation History** — Review past action results and errors by date, with search, filtering, and Finder reveal.
 - ☁️ **Works in Cloud Folders** — Access FinderRight actions inside iCloud Drive, Google Drive, and other cloud folders via right-click → Services.
 - 🪟 **Compact Mode** — Collapse Settings into a small draggable window that remembers your preferred layout.
-- 🧩 **Context menu settings** — Browse by group or search, click an item to configure it, drag enabled items to reorder them, and preview different selections. Manage indexing, clipboard, screenshots and Quick Look in Settings → Extras.
+- 🧩 **Context menu settings** — Search grouped items, drag to reorder and preview different selections. Choose Classic (default) or Minimal in General → Appearance → Settings Layout. Manage indexing, clipboard, screenshots and Quick Look in Settings → Extras.
 - ⌨️ **Custom shortcuts**, 🌗 **English & Chinese**, 🔄 **in-app auto-update**
 
 ### 📸 Screenshots

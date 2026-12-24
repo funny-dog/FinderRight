@@ -39,12 +39,6 @@ struct AboutTab: View {
                         .foregroundColor(FRTheme.mute)
                         .padding(.top, 2)
 
-                    Text("增强 macOS Finder 右键菜单的轻量工具。")
-                        .multilineTextAlignment(.center)
-                        .foregroundColor(FRTheme.mute)
-                        .font(.system(size: 13))
-                        .padding(.top, 4)
-
                     HStack(spacing: 10) {
                         updateArea
                         starButton
@@ -241,16 +235,11 @@ private struct AboutGridCard: View {
         Button(action: action) {
             HStack(spacing: 10) {
                 FRIconChip(systemName: icon, size: 28, style: .subtle)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(FRTheme.text)
-                        .lineLimit(1)
-                    Text(subtitle)
-                        .font(.system(size: 11.5))
-                        .foregroundColor(FRTheme.mute)
-                        .lineLimit(1)
-                }
+                Text(title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(FRTheme.text)
+                    .lineLimit(1)
+                    .help(subtitle)
                 Spacer(minLength: 4)
                 Image(systemName: trailingSymbol)
                     .font(.system(size: 11, weight: .semibold))

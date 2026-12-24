@@ -1453,6 +1453,10 @@
 "未索引以 . 开头的隐藏目录" = "Dot-prefixed hidden directories are currently excluded";
 "磁盘快照 %@ · 内存占用 %@" = "Disk snapshot %1$@ · Memory %2$@";
 "清除索引" = "Clear Index";
+"同层常用优先" = "Frequent Items First Within Each Tier";
+"根据最近打开或定位的次数调整排序，仅保存在本机。" = "Ranking uses how often and how recently you open or reveal items. History stays on this Mac.";
+"清空常用排序记录" = "Clear Ranking History";
+"已清空常用排序记录" = "Cleared ranking history";
 "默认开启并自动跳过常见缓存目录，关闭可进一步减小索引体积" = "Enabled by default while skipping common cache folders; turn off to reduce index size further";
 "已索引 %d 项（实时监听失败）" = "%d items indexed (live updates failed)";
 "实时监听启动失败，新文件不会自动同步，可点击「重新索引」重试" = "Live file monitoring failed to start. New files will not sync automatically; click \"Rebuild Index\" to retry.";
@@ -2049,3 +2053,23 @@
 "新增右键「隐藏 / 取消隐藏」选中项（默认关闭，可在「设置 → 右键菜单 → 文件操作」开启），并在「设置 → 扩展功能 → 访达增强」提供已隐藏文件找回与恢复管理" = "Added Hide & Unhide context menu actions (off by default in Settings → Context Menu → File Actions), plus Manage Hidden Files under Settings → Extras → Finder Enhancements";
 "关于页新增「官方网站」弹窗（区分全球站与国内站并支持一键复制网址），Git 状态底栏整合「同步」菜单（包含检查远端、拉取与推送）" = "Added an Official Website sheet in About (with Global and China links plus one-click copy), and combined Fetch, Pull, and Push into a unified Sync menu in Git Status";
 "非阻塞操作提示升级为轻量 Toast 通知，减少设置页与更新检查的确认弹窗打断" = "Replaced interrupting confirmation alerts in Settings and update checks with lightweight non-blocking toast notifications";
+
+"搜索设置" = "Search settings";
+"没有匹配的设置" = "No matching settings";
+"打开方式" = "Open With";
+"功能" = "Features";
+"调整顺序与场景预览" = "Reorder and Preview";
+"设置布局" = "Settings Layout";
+"经典" = "Classic";
+"简约" = "Minimal";
+"仅支持主目录或外接磁盘。" = "Home folder or external drives only.";
+"可能覆盖其他应用的快捷键。" = "May override shortcuts in other apps.";
+"关闭后清空本机记录。" = "Turning this off clears local history.";
+"需辅助功能权限" = "Requires Accessibility permission";
+"双击编辑自定义模板。" = "Double-click to edit a custom template.";
+"Delete 清除，Esc 取消。" = "Delete to clear, Esc to cancel.";
+"会关闭访达窗口。" = "Closes Finder windows.";
+"切换后自动重启。" = "Restarts after switching.";
+"不显示结果窗口。" = "Hides the output window.";
+"仅支持 PDF、图片和纯文本的打印设置，其他格式交由默认应用。" = "Print settings apply to PDFs, images and plain text. Other formats use the default app.";
+"预览使用示例数据。" = "Preview uses sample data.";

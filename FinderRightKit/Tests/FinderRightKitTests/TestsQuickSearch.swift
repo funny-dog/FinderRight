@@ -3,6 +3,124 @@ import FinderRightKit
 
 enum QuickSearchTests {
     static func run() {
+        runTest("快速搜索：常用加分防误点、封顶、衰减和最近 200 条淘汰") {
+            let now = Date()
+            var usage = QuickSearchUsage()
+            usage.record("/test/", at: now)
+            try assertEqual(usage.entries["/test"]?.bonus(at: now), 20)
+            for _ in 1...99 { usage.record("/test", at: now) }
+            let entry = usage.entries["/test"]
+            try assertEqual(entry?.count, 100)
+            for (day, expected) in [(0, 180), (1, 180), (2, 144), (7, 144), (8, 60), (30, 60), (31, 9)] {
+                try assertEqual(entry?.bonus(at: now.addingTimeInterval(Double(day * 86400))), expected)
+            }
+            for i in 1...200 { usage.record("/item-\(i)", at: now.addingTimeInterval(Double(i))) }
+            try assertEqual(usage.entries.count, 200)
+            try assertNil(usage.entries["/test"])
+            try assertTrue(usage.entries["/item-200"] != nil)
+        }
+
+        runTest("快速搜索：常用排序记录私有持久化、失效路径跳过与惰性清理、清空") {
+            let home = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: home) }
+            let file = home.appendingPathComponent("report")
+            try Data().write(to: file)
+            let url = home.appendingPathComponent("usage.plist")
+            let store = QuickSearchUsageStore(fileURL: url)
+            store.record(file.path)
+            store.record(file.path)
+            let reloaded = QuickSearchUsageStore(fileURL: url)
+            try assertEqual(reloaded.snapshot(), store.snapshot())
+            try assertEqual(reloaded.snapshot().entries[file.path]?.count, 2)
+            let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
+            try assertEqual(attrs[.posixPermissions] as? Int, 0o600)
+            let index = FileSearchIndex.build(roots: [home.path], home: home.path)
+            try FileManager.default.removeItem(at: file)
+            let results = QuickSearchEngine.search(
+                query: "report", home: home.path, favoriteDirectories: [], usage: reloaded.snapshot(),
+                indexSearch: { index?.search(query: $0, limit: $1) ?? [] }
+            )
+            try assertTrue(results.items.isEmpty)
+            reloaded.record(home.path)
+            try assertEqual(Array(QuickSearchUsageStore(fileURL: url).snapshot().entries.keys), [home.path])
+            reloaded.clear()
+            try assertTrue(QuickSearchUsageStore(fileURL: url).snapshot().entries.isEmpty)
+            try assertTrue(reloaded.snapshot().entries.isEmpty)
+        }
+
+        runTest("快速搜索：常用应用和文件只在同层提升，置顶和隐藏子树优先级不变") {
+            let home = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: home) }
+            let fm = FileManager.default
+            let names = ["Chrome.app", "Chrome Browser.app", "chromatic", "chrome", "chromium", "mychrome", ".chrome", ".codex/plugins/chrome"]
+            let urls = names.map { home.appendingPathComponent($0) }
+            try fm.createDirectory(at: urls.last!.deletingLastPathComponent(), withIntermediateDirectories: true)
+            for url in urls {
+                if url.pathExtension == "app" {
+                    try fm.createDirectory(at: url, withIntermediateDirectories: true)
+                } else {
+                    try Data().write(to: url)
+                }
+            }
+            let apps = urls.prefix(2).map { StandardAppEntry(path: $0.path, fileName: $0.lastPathComponent) }
+            guard let index = FileSearchIndex.build(roots: [home.path], home: home.path, includeHiddenDirectories: true)
+            else { throw TestFailure(message: "建索引失败") }
+            var usage = QuickSearchUsage()
+            func search(_ query: String, recallOnly: Bool = false) -> [String] {
+                QuickSearchEngine.search(
+                    query: query, home: home.path, favoriteDirectories: [], pinnedPaths: [urls[2].path],
+                    standardApps: apps, usage: usage,
+                    indexSearch: { recallOnly ? [] : index.search(query: $0, limit: $1) }
+                ).items.map(\.path)
+            }
+            usage.record(urls[5].path)
+            try assertTrue(search("chrome").first == urls[0].path)
+            for i in [1, 4, 5, 6, 7] {
+                for _ in 0..<8 { usage.record(urls[i].path) }
+            }
+            for recallOnly in [false, true] {
+                let paths = search("chr", recallOnly: recallOnly)
+                try assertEqual(Array(paths.prefix(4)), [2, 1, 0, 4].map { urls[$0].path })
+                try assertEqual(Set(paths.suffix(2)), Set(urls.suffix(2).map(\.path)))
+                try assertEqual(paths.count, Set(paths).count)
+            }
+            let exact = search("chrome")
+            try assertEqual(Array(exact.prefix(3)), [0, 1, 3].map { urls[$0].path })
+            try assertTrue(search(".chrome", recallOnly: true).contains(urls[6].path))
+            try assertTrue(search("unrelated", recallOnly: true).isEmpty)
+        }
+
+        runTest("快速搜索：拼音首字母超过 60 条时召回旧长文件名，再按同层加分截断") {
+            let home = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: home) }
+            for i in 0..<65 { try Data().write(to: home.appendingPathComponent("文件报告\(i).txt")) }
+            let old = home.appendingPathComponent("文件报告" + String(repeating: "旧", count: 20) + ".txt")
+            try Data().write(to: old)
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 100)], ofItemAtPath: old.path)
+            guard let index = FileSearchIndex.build(roots: [home.path], home: home.path)
+            else { throw TestFailure(message: "建索引失败") }
+            let matches = index.search(query: "wj", limit: 60)
+            try assertEqual(matches.count, 60)
+            try assertTrue(!matches.contains { $0.path == old.path })
+            var usage = QuickSearchUsage()
+            func search(_ allow: Bool = true) -> [QuickSearchResultItem] {
+                QuickSearchEngine.search(
+                    query: "wj", home: home.path, favoriteDirectories: [], usage: usage,
+                    recallScope: FileSearchIndexPolicy.PathMatcher(
+                        roots: [home.path], home: home.path, customExcludedPaths: allow ? [] : [old.path]
+                    ),
+                    indexSearch: { _, _ in matches }
+                ).items
+            }
+            usage.record(old.path)
+            try assertTrue(search().first?.path != old.path)
+            for _ in 1..<4 { usage.record(old.path) }
+            let result = search()
+            try assertEqual(result.first?.path, old.path)
+            try assertEqual(result.count, 60)
+            try assertTrue(!search(false).contains { $0.path == old.path })
+        }
+
         runTest("快速搜索：BulkDirectoryScanner 与索引冷扫剪枝规则（隐藏目录/go缓存/符号链接/.app/.git/Library白名单）") {
             let home = makeTempDirectory()
             defer { try? FileManager.default.removeItem(at: home) }

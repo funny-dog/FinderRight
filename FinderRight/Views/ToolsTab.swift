@@ -16,7 +16,7 @@ struct ToolsTab: View {
     @FRState private var addErrorMessage: String?
 
     var body: some View {
-        FRPage(title: "终端", subtitle: "配置右键「打开终端」使用的应用") {
+        FRPage(title: "终端") {
             FRSection("默认终端") {
                 FRCard {
                     FRRow(title: Text("默认终端")) {
@@ -41,7 +41,6 @@ struct ToolsTab: View {
                         .disabled(isSearching)
                     }
                 }
-                FRFootnote(Text("用于服务菜单和快捷键。"))
             }
             FRSection {
                 HStack {
@@ -92,7 +91,6 @@ struct ToolsTab: View {
                         terminalRow(terminal)
                     }
                 }
-                FRFootnote(Text("自动识别终端应用，也可手动添加；启用多个时展开子菜单，拖动 ≡ 排序。"))
             }
         }
         .onAppear(perform: detectInstalledApps)

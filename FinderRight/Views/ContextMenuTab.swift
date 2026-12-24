@@ -3,7 +3,9 @@ import AppKit
 import FinderRightKit
 
 struct ContextMenuTab: View {
+    let layout: SettingsLayout
     @Binding var iconStyle: MenuIconStyle
+    @Binding var selection: SettingsView.SettingsTab
     @ObservedObject private var printerService = PrinterService.shared
     @FRState private var copyPathFormat: CopyPathFormat = SharedConfig.shared.copyPathFormat
     @FRState private var copyFileNameFormat: CopyFileNameFormat = SharedConfig.shared.copyFileNameFormat
@@ -24,34 +26,19 @@ struct ContextMenuTab: View {
     @FRState private var query = ""
     @FocusState private var searchFocused: Bool
     @FRState private var expandedGroup: MenuSettingsGroup? = .copy
+    @FRState private var showingSearch = false
     @FRState private var detailID: String?
     @FRState private var dropTargetID: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                Text("右键菜单")
-                    .font(.system(size: 24, weight: .bold))
-                    .foregroundColor(FRTheme.text)
-                Text(String(format: NSLocalizedString("常规菜单 · 已开启 %d / %d", comment: ""),
-                            enabled.count, order.count))
-                    .font(.system(size: 12))
-                    .monospacedDigit()
-                    .foregroundColor(FRTheme.mute)
-            }
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 12) {
-                    modePicker
-                    Spacer(minLength: 0)
-                    if mode == .all { searchField.frame(width: 184) }
-                }
-                VStack(alignment: .leading, spacing: 10) {
-                    modePicker
-                    if mode == .all { searchField }
-                }
+        VStack(alignment: .leading, spacing: layout == .classic ? 14 : 24) {
+            if layout == .classic {
+                classicHeader
+            } else {
+                modernHeader
             }
             ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: layout == .modern && mode == .all ? 24 : 10) {
                     switch mode {
                     case .all: catalogue
                     case .order: orderList
@@ -66,8 +53,8 @@ struct ContextMenuTab: View {
             .padding(.horizontal, -3)
         }
         .padding(.horizontal, 32)
-        .padding(.top, 24)
-        .frame(maxWidth: 680, alignment: .leading)
+        .padding(.top, layout == .classic ? 24 : 0)
+        .frame(maxWidth: layout.contentMaxWidth, alignment: .leading)
         .onChange(of: printMode) { SharedConfig.shared.printMode = $0 }
         .onChange(of: copyPathFormat) { SharedConfig.shared.copyPathFormat = $0 }
         .onChange(of: copyFileNameFormat) { SharedConfig.shared.copyFileNameFormat = $0 }
@@ -78,8 +65,67 @@ struct ContextMenuTab: View {
         }
     }
 
+    @ViewBuilder private var classicHeader: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text("右键菜单")
+                .font(.system(size: 24, weight: .bold))
+                .foregroundColor(FRTheme.text)
+            Text(String(format: NSLocalizedString("常规菜单 · 已开启 %d / %d", comment: ""),
+                        enabled.count, order.count))
+                .font(.system(size: 12))
+                .monospacedDigit()
+                .foregroundColor(FRTheme.mute)
+        }
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                modePicker
+                Spacer(minLength: 0)
+                if mode == .all { searchField.frame(width: 184) }
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                modePicker
+                if mode == .all { searchField }
+            }
+        }
+    }
+
     private var modePicker: some View {
         FRSegmentedPicker(label: "右键菜单", selection: $mode, Mode.allCases, titleKey: \.rawValue)
+    }
+
+    @ViewBuilder private var modernHeader: some View {
+        SettingsSectionHeader(selection: $selection) {
+            if mode == .all {
+                FRIconButton(systemName: "magnifyingglass", help: "搜索菜单项") {
+                    showingSearch.toggle()
+                    if !showingSearch { query = "" }
+                }
+            }
+            Menu {
+                Picker("右键菜单", selection: $mode) {
+                    ForEach(Mode.allCases, id: \.self) { item in
+                        Text(LocalizedStringKey(item.rawValue)).tag(item)
+                    }
+                }
+                .pickerStyle(.inline)
+            } label: {
+                if mode == .all {
+                    Image(systemName: "ellipsis.circle")
+                        .font(.system(size: 16))
+                        .frame(width: 26, height: 26)
+                } else {
+                    Text(LocalizedStringKey(mode.rawValue))
+                }
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("调整顺序与场景预览")
+            .accessibilityLabel("调整顺序与场景预览")
+        }
+        if mode == .all && showingSearch {
+            searchField.onAppear { searchFocused = true }
+        }
     }
 
     private var searchField: some View {
@@ -105,7 +151,7 @@ struct ContextMenuTab: View {
         }
         return MenuSettingsGroup.allCases.compactMap { group in
             let items = group.features.filter { item in
-                term.isEmpty || contains(group.rawValue) || contains(item.nameKey)
+                term.isEmpty || contains(group.rawValue) || contains(group.title) || contains(item.nameKey)
                     || contains(item.descriptionKey) || (option(item.id).map { contains($0.name) || contains($0.value) } ?? false)
             }
             return items.isEmpty ? nil : (group, items)
@@ -119,21 +165,38 @@ struct ContextMenuTab: View {
             FRFootnote(Text("没有匹配的菜单项"))
         }
         ForEach(results, id: \.group) { result in
-            let group = result.group
-            let expanded = searching || expandedGroup == group
-            let count = result.items.filter { enabled.contains($0.id) }.count
-            FRCard {
-                SettingsGroupHeader(title: group.rawValue, icon: group.icon,
-                                    count: "\(count) / \(result.items.count)", expanded: expanded,
-                                    toggle: searching ? nil : {
-                    expandedGroup = expanded ? nil : group
-                    detailID = nil
-                })
-                if expanded {
-                    ForEach(result.items) { feature in
-                        FRDivider()
-                        featureRow(feature)
+            if layout == .classic {
+                let group = result.group
+                let expanded = searching || expandedGroup == group
+                let count = result.items.filter { enabled.contains($0.id) }.count
+                FRCard {
+                    SettingsGroupHeader(title: group.rawValue, icon: group.icon,
+                                        count: "\(count) / \(result.items.count)", expanded: expanded,
+                                        toggle: searching ? nil : {
+                        expandedGroup = expanded ? nil : group
+                        detailID = nil
+                    })
+                    if expanded {
+                        ForEach(result.items) { feature in
+                            FRDivider()
+                            featureRow(feature)
+                        }
                     }
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(LocalizedStringKey(result.group.title))
+                        .font(.system(size: 11))
+                        .foregroundColor(FRTheme.mute)
+                    VStack(spacing: 0) {
+                        ForEach(result.items) { feature in
+                            if feature.id != result.items.first?.id { FRDivider() }
+                            featureRow(feature)
+                        }
+                    }
+                    .background(FRTheme.card, in: RoundedRectangle(cornerRadius: 10))
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(FRTheme.border))
                 }
             }
         }
@@ -159,8 +222,7 @@ struct ContextMenuTab: View {
         let opt = option(id)
         let expanded = opt != nil && detailID == id
         let rowHeader = HStack(spacing: 10) {
-            Image(systemName: feature.systemImage)
-                .frame(width: 18)
+            if layout == .classic { Image(systemName: feature.systemImage).frame(width: 18) }
             Text(LocalizedStringKey(feature.nameKey))
                 .foregroundColor(FRTheme.text)
                 .layoutPriority(1)
@@ -181,7 +243,7 @@ struct ContextMenuTab: View {
         }
         .font(.system(size: 13))
         .foregroundColor(FRTheme.mute)
-        .frame(minHeight: 40)
+        .frame(minHeight: layout == .classic ? 40 : 44)
         .help(LocalizedStringKey(feature.descriptionKey))
 
         HStack(spacing: 14) {
@@ -205,7 +267,7 @@ struct ContextMenuTab: View {
                 }
             ))
         }
-        .padding(.leading, 32)
+        .padding(.leading, layout == .classic ? 32 : 16)
         .padding(.trailing, 16)
         if expanded {
             VStack(alignment: .leading, spacing: 0) { featureOptions(feature) }
@@ -252,8 +314,8 @@ struct ContextMenuTab: View {
 
     private func destination(_ id: String) -> SettingsView.SettingsTab? {
         switch id {
-        case MenuFeatureCatalog.newFile: return .newFile
-        case MenuFeatureCatalog.moveTo, MenuFeatureCatalog.copyTo: return .favorites
+        case MenuFeatureCatalog.newFile: return layout == .classic ? .newFile : nil
+        case MenuFeatureCatalog.moveTo, MenuFeatureCatalog.copyTo: return layout == .classic ? .favorites : nil
         case MenuFeatureCatalog.openTerminal: return .tools
         case MenuFeatureCatalog.openEditor: return .editors
         case MenuFeatureCatalog.goToDirectory, MenuFeatureCatalog.hideItems: return .extras
@@ -320,7 +382,7 @@ struct ContextMenuTab: View {
                     .buttonStyle(.frSecondary)
                     .controlSize(.small)
             }
-            FRFootnote(Text("仅选中文件且本机存在可用打印机时显示「打印」；弹窗模式下的纸张、色彩等参数适用于 PDF、图片和纯文本，Office 等专有格式自动交由默认应用打印。"))
+            FRFootnote(Text("仅支持 PDF、图片和纯文本的打印设置，其他格式交由默认应用。"))
                 .padding([.horizontal, .bottom], 12)
         }
     }
@@ -362,7 +424,7 @@ struct ContextMenuTab: View {
                         }.disabled(index + 1 == items.count)
                     }
                     .padding(.horizontal, 16)
-                    .frame(minHeight: 40)
+                    .frame(minHeight: layout == .classic ? 40 : 44)
                     .frDropTarget(dropTargetID == item.id)
                     .dropDestination(for: String.self) { ids, _ in
                         dropTargetID = nil
@@ -426,7 +488,7 @@ struct ContextMenuTab: View {
         }
         .frame(maxWidth: 300)
         .frame(maxWidth: .infinity)
-        FRFootnote(Text("仅预览常规菜单，使用示例模板、终端、编辑器和常用目录。无待粘贴或可撤销的操作。"))
+        FRFootnote(Text("预览使用示例数据。"))
     }
 }
 
@@ -439,6 +501,15 @@ private extension MenuSettingsGroup {
         case .media: return "photo"
         case .archive: return "archivebox"
         case .display: return "eye"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .copy: return "复制"
+        case .files: return "文件"
+        case .open: return "打开"
+        default: return rawValue
         }
     }
 }

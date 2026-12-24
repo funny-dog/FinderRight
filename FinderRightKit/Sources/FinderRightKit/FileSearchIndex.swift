@@ -537,6 +537,7 @@ public struct FileSearchMatch: Equatable {
     public let isDirectory: Bool
     public let isPackage: Bool
     public let isHidden: Bool
+    public let isHiddenTier: Bool
     public let mtime: UInt32
     public let score: Int
 
@@ -548,7 +549,8 @@ public struct FileSearchMatch: Equatable {
         isPackage: Bool,
         isHidden: Bool,
         mtime: UInt32,
-        score: Int
+        score: Int,
+        isHiddenTier: Bool? = nil
     ) {
         self.path = path
         self.name = name
@@ -556,6 +558,7 @@ public struct FileSearchMatch: Equatable {
         self.isDirectory = isDirectory
         self.isPackage = isPackage
         self.isHidden = isHidden
+        self.isHiddenTier = isHiddenTier ?? (isHidden || path.contains("/."))
         self.mtime = mtime
         self.score = score
     }
@@ -570,6 +573,11 @@ public struct ParsedFileQuery: Equatable {
 
     public var isEmpty: Bool {
         nameTokens.isEmpty && pathTokens.isEmpty && requiredExtensions.isEmpty && !onlyDirectories && !onlyFiles
+    }
+
+    var explicitlyQueryingHidden: Bool {
+        nameTokens.contains(where: { $0.hasPrefix(".") })
+            || pathTokens.contains(where: { $0.hasPrefix(".") || $0.contains("/.") })
     }
 
     public static func parse(_ raw: String) -> ParsedFileQuery {
@@ -1829,8 +1837,7 @@ public final class FileSearchIndex {
         let tokenCanUsePinyin: [Bool] = parsed.nameTokens.map { PinyinMatcher.isEligibleToken($0) }
         let anyTokenCanUsePinyin = tokenCanUsePinyin.contains(true)
         let pinyinSnapshot: [UInt32: [String]] = anyTokenCanUsePinyin ? PinyinMatcher.sharedSnapshot() : [:]
-        let explicitlyQueryingHidden = parsed.nameTokens.contains(where: { $0.hasPrefix(".") })
-            || parsed.pathTokens.contains(where: { $0.hasPrefix(".") || $0.contains("/.") })
+        let explicitlyQueryingHidden = parsed.explicitlyQueryingHidden
 
         struct Candidate {
             let nodeIndex: Int
@@ -2129,7 +2136,8 @@ public final class FileSearchIndex {
                 isPackage: (node.flags & NodeFlag.isPackage) != 0,
                 isHidden: (node.flags & NodeFlag.isHidden) != 0,
                 mtime: node.mtime,
-                score: c.score
+                score: c.score,
+                isHiddenTier: c.isHiddenTier
             )
         }
     }

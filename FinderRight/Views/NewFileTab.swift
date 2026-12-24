@@ -42,10 +42,10 @@ struct NewFileTab: View {
     }
 
     var body: some View {
-        FRPage(title: "文件模板", subtitle: "管理右键「新建文件」类型，拖动可排序") {
+        FRPage(title: "文件模板") {
             FRSection("剪贴板") {
                 FRCard {
-                    FRRow(title: Text("从剪贴板新建"), subtitle: Text("将剪贴板文字或图片直接保存为文件")) {
+                    FRRow(title: Text("从剪贴板新建")) {
                         FRSwitch(label: "从剪贴板新建", isOn: Binding(
                             get: { newFileFromClipboard },
                             set: {
@@ -121,7 +121,7 @@ struct NewFileTab: View {
                 }
             }
 
-            FRFootnote(Text("关闭项不显示；拖动 ≡ 排序，双击自定义模板编辑。"))
+            FRFootnote(Text("双击编辑自定义模板。"))
         }
     }
 
@@ -215,7 +215,6 @@ struct NewFileTab: View {
                     .padding(.vertical, 8)
                 }
             }
-            FRFootnote(Text("恢复后将重新启用并回到上方列表。"))
         }
     }
 

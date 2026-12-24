@@ -1820,12 +1820,16 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
             guard !self.isQueryCancelled(gen) else { return }
             var usedIndexRevision = service.currentCommittedRevision
             let standardApps = service.standardApps
+            let usage = mode == .files ? self.config.quickSearchUsage.snapshot() : QuickSearchUsage()
             let result = QuickSearchEngine.search(
                 query: rawQuery,
                 home: home,
                 favoriteDirectories: favorites,
                 pinnedPaths: pinnedPaths,
                 standardApps: standardApps,
+                usage: usage,
+                recallScope: usage.entries.isEmpty ? nil : service.recallScope,
+                isCancelled: { self.isQueryCancelled(gen) },
                 indexSearch: { q, limit in
                     let (matches, rev) = service.searchWithRevision(query: q, limit: limit, isCancelled: { [weak self] in
                         self?.isQueryCancelled(gen) ?? true
@@ -1921,6 +1925,12 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
         performAction(on: item, openDirectly: true)
     }
 
+    private func recordUsage(_ path: String) {
+        searchQueue.async { [store = config.quickSearchUsage] in
+            store.record(path)
+        }
+    }
+
     private func performAction(on item: QuickSearchResultItem, openDirectly: Bool) {
         if let interceptor = actionInterceptorForTesting {
             interceptor(item, openDirectly)
@@ -1946,10 +1956,13 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
                                 failure: error.localizedDescription
                             )
                         }
+                    } else {
+                        self.recordUsage(item.path)
                     }
                 }
             } else {
                 NSWorkspace.shared.activateFileViewerSelecting([url])
+                self.recordUsage(item.path)
                 NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder")
                     .first?.activate(options: [.activateIgnoringOtherApps])
             }
@@ -1976,6 +1989,7 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
                 }
                 return
             }
+            self.recordUsage(directory.path)
             DispatchQueue.main.async {
                 app?.activate(options: [.activateIgnoringOtherApps])
             }

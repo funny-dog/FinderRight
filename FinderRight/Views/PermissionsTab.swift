@@ -8,7 +8,7 @@ struct PermissionsTab: View {
     @ObservedObject private var guide = PermissionGuideController.shared
 
     var body: some View {
-        FRPage(title: "权限与扩展", subtitle: "管理访达扩展与系统授权") {
+        FRPage(title: "权限与扩展") {
             // 从下载目录直接打开时先提醒：这种运行方式会让扩展状态与唤醒行为都不正常
             if AppRuntime.isTranslocated {
                 translocationNotice
@@ -43,7 +43,7 @@ struct PermissionsTab: View {
                 }
             } content: {
                 FRCard {
-                    FRRow(title: Text("右键菜单排查"), subtitle: Text("右键无菜单时，可重启访达或检查扩展")) {
+                    FRRow(title: Text("右键菜单排查")) {
                         HStack(spacing: 8) {
                             Button("重启访达") { FinderRelauncher.relaunch() }
                                 .buttonStyle(.frSecondary)

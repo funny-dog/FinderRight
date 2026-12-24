@@ -7,7 +7,7 @@ import FinderRightKit
 struct FeaturesTab: View {
     @FRState private var badgeOwnershipReclaim: Bool = SharedConfig.shared.badgeOwnershipReclaim
     @FRState private var screenshotScroll: Bool = SharedConfig.shared.screenshotScrollEnabled
-    @FRState private var expanded: String? = "快速搜索"
+    @FRState private var expanded: String?
     @FRState private var showIndexScopeSheet = false
     @FRState private var showHiddenFilesSheet = false
     @ObservedObject private var globalShortcut = GlobalDirectoryShortcut.shared
@@ -92,8 +92,7 @@ struct FeaturesTab: View {
 
     private var quickSearchSection: some View {
         section("快速搜索", icon: "magnifyingglass") {
-            FRRow(title: Text("文件名实时索引"),
-                  subtitle: Text("后台维护本机文件名索引，在快速搜索中按名称秒查")) {
+            FRRow(title: Text("文件名实时索引")) {
                 FRSwitch(label: "文件名实时索引", isOn: Binding(
                     get: { indexService.isEnabled },
                     set: { indexService.setEnabled($0) }))
@@ -153,8 +152,7 @@ struct FeaturesTab: View {
                 }
 
                 FRDivider()
-                FRRow(title: Text("包含隐藏目录内容"),
-                      subtitle: Text("默认开启并自动跳过常见缓存目录，关闭可进一步减小索引体积")) {
+                FRRow(title: Text("包含隐藏目录内容")) {
                     FRSwitch(label: "包含隐藏目录内容", isOn: Binding(
                         get: { indexService.includeHiddenDirectories },
                         set: { indexService.setIncludeHiddenDirectories($0) }))
@@ -163,8 +161,19 @@ struct FeaturesTab: View {
 
             FRDivider()
 
+            FRRow(title: Text("同层常用优先"), subtitle: Text("根据最近打开或定位的次数调整排序，仅保存在本机。")) {
+                Button("清空常用排序记录") {
+                    SharedConfig.shared.quickSearchUsage.clear()
+                    ClipboardToast.show(message: NSLocalizedString("已清空常用排序记录", comment: ""), style: .success)
+                }
+                .buttonStyle(.frDestructive)
+                .controlSize(.small)
+            }
+
+            FRDivider()
+
             FRRow(title: Text("快速搜索全局快捷键"),
-                  subtitle: Text("可在其他应用中用同一快捷键唤起，可能覆盖部分应用原有快捷键，可随时关闭")) {
+                  subtitle: Text("可能覆盖其他应用的快捷键。")) {
                 FRSwitch(label: "快速搜索快捷键全局生效", isOn: Binding(
                     get: { globalShortcut.isEnabled },
                     set: { setGlobalShortcut($0) }))
@@ -199,8 +208,7 @@ struct FeaturesTab: View {
 
             FRDivider()
 
-            FRRow(title: Text("管理已隐藏文件"),
-                  subtitle: Text("查看并恢复通过 FinderRight 隐藏的文件与文件夹")) {
+            FRRow(title: Text("管理已隐藏文件")) {
                 Button("管理…") {
                     showHiddenFilesSheet = true
                 }
@@ -227,7 +235,7 @@ struct FeaturesTab: View {
     private var clipboardSection: some View {
         section("剪贴板", icon: "clipboard") {
             FRRow(title: Text("启用剪贴板"),
-                  subtitle: Text("本机记录最近复制的文本、图片与文件，关闭时清空")) {
+                  subtitle: Text("关闭后清空本机记录。")) {
                 FRSwitch(label: "启用剪贴板", isOn: Binding(
                     get: { clipboardService.isEnabled },
                     set: { clipboardService.setEnabled($0) }))
@@ -235,8 +243,7 @@ struct FeaturesTab: View {
 
             if clipboardService.isEnabled {
                 FRDivider()
-                FRRow(title: Text("记录密码等敏感内容"),
-                      subtitle: Text("同时记录「密码」应用及敏感、临时内容")) {
+                FRRow(title: Text("记录密码等敏感内容")) {
                     FRSwitch(label: "记录密码等敏感内容", isOn: Binding(
                         get: { clipboardService.recordSensitive },
                         set: { clipboardService.setRecordSensitive($0) }))
@@ -251,27 +258,14 @@ struct FeaturesTab: View {
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
             }
-
-            FRFootnote(Text("全局快捷键请在「快捷键」页设置。"))
-                .padding([.horizontal, .bottom], 12)
         }
     }
 
     // MARK: 截图
 
-    private var screenshotModeSubtitle: LocalizedStringKey {
-        switch screenshotService.mode {
-        case .system:
-            return LocalizedStringKey("唤起系统原生截图（⌘⇧5），免录制权限")
-        case .snapshot:
-            return LocalizedStringKey("定格框选，支持标注")
-        }
-    }
-
     private var screenshotSection: some View {
         section("截图", icon: "camera.viewfinder") {
-            FRRow(title: Text("启用截图"),
-                  subtitle: Text("通过菜单栏或全局快捷键快速截图")) {
+            FRRow(title: Text("启用截图")) {
                 FRSwitch(label: "启用截图", isOn: Binding(
                     get: { screenshotService.isEnabled },
                     set: { screenshotService.setEnabled($0) }))
@@ -279,7 +273,7 @@ struct FeaturesTab: View {
 
             if screenshotService.isEnabled {
                 FRDivider()
-                FRRow(title: Text("截图方式"), subtitle: Text(screenshotModeSubtitle)) {
+                FRRow(title: Text("截图方式")) {
                     FRSegmentedPicker(
                         label: "截图方式",
                         selection: Binding(
@@ -294,7 +288,7 @@ struct FeaturesTab: View {
                 if screenshotService.mode == .snapshot {
                     FRDivider()
                     FRRow(title: Text("滚动长截图"),
-                          subtitle: Text("在截图工具条显示长截图按钮，需辅助功能权限")) {
+                          subtitle: Text("需辅助功能权限")) {
                         FRSwitch(label: "滚动长截图", isOn: Binding(
                             get: { screenshotScroll },
                             set: { screenshotScroll = $0; SharedConfig.shared.screenshotScrollEnabled = $0 }))
@@ -303,8 +297,7 @@ struct FeaturesTab: View {
 
                 if screenshotService.mode == .snapshot && !screenshotService.hasScreenCaptureAccess {
                     FRDivider()
-                    FRRow(title: Text("需要「屏幕录制」权限"),
-                          subtitle: Text("未授权时无法截取其他应用窗口")) {
+                    FRRow(title: Text("需要「屏幕录制」权限")) {
                         HStack(spacing: 8) {
                             Button("重新检测") { screenshotService.refreshPermission() }
                                 .buttonStyle(.frSecondary)
@@ -323,9 +316,6 @@ struct FeaturesTab: View {
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
             }
-
-            FRFootnote(Text("全局快捷键请在「快捷键」页设置。"))
-                .padding([.horizontal, .bottom], 12)
         }
     }
 
