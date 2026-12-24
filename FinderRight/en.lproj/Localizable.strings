@@ -2039,11 +2039,12 @@
 "已取消置顶「%@」" = "Unpinned “%@”";
 
 /* v1.15.2 更新日志 */
-"快速搜索升级为四层排序（置顶 > 应用 > 可见文件 > 隐藏内容），支持标准应用中文名、首字母缩写与中文文件拼音检索，选中应用回车直接启动，按 ⌘D 或右键可置顶常用项" = "Upgraded Quick Search to four-tier ranking (Pinned > Apps > Visible Files > Hidden Contents) with localized app names, acronyms, Chinese pinyin/initials matching, Return-to-launch for apps, and ⌘D or right-click pinning";
+"快速搜索升级为四层排序（置顶 > 应用 > 可见文件 > 隐藏内容），支持标准应用中文名、首字母缩写与中文文件拼音检索" = "Upgraded Quick Search to four-tier ranking (Pinned > Apps > Visible Files > Hidden Contents) with localized app names, acronyms, and Chinese pinyin/initials matching";
 "快速搜索新增同层常用优先与空输入最近使用：按近期打开或定位频率提升排序，空输入时在置顶下方展示最近使用项（右键可置顶或移除），并可在「设置 → 扩展功能 → 快速搜索」中随时清空记录" = "Added frequent-items boost within each Quick Search tier and empty-query recent items below pins (right-click to pin or remove), with a Clear Ranking History option under Settings → Extras → Quick Search";
 "新增右键「隐藏 / 取消隐藏」选中项（默认关闭，可在「设置 → 右键菜单 → 文件操作」开启），并在「设置 → 扩展功能 → 访达增强」提供已隐藏文件找回与恢复管理" = "Added Hide & Unhide context menu actions (off by default in Settings → Context Menu → File Actions), plus Manage Hidden Files under Settings → Extras → Finder Enhancements";
-"Git 状态底栏整合「同步」菜单（包含检查远端、拉取与推送）" = "Combined Fetch, Pull, and Push into a unified Sync menu in the Git Status footer";
-"非阻塞操作提示升级为轻量 Toast 通知，减少设置页与更新检查的弹窗打断" = "Replaced interrupting confirmation alerts in Settings and update checks with lightweight non-blocking toast notifications";
+"精简设置窗口界面与文案：合并「终端」与「编辑器」为「打开方式」页签，次要说明改为悬停提示，文件模板改用开关管理内置类型" = "Streamlined Settings layout and copy: combined Terminal and Editor into Open With tabs, moved secondary descriptions to tooltips, and simplified built-in file templates to toggles";
+"Git 状态底栏整合「同步」菜单（包含检查远端、拉取与推送），非阻塞操作提示升级为轻量 Toast 通知" = "Combined Fetch, Pull, and Push into a unified Sync menu in the Git Status footer, and upgraded non-blocking status prompts to lightweight toast notifications";
+"修复全局快速搜索快捷键注册冲突时误关闭开关的问题，冲突解除后可自动恢复注册" = "Fixed an issue where registration conflicts turned off the global Quick Search shortcut toggle; it now automatically re-registers once the conflict clears";
 
 "打开方式" = "Open With";
 "可能覆盖其他应用的快捷键。" = "May override shortcuts in other apps.";
