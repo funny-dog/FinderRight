@@ -2051,7 +2051,7 @@
 
 /* v1.15.2 更新日志 */
 "快速搜索升级为四层排序（置顶 > 应用 > 可见文件 > 隐藏内容），支持标准应用中文名、首字母缩写与中文文件拼音检索，选中应用回车直接启动，按 ⌘D 或右键可置顶常用项" = "Upgraded Quick Search to four-tier ranking (Pinned > Apps > Visible Files > Hidden Contents) with localized app names, acronyms, Chinese pinyin/initials matching, Return-to-launch for apps, and ⌘D or right-click pinning";
-"快速搜索新增同层常用优先：按近期打开或定位频率提升排序，可在「设置 → 扩展功能 → 快速搜索」中随时清空记录" = "Added frequent-items boost within each Quick Search tier based on recent opens or reveals, with a Clear Ranking History option under Settings → Extras → Quick Search";
+"快速搜索新增同层常用优先与空输入最近使用：按近期打开或定位频率提升排序，空输入时在置顶下方展示最近使用项（右键可置顶或移除），并可在「设置 → 扩展功能 → 快速搜索」中随时清空记录" = "Added frequent-items boost within each Quick Search tier and empty-query recent items below pins (right-click to pin or remove), with a Clear Ranking History option under Settings → Extras → Quick Search";
 "新增右键「隐藏 / 取消隐藏」选中项（默认关闭，可在「设置 → 右键菜单 → 文件操作」开启），并在「设置 → 扩展功能 → 访达增强」提供已隐藏文件找回与恢复管理" = "Added Hide & Unhide context menu actions (off by default in Settings → Context Menu → File Actions), plus Manage Hidden Files under Settings → Extras → Finder Enhancements";
 "设置窗口新增「简约」布局选项" = "Added a Minimal layout option for the Settings window";
 "Git 状态底栏整合「同步」菜单（包含检查远端、拉取与推送）" = "Combined Fetch, Pull, and Push into a unified Sync menu in the Git Status footer";
