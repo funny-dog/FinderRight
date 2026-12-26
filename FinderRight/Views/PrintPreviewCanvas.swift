@@ -27,7 +27,8 @@ struct PrintPreviewCanvas: View {
     }
 
     private var paperSpecLabel: String {
-        let paperTitle = L(model.effectivePaperSize.titleKey)
+        let paperTitle = model.paperSize == .auto && model.capabilities.defaultPaperSize == nil
+            ? L(PrintPaperSize.auto.titleKey) : model.paperSizeTitle(for: model.effectivePaperSize)
         let orientationTitle = L(effectiveGeometry.resolvedOrientation.titleKey)
         return "\(paperTitle) · \(orientationTitle)"
     }
@@ -189,8 +190,8 @@ struct PrintPreviewCanvas: View {
                 )
             }
 
-            // 显式边距参考虚线
-            if geometry.marginPoints > 0 {
+            // 标出用户边距与打印机实际可打印范围的交集。
+            if geometry.contentBoundsTopOrigin != CGRect(origin: .zero, size: geometry.pageSize) {
                 Rectangle()
                     .strokeBorder(
                         Color.black.opacity(0.18),
@@ -226,7 +227,8 @@ struct PrintPreviewCanvas: View {
             DragGesture(minimumDistance: 2)
                 .onChanged { value in
                     guard canManipulateCanvas else { return }
-                    let base = dragBaseOffset ?? (model.offsetX, model.offsetY)
+                    // 上次拖出纸边时，从实际停下的位置继续拖动。
+                    let base = dragBaseOffset ?? (x: Double(geometry.effectiveOffset.x), y: Double(geometry.effectiveOffset.y))
                     if dragBaseOffset == nil {
                         dragBaseOffset = base
                     }

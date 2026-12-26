@@ -77,7 +77,7 @@ enum PrintDocumentPreparer {
         }
 
         let outputURL = scratchDir.appendingPathComponent("\(UUID().uuidString).pdf")
-        var defaultBox = CGRect(origin: .zero, size: paperSize.pdfPageSize)
+        var defaultBox = CGRect(origin: .zero, size: layout.paperMetrics?.pageSize ?? paperSize.pdfPageSize)
         guard let pdfContext = CGContext(outputURL as CFURL, mediaBox: &defaultBox, nil) else {
             throw makePrintError(code: 4, message: L("无法创建临时打印 PDF"))
         }

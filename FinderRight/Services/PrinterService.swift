@@ -116,7 +116,56 @@ final class PrinterService: ObservableObject {
         ), !result.timedOut, result.status == 0 else {
             return .unknown
         }
-        return PrinterCapabilities.parse(lpoptionsOutput: result.stdout)
+        guard let printer = PMPrinterCreateFromPrinterID(trimmed as CFString) else {
+            return PrinterCapabilities.parse(lpoptionsOutput: result.stdout)
+        }
+        defer { PMRelease(UnsafeRawPointer(printer)) }
+        var names: [String: String] = [:]
+        let metrics = paperMetrics(printer: printer, names: &names)
+        var capabilities = PrinterCapabilities.parse(lpoptionsOutput: result.stdout, paperMetrics: metrics)
+        capabilities.paperNames = capabilities.rawPaperTokens.compactMapValues { names[$0] }
+        var descriptionURL: Unmanaged<CFURL>?
+        if PMPrinterCopyDescriptionURL(printer, kPMPPDDescriptionType as CFString, &descriptionURL) == noErr,
+           let url = descriptionURL?.takeRetainedValue() as URL?,
+           let ppd = try? String(contentsOf: url, encoding: .utf8) {
+            let chinese = Bundle.main.preferredLocalizations.first?.hasPrefix("zh") == true
+            capabilities.loadDriverDetails(ppd: ppd, language: chinese ? "zh_CN" : "en")
+        }
+        return capabilities
+    }
+
+    /// 一次遍历驱动的全部介质。相同纸型的不同变体可能有不同留白，B5 等纸型的尺寸也因驱动而异。
+    private static func paperMetrics(printer: PMPrinter, names: inout [String: String]) -> [String: PrintPaperMetrics] {
+        var list: Unmanaged<CFArray>?
+        guard PMPrinterGetPaperList(printer, &list) == noErr,
+              let papers = list?.takeUnretainedValue() else { return [:] }
+
+        var result: [String: PrintPaperMetrics] = [:]
+        for index in 0..<CFArrayGetCount(papers) {
+            guard let paper = OpaquePointer(CFArrayGetValueAtIndex(papers, index)) else { continue }
+            var name: Unmanaged<CFString>?
+            var width = 0.0, height = 0.0
+            var margins = PMPaperMargins()
+            guard PMPaperGetPPDPaperName(paper, &name) == noErr,
+                  let token = name?.takeUnretainedValue() as String?,
+                  PMPaperGetWidth(paper, &width) == noErr, PMPaperGetHeight(paper, &height) == noErr,
+                  width.isFinite, height.isFinite, width > 0, height > 0,
+                  PMPaperGetMargins(paper, &margins) == noErr else { continue }
+
+            let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+            let rect = CGRect(x: margins.left, y: margins.top,
+                              width: width - margins.left - margins.right,
+                              height: height - margins.top - margins.bottom)
+            guard rect.size.width > 0, rect.size.height > 0 else { continue }
+            let printable = bounds.intersection(rect)
+            guard !printable.isEmpty else { continue }
+            var localized: Unmanaged<CFString>?
+            if PMPaperCreateLocalizedName(paper, printer, &localized) == noErr {
+                names[token] = localized?.takeRetainedValue() as String?
+            }
+            result[token] = PrintPaperMetrics(pageSize: bounds.size, printableRect: printable)
+        }
+        return result
     }
 
     // MARK: - 监听 /etc/cups 变化

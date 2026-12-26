@@ -19,25 +19,24 @@ public enum PrintMode: String, Codable, CaseIterable, Identifiable {
 }
 
 /// 打印设置弹窗中的纸张大小选项
-public enum PrintPaperSize: String, Codable, CaseIterable, Identifiable {
-    case auto = "auto"
-    case a4 = "A4"
-    case a3 = "A3"
-    case a5 = "A5"
-    case b5 = "B5"
-    case letter = "Letter"
-    case legal = "Legal"
-    case photo4x6 = "4x6"
-    case photo5x7 = "5x7"
+public struct PrintPaperSize: RawRepresentable, Hashable, Codable, Identifiable {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
 
-    /// 无法探测打印机能力时的默认可选纸张列表（不含 `.auto`）
-    fileprivate static let fallbackSelectableSizes: [PrintPaperSize] = [
-        .a4, .a3, .a5, .b5, .letter, .legal
-    ]
+    public static let auto = Self(rawValue: "auto")
+    public static let a4 = Self(rawValue: "A4")
+    public static let a3 = Self(rawValue: "A3")
+    public static let a5 = Self(rawValue: "A5")
+    public static let b5 = Self(rawValue: "B5")
+    public static let letter = Self(rawValue: "Letter")
+    public static let legal = Self(rawValue: "Legal")
+    public static let photo3_5x5 = Self(rawValue: "3.5x5")
+    public static let photo4x6 = Self(rawValue: "4x6")
+    public static let photo5x5 = Self(rawValue: "5x5")
+    public static let photo5x7 = Self(rawValue: "5x7")
 
-    /// 全部具体纸张的固定展示顺序（不含 `.auto`）
-    fileprivate static let concreteSizes: [PrintPaperSize] = [
-        .a4, .a3, .a5, .b5, .letter, .legal, .photo4x6, .photo5x7
+    fileprivate static let standardSizes: [Self] = [
+        .a4, .a3, .a5, .b5, .letter, .legal, .photo3_5x5, .photo4x6, .photo5x5, .photo5x7
     ]
 
     public var id: String { rawValue }
@@ -51,8 +50,11 @@ public enum PrintPaperSize: String, Codable, CaseIterable, Identifiable {
         case .b5: return "B5"
         case .letter: return "Letter"
         case .legal: return "Legal"
+        case .photo3_5x5: return "3.5×5 英寸"
         case .photo4x6: return "4×6 英寸"
+        case .photo5x5: return "5×5 英寸"
         case .photo5x7: return "5×7 英寸"
+        default: return rawValue
         }
     }
 
@@ -64,7 +66,7 @@ public enum PrintPaperSize: String, Codable, CaseIterable, Identifiable {
         }
     }
 
-    /// 纯文本渲染为临时 PDF 时使用的页面尺寸（点，72 pt = 1 inch）
+    /// 驱动尺寸不可用时的备用页面尺寸（点，72 pt = 1 inch）
     public var pdfPageSize: CGSize {
         switch self {
         case .auto, .a4: return CGSize(width: 595, height: 842)
@@ -73,8 +75,11 @@ public enum PrintPaperSize: String, Codable, CaseIterable, Identifiable {
         case .b5: return CGSize(width: 499, height: 709)
         case .letter: return CGSize(width: 612, height: 792)
         case .legal: return CGSize(width: 612, height: 1008)
+        case .photo3_5x5: return CGSize(width: 252, height: 360)
         case .photo4x6: return CGSize(width: 288, height: 432)
+        case .photo5x5: return CGSize(width: 360, height: 360)
         case .photo5x7: return CGSize(width: 360, height: 504)
+        default: return Self.a4.pdfPageSize
         }
     }
 
@@ -99,8 +104,12 @@ public enum PrintPaperSize: String, Codable, CaseIterable, Identifiable {
             return .letter
         case "legal", "na_legal_8.5x14in", "na-legal":
             return .legal
+        case "3.5x5", "oe_photo-l_3.5x5in", "3.5x5in":
+            return .photo3_5x5
         case "4x6", "na_index-4x6_4x6in", "oe_photo-4x6_4x6in", "4x6in", "photo4x6":
             return .photo4x6
+        case "5x5", "oe_square-photo_5x5in", "5x5in":
+            return .photo5x5
         case "5x7", "na_5x7_5x7in", "oe_photo-5x7_5x7in", "5x7in", "photo5x7":
             return .photo5x7
         default:
@@ -120,6 +129,37 @@ public enum PrintColorMode: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .color: return "彩色"
         case .grayscale: return "黑白"
+        }
+    }
+}
+
+/// 保留打印机默认值，只有用户明确选择档位时才覆盖驱动设置。
+public struct PrintQuality: RawRepresentable, Hashable, Codable, Identifiable {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public static let auto = Self(rawValue: "auto")
+    public static let draft = Self(rawValue: "draft")
+    public static let normal = Self(rawValue: "normal")
+    public static let high = Self(rawValue: "high")
+
+    public var id: String { rawValue }
+
+    public var titleKey: String {
+        switch self {
+        case .auto: return "打印机默认"
+        case .draft: return "草稿"
+        case .normal: return "标准"
+        case .high: return "最佳"
+        default: return String(rawValue.dropFirst(rawValue.hasPrefix("driver:") ? 7 : 0))
+        }
+    }
+
+    fileprivate static func fromDriver(_ value: String) -> PrintQuality? {
+        switch value.lowercased() {
+        case "draft", "3": return .draft
+        case "normal", "standard", "4": return .normal
+        case "high", "best", "5": return .high
+        default: return nil
         }
     }
 }
@@ -188,7 +228,7 @@ public enum PrintMarginPreset: String, Codable, CaseIterable, Identifiable {
     public var titleKey: String {
         switch self {
         case .auto: return "默认"
-        case .none: return "无边距"
+        case .none: return "无额外边距"
         case .narrow: return "窄"
         case .standard: return "标准"
         case .wide: return "宽"
@@ -381,16 +421,27 @@ public enum PrintPageRangeParser {
     }
 }
 
+/// 驱动提供的纵向纸张尺寸和可打印范围（点，左上原点）。
+public struct PrintPaperMetrics: Equatable {
+    public let pageSize: CGSize
+    public let printableRect: CGRect
+
+    public init(pageSize: CGSize, printableRect: CGRect) {
+        self.pageSize = pageSize
+        self.printableRect = printableRect
+    }
+}
+
 /// 打印排版控制参数（方向、缩放、边距、九宫格对齐、画布拖拽微调与纯文本字号）
 public struct PrintLayoutOptions: Codable, Equatable {
-    public static let minScalePercent: Double = 20
+    public static let minScalePercent: Double = 5
     public static let maxScalePercent: Double = 200
     public static let minNormalizedOffset: Double = -1.0
     public static let maxNormalizedOffset: Double = 1.0
 
     public var orientation: PrintOrientation
     public var scaleMode: PrintScaleMode
-    /// 自定义缩放百分比（以「适应页面」为 100% 基准，范围 20...200）
+    /// 自定义缩放百分比（以「适应页面」为 100% 基准，范围 5...200）
     public var scalePercent: Double
     public var margin: PrintMarginPreset
     public var alignment: PrintAlignment
@@ -399,6 +450,8 @@ public struct PrintLayoutOptions: Codable, Equatable {
     /// 相对纸张高度的归一化垂直偏移（向下为正，范围 -1...1）
     public var offsetY: Double
     public var textFontSize: PrintTextFontSize
+    /// 随打印机和纸张重新获取，不写入偏好。
+    public var paperMetrics: PrintPaperMetrics?
 
     public init(
         orientation: PrintOrientation = .auto,
@@ -438,7 +491,7 @@ public struct PrintLayoutOptions: Codable, Equatable {
 
     public var normalizedScalePercent: Double {
         let clamped = min(max(scalePercent.isFinite ? scalePercent : 100, Self.minScalePercent), Self.maxScalePercent)
-        return (clamped * 10).rounded() / 10
+        return (clamped * 100).rounded() / 100
     }
 
     public var normalizedOffsetX: Double {
@@ -479,8 +532,17 @@ public struct PrintLayoutOptions: Codable, Equatable {
     }
 }
 
+/// 自定义打印尺寸输入轴
+public enum PrintDimensionAxis: Equatable {
+    case width
+    case height
+}
+
 /// 预览画布与 PDF 合成共用的单一排版几何结果，保证所见即所得
 public struct PrintLayoutGeometry: Equatable {
+    /// 排版点与物理毫米的精确换算系数（72 pt = 1 inch = 25.4 mm）
+    public static let pointsPerMillimeter: CGFloat = 72.0 / 25.4
+
     public let pageSize: CGSize
     public let resolvedOrientation: PrintOrientation
     public let marginPoints: CGFloat
@@ -491,6 +553,66 @@ public struct PrintLayoutGeometry: Equatable {
     public let clipRectTopOrigin: CGRect
     public let clipRectBottomOrigin: CGRect
     public let effectiveScalePercent: Double
+    public let effectiveOffset: CGPoint
+
+    /// 当前内容实际打印物理尺寸（mm）
+    public var drawSizeMillimeters: CGSize {
+        CGSize(
+            width: drawRectTopOrigin.width / Self.pointsPerMillimeter,
+            height: drawRectTopOrigin.height / Self.pointsPerMillimeter
+        )
+    }
+
+    /// 根据目标宽度或高度（mm）反推等比例缩放百分比（以「适应页面」为 100% 基准，钳制在 5...200）
+    public static func scalePercent(
+        forTargetMillimeters millimeters: Double,
+        axis: PrintDimensionAxis,
+        paperSize: PrintPaperSize,
+        contentSize: CGSize,
+        layout: PrintLayoutOptions
+    ) -> Double? {
+        guard millimeters.isFinite, millimeters > 0 else { return nil }
+        var fitLayout = layout
+        fitLayout.scaleMode = .fit
+        let fitGeometry = compute(
+            paperSize: paperSize,
+            contentSize: contentSize,
+            layout: fitLayout,
+            isText: false
+        )
+        let fitDimensionPt = (axis == .width)
+            ? fitGeometry.drawRectTopOrigin.width
+            : fitGeometry.drawRectTopOrigin.height
+        guard fitDimensionPt > 0 else { return nil }
+        let targetPt = CGFloat(millimeters) * pointsPerMillimeter
+        let rawPercent = Double((targetPt / fitDimensionPt) * 100.0)
+        return PrintLayoutOptions(scaleMode: .custom, scalePercent: rawPercent).normalizedScalePercent
+    }
+
+    /// 将毫米数值格式化为紧凑字符串（最多 1 位小数，整数省略 `.0`）
+    public static func formatMillimeters(_ value: CGFloat) -> String {
+        guard value.isFinite, value > 0 else { return "" }
+        let rounded = (Double(value) * 10).rounded() / 10
+        if abs(rounded - rounded.rounded()) < 0.05 {
+            return String(format: "%.0f", rounded)
+        }
+        return String(format: "%.1f", rounded)
+    }
+
+    /// 解析用户输入的毫米数值（容忍空白、末尾 `mm` 及全角小数点）
+    public static func parseMillimeters(_ raw: String) -> Double? {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .replacingOccurrences(of: "。", with: ".")
+            .replacingOccurrences(of: "．", with: ".")
+        if text.hasSuffix("mm") {
+            text = String(text.dropLast(2)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard !text.isEmpty, let value = Double(text), value.isFinite, value > 0 else {
+            return nil
+        }
+        return value
+    }
 
     /// 计算最终纸张尺寸、可打印内容框、内容绘制框及裁切框（同时输出顶原点与底原点坐标）
     public static func compute(
@@ -499,7 +621,7 @@ public struct PrintLayoutGeometry: Equatable {
         layout: PrintLayoutOptions,
         isText: Bool = false
     ) -> PrintLayoutGeometry {
-        let portraitSize = paperSize.pdfPageSize
+        let portraitSize = layout.paperMetrics?.pageSize ?? paperSize.pdfPageSize
         let resolvedOrientation: PrintOrientation
         switch layout.orientation {
         case .portrait:
@@ -519,16 +641,23 @@ public struct PrintLayoutGeometry: Equatable {
             ? CGSize(width: portraitSize.height, height: portraitSize.width)
             : portraitSize
 
+        let pageBounds = CGRect(origin: .zero, size: pageSize)
+        let printable: CGRect
+        if let rect = layout.paperMetrics?.printableRect {
+            printable = resolvedOrientation == .landscape
+                ? CGRect(x: rect.minY, y: portraitSize.width - rect.maxX, width: rect.height, height: rect.width)
+                : rect
+        } else {
+            printable = pageBounds
+        }
+
         let rawMargin = layout.margin.effectivePoints(isText: isText)
         let maxAllowedMargin = min(pageSize.width, pageSize.height) * 0.4
         let marginPoints = min(max(rawMargin, 0), maxAllowedMargin)
 
-        let contentBoundsTop = CGRect(
-            x: marginPoints,
-            y: marginPoints,
-            width: max(pageSize.width - marginPoints * 2, 1),
-            height: max(pageSize.height - marginPoints * 2, 1)
-        )
+        // 用户边距从纸边起算，不在硬件留白上再叠加一层。
+        let intersection = pageBounds.insetBy(dx: marginPoints, dy: marginPoints).intersection(printable)
+        let contentBoundsTop = intersection.isEmpty ? printable : intersection
         let contentBoundsBottom = flipY(contentBoundsTop, pageHeight: pageSize.height)
 
         let safeContent = (contentSize.width > 0 && contentSize.height > 0)
@@ -565,18 +694,23 @@ public struct PrintLayoutGeometry: Equatable {
         let offsetDX = isText ? 0 : CGFloat(layout.normalizedOffsetX) * pageSize.width
         let offsetDY = isText ? 0 : CGFloat(layout.normalizedOffsetY) * pageSize.height
 
+        // 能放下的轴只移动到可打印边缘。填满或主动放大时仍可拖动选择裁切部分。
+        func position(_ requested: CGFloat, length: CGFloat, minEdge: CGFloat, maxEdge: CGFloat) -> CGFloat {
+            guard layout.paperMetrics != nil else { return requested }
+            let opposite = maxEdge - length
+            return min(max(requested, min(minEdge, opposite)), max(minEdge, opposite))
+        }
         let drawTop = CGRect(
-            x: baseX + offsetDX,
-            y: baseY + offsetDY,
+            x: position(baseX + offsetDX, length: drawSize.width, minEdge: printable.minX, maxEdge: printable.maxX),
+            y: position(baseY + offsetDY, length: drawSize.height, minEdge: printable.minY, maxEdge: printable.maxY),
             width: drawSize.width,
             height: drawSize.height
         )
         let drawBottom = flipY(drawTop, pageHeight: pageSize.height)
 
-        let pageBounds = CGRect(origin: .zero, size: pageSize)
         let clipToContentBounds = !isText && marginPoints > 0 && !layout.hasManualOffset && layout.scaleMode == .fill
-        let clipTop = clipToContentBounds ? contentBoundsTop : pageBounds
-        let clipBottom = clipToContentBounds ? contentBoundsBottom : pageBounds
+        let clipTop = clipToContentBounds ? contentBoundsTop : printable
+        let clipBottom = flipY(clipTop, pageHeight: pageSize.height)
 
         return PrintLayoutGeometry(
             pageSize: pageSize,
@@ -588,7 +722,9 @@ public struct PrintLayoutGeometry: Equatable {
             drawRectBottomOrigin: drawBottom,
             clipRectTopOrigin: clipTop,
             clipRectBottomOrigin: clipBottom,
-            effectiveScalePercent: effectiveScalePercent
+            effectiveScalePercent: effectiveScalePercent,
+            effectiveOffset: CGPoint(x: (drawTop.minX - baseX) / pageSize.width,
+                                     y: (drawTop.minY - baseY) / pageSize.height)
         )
     }
 
@@ -620,6 +756,21 @@ public struct PrinterCapabilities: Equatable {
     public let rawPaperTokens: [PrintPaperSize: String]
     /// 驱动默认纸张（标有 `*` 的项）
     public let defaultPaperSize: PrintPaperSize?
+    /// 按原始介质名匹配，避免同尺寸的普通纸和无边距纸互相覆盖。
+    public var paperNames: [PrintPaperSize: String] = [:]
+    public var paperMetricsByToken: [String: PrintPaperMetrics] = [:]
+    public private(set) var defaultPaperToken: String?
+
+    public func paperMetrics(for paper: PrintPaperSize) -> PrintPaperMetrics {
+        let size = paper == .auto ? defaultPaperSize ?? .a4 : paper
+        let token = paper == .auto ? defaultPaperToken ?? rawPaperTokens[size] : rawPaperTokens[size]
+        if let token, let metrics = paperMetricsByToken[token] { return metrics }
+
+        // 无法获取驱动信息时保守使用「窄」边距。驱动明确返回零边距时保留整页。
+        let bounds = CGRect(origin: .zero, size: size.pdfPageSize)
+        let inset = PrintMarginPreset.narrow.effectivePoints(isText: false)
+        return PrintPaperMetrics(pageSize: bounds.size, printableRect: bounds.insetBy(dx: inset, dy: inset))
+    }
     /// 是否支持彩色打印（nil 表示无法探测）
     public let supportsColor: Bool?
     /// 是否支持在彩色与黑白之间切换
@@ -631,31 +782,55 @@ public struct PrinterCapabilities: Equatable {
     /// 支持的双面模式（至少包含 `.oneSided`；仅有 `.oneSided` 表示不支持自动双面）
     public let supportedDuplexModes: [PrintDuplexMode]
 
+    public private(set) var mediaTypes: [String] = []
+    public private(set) var mediaTypeNames: [String: String] = [:]
+    fileprivate var mediaTypeKey: String?
+
+    public private(set) var maxCopies = PrintOptions.maxCopies
+    public private(set) var qualityNames: [PrintQuality: String] = [:]
+    public private(set) var selectableQualities: [PrintQuality] = [.auto]
+    fileprivate var qualityKey: String?
+    fileprivate var qualityValues: [PrintQuality: String] = [:]
+
+    /// PPD 只补充名称和份数限制，可选值以当前队列公布的选项为准。
+    public mutating func loadDriverDetails(ppd: String, language: String) {
+        for line in ppd.split(whereSeparator: \.isNewline) {
+            if line.hasPrefix("*cupsMaxCopies:") {
+                if let limit = Int(line.dropFirst("*cupsMaxCopies:".count).trimmingCharacters(in: .whitespaces)), limit > 0 {
+                    maxCopies = min(PrintOptions.maxCopies, limit)
+                }
+                continue
+            }
+            guard let space = line.firstIndex(of: " ") else { continue }
+            let key = line[..<space].dropFirst()
+            let preferred = key.hasPrefix("\(language).")
+            let option = preferred ? String(key.dropFirst(language.count + 1)) : String(key)
+            guard option == mediaTypeKey || option == qualityKey else { continue }
+            let entry = line[line.index(after: space)...].prefix { $0 != ":" }
+            guard let slash = entry.firstIndex(of: "/") else { continue }
+            let token = String(entry[..<slash])
+            let name = entry[entry.index(after: slash)...].trimmingCharacters(in: .whitespaces)
+            guard !name.isEmpty else { continue }
+            if option == mediaTypeKey, mediaTypes.contains(token), preferred || mediaTypeNames[token] == nil {
+                mediaTypeNames[token] = name
+            } else if option == qualityKey, let quality = qualityValues.first(where: { $0.value == token })?.key,
+                      preferred || qualityNames[quality] == nil {
+                qualityNames[quality] = name
+            }
+        }
+    }
+
     public var supportsDuplex: Bool {
         supportedDuplexModes.contains { $0 != .oneSided }
     }
 
     /// 弹窗中展示的完整纸张列表（始终以 `.auto` 开头）
     public var selectablePaperSizes: [PrintPaperSize] {
-        if isDetected {
-            return [.auto] + supportedPaperSizes
-        }
-        return [.auto] + PrintPaperSize.fallbackSelectableSizes
+        [.auto] + supportedPaperSizes
     }
 
-    /// 无法探测能力时的安全回退：保留全部常用选项，避免误隐藏可用功能
-    public static let unknown = PrinterCapabilities(
-        isDetected: false,
-        supportedPaperSizes: PrintPaperSize.fallbackSelectableSizes,
-        rawPaperTokens: [:],
-        defaultPaperSize: nil,
-        supportsColor: nil,
-        supportsColorSelection: true,
-        colorOptionKey: nil,
-        colorOptionValue: nil,
-        grayscaleOptionValue: nil,
-        supportedDuplexModes: PrintDuplexMode.allCases
-    )
+    /// 未探测到能力时只保留队列默认值。
+    public static let unknown = PrinterCapabilities(isDetected: false, supportedPaperSizes: [])
 
     public init(
         isDetected: Bool,
@@ -663,11 +838,11 @@ public struct PrinterCapabilities: Equatable {
         rawPaperTokens: [PrintPaperSize: String] = [:],
         defaultPaperSize: PrintPaperSize? = nil,
         supportsColor: Bool? = nil,
-        supportsColorSelection: Bool = true,
+        supportsColorSelection: Bool = false,
         colorOptionKey: String? = nil,
         colorOptionValue: String? = nil,
         grayscaleOptionValue: String? = nil,
-        supportedDuplexModes: [PrintDuplexMode] = PrintDuplexMode.allCases
+        supportedDuplexModes: [PrintDuplexMode] = [.oneSided]
     ) {
         self.isDetected = isDetected
         self.supportedPaperSizes = supportedPaperSizes
@@ -697,16 +872,26 @@ public struct PrinterCapabilities: Equatable {
     ]
 
     /// 解析 `LC_ALL=C lpoptions -p <printerID> -l` 的标准输出。
-    public static func parse(lpoptionsOutput: String) -> PrinterCapabilities {
+    public static func parse(
+        lpoptionsOutput: String,
+        paperMetrics: [String: PrintPaperMetrics] = [:]
+    ) -> PrinterCapabilities {
         var parsedAnyOption = false
         var rawTokensBySize: [PrintPaperSize: String] = [:]
         var defaultPaper: PrintPaperSize?
+        var defaultToken: String?
 
         var colorKey: String?
         var colorVal: String?
         var grayVal: String?
         var foundColorOption = false
 
+        var mediaTypeKey: String?
+        var mediaTypes: [String] = []
+        var qualityKey: String?
+        var qualityValues: [PrintQuality: String] = [:]
+        var qualities: [PrintQuality] = [.auto]
+        var extraSizes: [PrintPaperSize] = []
         var duplexModes: [PrintDuplexMode] = [.oneSided]
 
         for rawLine in lpoptionsOutput.split(whereSeparator: \.isNewline) {
@@ -727,14 +912,21 @@ public struct PrinterCapabilities: Equatable {
                 for rawToken in tokens {
                     let isDefault = rawToken.hasPrefix("*")
                     let clean = isDefault ? String(rawToken.dropFirst()) : rawToken
-                    if let size = PrintPaperSize.fromPPDToken(clean) {
-                        if rawTokensBySize[size] == nil {
-                            rawTokensBySize[size] = clean
-                        }
-                        if isDefault {
-                            defaultPaper = size
-                        }
+                    if isDefault { defaultToken = clean }
+                    guard !clean.isEmpty, clean != "auto", !clean.hasPrefix("Custom.") else { continue }
+                    let size: PrintPaperSize
+                    if let standard = PrintPaperSize.fromPPDToken(clean), rawTokensBySize[standard] == nil {
+                        size = standard
+                    } else if paperMetrics[clean] != nil, !rawTokensBySize.values.contains(clean) {
+                        // 非标准纸与无边距变体只有拿到真实尺寸才可用于排版。
+                        size = PrintPaperSize(rawValue: clean)
+                        guard rawTokensBySize[size] == nil else { continue }
+                        extraSizes.append(size)
+                    } else {
+                        continue
                     }
+                    rawTokensBySize[size] = clean
+                    if isDefault { defaultPaper = size }
                 }
             } else if colorOptionKeys.contains(lowerKey), !foundColorOption {
                 var matchedColor: String?
@@ -754,6 +946,24 @@ public struct PrinterCapabilities: Equatable {
                     colorVal = matchedColor
                     grayVal = matchedGray
                 }
+            } else if (lowerKey == "mediatype" || lowerKey == "media-type"), mediaTypes.isEmpty {
+                mediaTypeKey = key
+                for token in tokens {
+                    let value = token.hasPrefix("*") ? String(token.dropFirst()) : token
+                    if !value.isEmpty, !mediaTypes.contains(value) { mediaTypes.append(value) }
+                }
+            } else if ["cupsprintquality", "print-quality", "printquality", "quality"].contains(lowerKey), qualityKey == nil {
+                qualityKey = key
+                for token in tokens {
+                    let value = token.hasPrefix("*") ? String(token.dropFirst()) : token
+                    guard !value.isEmpty, !qualityValues.values.contains(value) else { continue }
+                    var quality = PrintQuality.fromDriver(value) ?? PrintQuality(rawValue: value)
+                    if quality == .auto || qualityValues[quality] != nil {
+                        quality = PrintQuality(rawValue: "driver:" + value)
+                    }
+                    qualities.append(quality)
+                    qualityValues[quality] = value
+                }
             } else if duplexOptionKeys.contains(lowerKey) {
                 for rawToken in tokens {
                     let clean = rawToken.hasPrefix("*") ? String(rawToken.dropFirst()) : rawToken
@@ -772,19 +982,19 @@ public struct PrinterCapabilities: Equatable {
 
         guard parsedAnyOption else { return .unknown }
 
-        let orderedSizes = PrintPaperSize.concreteSizes.filter { rawTokensBySize[$0] != nil }
-        let supportsColor: Bool
+        let orderedSizes = PrintPaperSize.standardSizes.filter { rawTokensBySize[$0] != nil } + extraSizes
+        let supportsColor: Bool?
         let supportsColorSelection: Bool
         if foundColorOption {
             supportsColor = (colorVal != nil)
             supportsColorSelection = (colorVal != nil && grayVal != nil)
         } else {
             // 驱动未声明色彩选项（常见于黑白激光机或仅默认输出的简单驱动）
-            supportsColor = false
+            supportsColor = nil
             supportsColorSelection = false
         }
 
-        return PrinterCapabilities(
+        var capabilities = PrinterCapabilities(
             isDetected: true,
             supportedPaperSizes: orderedSizes,
             rawPaperTokens: rawTokensBySize,
@@ -796,6 +1006,14 @@ public struct PrinterCapabilities: Equatable {
             grayscaleOptionValue: grayVal,
             supportedDuplexModes: duplexModes
         )
+        capabilities.defaultPaperToken = defaultToken
+        capabilities.mediaTypeKey = mediaTypeKey
+        capabilities.mediaTypes = mediaTypes
+        capabilities.paperMetricsByToken = paperMetrics
+        capabilities.qualityKey = qualityKey
+        capabilities.qualityValues = qualityValues
+        capabilities.selectableQualities = qualities
+        return capabilities
     }
 }
 
@@ -807,6 +1025,8 @@ public struct PrintOptions: Codable, Equatable {
     /// 目标打印机 CUPS 队列 ID；nil 表示使用系统默认打印机
     public var printerID: String?
     public var paperSize: PrintPaperSize
+    public var mediaType: String?
+    public var quality: PrintQuality
     public var colorMode: PrintColorMode
     public var copies: Int
     public var duplex: PrintDuplexMode
@@ -815,6 +1035,8 @@ public struct PrintOptions: Codable, Equatable {
     public init(
         printerID: String? = nil,
         paperSize: PrintPaperSize = .auto,
+        mediaType: String? = nil,
+        quality: PrintQuality = .auto,
         colorMode: PrintColorMode = .color,
         copies: Int = 1,
         duplex: PrintDuplexMode = .oneSided,
@@ -822,6 +1044,8 @@ public struct PrintOptions: Codable, Equatable {
     ) {
         self.printerID = printerID
         self.paperSize = paperSize
+        self.mediaType = mediaType
+        self.quality = quality
         self.colorMode = colorMode
         self.copies = copies
         self.duplex = duplex
@@ -829,13 +1053,15 @@ public struct PrintOptions: Codable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case printerID, paperSize, colorMode, copies, duplex, layout
+        case printerID, paperSize, mediaType, quality, colorMode, copies, duplex, layout
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.printerID = try c.decodeIfPresent(String.self, forKey: .printerID)
         self.paperSize = try c.decodeIfPresent(PrintPaperSize.self, forKey: .paperSize) ?? .auto
+        self.mediaType = try c.decodeIfPresent(String.self, forKey: .mediaType)
+        self.quality = try c.decodeIfPresent(PrintQuality.self, forKey: .quality) ?? .auto
         self.colorMode = try c.decodeIfPresent(PrintColorMode.self, forKey: .colorMode) ?? .color
         self.copies = try c.decodeIfPresent(Int.self, forKey: .copies) ?? 1
         self.duplex = try c.decodeIfPresent(PrintDuplexMode.self, forKey: .duplex) ?? .oneSided
@@ -853,14 +1079,18 @@ public struct PrintOptions: Codable, Equatable {
     }
 
     /// 判定在当前参数下该路由是否需要合成临时排版 PDF（原生 PDF 未指定跨纸张缩印、未改排版且未选页码范围时可直通）
-    public func needsPDFSynthesis(for route: PrintSupport.DeliveryRoute, hasCustomPageSelection: Bool = false) -> Bool {
+    public func needsPDFSynthesis(
+        for route: PrintSupport.DeliveryRoute,
+        hasCustomPageSelection: Bool = false
+    ) -> Bool {
         switch route {
         case .directCUPS(let fitToPage):
             if fitToPage {
                 // 图片统一合成 PDF，保证纸张、方向、边距、缩放和拖拽偏移与预览 100% 一致
                 return true
             }
-            return paperSize != .auto || !layout.isDefaultVisualLayout || hasCustomPageSelection
+            return paperSize != .auto || layout.paperMetrics != nil
+                || !layout.isDefaultVisualLayout || hasCustomPageSelection
         case .convertImageToPNG, .renderTextToPDF:
             return true
         case .defaultApp:
@@ -873,6 +1103,8 @@ public struct PrintOptions: Codable, Equatable {
         PrintOptions(
             printerID: printerID,
             paperSize: paperSize,
+            mediaType: mediaType,
+            quality: quality,
             colorMode: colorMode,
             copies: 1,
             duplex: duplex,
@@ -883,17 +1115,19 @@ public struct PrintOptions: Codable, Equatable {
     /// 将当前选项收敛到目标打印机支持的能力范围内
     public func clamped(to capabilities: PrinterCapabilities) -> PrintOptions {
         var result = self
-        if capabilities.isDetected, result.paperSize != .auto,
+        if result.paperSize != .auto,
            !capabilities.supportedPaperSizes.contains(result.paperSize) {
             result.paperSize = .auto
         }
+        if let mediaType, !capabilities.mediaTypes.contains(mediaType) { result.mediaType = nil }
+        if !capabilities.selectableQualities.contains(quality) { result.quality = .auto }
         if !capabilities.supportsColorSelection, capabilities.supportsColor == false {
             result.colorMode = .grayscale
         }
         if !capabilities.supportedDuplexModes.contains(result.duplex) {
             result.duplex = .oneSided
         }
-        result.copies = normalizedCopies
+        result.copies = min(normalizedCopies, capabilities.maxCopies)
         return result
     }
 
@@ -910,7 +1144,7 @@ public struct PrintOptions: Codable, Equatable {
         if let printerID, !printerID.isEmpty {
             args += ["-P", printerID]
         }
-        let count = normalizedCopies
+        let count = min(normalizedCopies, capabilities?.maxCopies ?? Self.maxCopies)
         if count > 1 {
             args += ["-#", "\(count)"]
         }
@@ -919,10 +1153,19 @@ public struct PrintOptions: Codable, Equatable {
         }
 
         if paperSize != .auto {
-            let canSpecifyPaper = capabilities.map { !$0.isDetected || $0.supportedPaperSizes.contains(paperSize) } ?? true
+            let canSpecifyPaper = capabilities.map { $0.supportedPaperSizes.contains(paperSize) } ?? true
             if canSpecifyPaper, let media = capabilities?.rawPaperTokens[paperSize] ?? paperSize.cupsMediaName {
                 args += ["-o", "media=\(media)"]
             }
+        }
+
+        if let mediaType, let capabilities, let key = capabilities.mediaTypeKey,
+           capabilities.mediaTypes.contains(mediaType) {
+            args += ["-o", "\(key)=\(mediaType)"]
+        }
+
+        if let key = capabilities?.qualityKey, let value = capabilities?.qualityValues[quality] {
+            args += ["-o", "\(key)=\(value)"]
         }
 
         let shouldSpecifyColor = capabilities?.supportsColorSelection ?? true

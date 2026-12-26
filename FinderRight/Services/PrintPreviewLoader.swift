@@ -62,7 +62,7 @@ struct PrintTextPaginator {
     init(text: String, paperSize: PrintPaperSize, layout: PrintLayoutOptions) {
         let geometry = PrintLayoutGeometry.compute(
             paperSize: paperSize,
-            contentSize: paperSize.pdfPageSize,
+            contentSize: layout.paperMetrics?.pageSize ?? paperSize.pdfPageSize,
             layout: layout,
             isText: true
         )

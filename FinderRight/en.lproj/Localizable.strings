@@ -1764,7 +1764,17 @@
 "已暂停" = "Paused";
 "该打印机当前已暂停，提交后将进入打印队列等待恢复" = "This printer is paused; jobs will wait in the print queue until resumed";
 "纸张大小" = "Paper Size";
+"未能读取打印机选项，使用打印机默认设置。" = "Printer options unavailable. Using printer defaults.";
 "打印机默认" = "Printer Default";
+"纸张类型" = "Paper Type";
+"普通纸" = "Plain Paper";
+"相纸" = "Photo Paper";
+"光面相纸" = "Glossy Photo Paper";
+"哑光相纸" = "Matte Photo Paper";
+"信封" = "Envelope";
+"打印质量" = "Print Quality";
+"草稿" = "Draft";
+"最佳" = "Best";
 "色彩" = "Color";
 "彩色" = "Color";
 "黑白" = "Black & White";
@@ -1800,12 +1810,11 @@
 "已发送 %d 个文件，%d 个打印失败" = "Sent %1$d file(s); %2$d failed to print";
 "打印失败：%@" = "Print failed: %@";
 "打印失败" = "Print failed";
+"3.5×5 英寸" = "3.5×5 in";
 "4×6 英寸" = "4×6 in";
+"5×5 英寸" = "5×5 in";
 "5×7 英寸" = "5×7 in";
 "打印机默认 (%@)" = "Printer Default (%@)";
-"当前打印机不支持彩色切换与自动双面，已自动隐藏对应选项。" = "This printer does not support color switching or automatic two-sided printing; those options are hidden.";
-"当前打印机不支持自动双面打印，已自动隐藏双面选项。" = "This printer does not support automatic two-sided printing; the two-sided option is hidden.";
-"当前打印机不支持彩色切换，已自动隐藏色彩选项。" = "This printer does not support color switching; the color option is hidden.";
 
 /* 右键菜单与扩展功能 */
 "右键菜单" = "Context Menu";
@@ -1863,8 +1872,13 @@
 "适应" = "Fit";
 "填满" = "Fill";
 "缩放比例" = "Scale Percentage";
+"宽度" = "Width";
+"高度" = "Height";
+"保持宽高比自适应" = "Keep aspect ratio";
+"打印宽度（毫米）" = "Print width (mm)";
+"打印高度（毫米）" = "Print height (mm)";
 "页边距" = "Margins";
-"无边距" = "None";
+"无额外边距" = "No extra margins";
 "窄" = "Narrow";
 "标准" = "Standard";
 "宽" = "Wide";

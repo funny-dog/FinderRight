@@ -19,9 +19,12 @@ final class PrintDialogModel: ObservableObject {
         didSet {
             if paperSize != oldValue {
                 refreshTextPaginationIfNeeded()
+                syncCustomDimensionTexts()
             }
         }
     }
+    @Published var mediaType: String?
+    @Published var quality: PrintQuality
     @Published var colorMode: PrintColorMode
     @Published var copies: Int
     @Published var duplex: PrintDuplexMode
@@ -31,15 +34,25 @@ final class PrintDialogModel: ObservableObject {
         didSet {
             if orientation != oldValue {
                 refreshTextPaginationIfNeeded()
+                syncCustomDimensionTexts()
             }
         }
     }
-    @Published var scaleMode: PrintScaleMode
+    @Published var scaleMode: PrintScaleMode {
+        didSet {
+            if scaleMode != oldValue {
+                syncCustomDimensionTexts()
+            }
+        }
+    }
     @Published var scalePercent: Double
+    @Published var customWidthText: String = ""
+    @Published var customHeightText: String = ""
     @Published var margin: PrintMarginPreset {
         didSet {
             if margin != oldValue {
                 refreshTextPaginationIfNeeded()
+                syncCustomDimensionTexts()
             }
         }
     }
@@ -64,7 +77,11 @@ final class PrintDialogModel: ObservableObject {
     // 预览与文件路由状态
     @Published var activeFileIndex: Int = 0
     @Published var currentPageIndex: Int = 0
-    @Published private(set) var renderedPage: PrintRenderedPage?
+    @Published private(set) var renderedPage: PrintRenderedPage? {
+        didSet {
+            syncCustomDimensionTexts()
+        }
+    }
     @Published private(set) var isLoadingPreview: Bool = true
     @Published private(set) var totalPageCount: Int = 1
     @Published private(set) var activeDocumentIsText: Bool = false
@@ -72,6 +89,7 @@ final class PrintDialogModel: ObservableObject {
     @Published private(set) var activeDocumentSupportsVisualTransform: Bool = false
 
     @Published private(set) var capabilities: PrinterCapabilities = .unknown
+    @Published private(set) var isLoadingCapabilities = false
     @Published private(set) var customOptionFileCount: Int
     @Published private(set) var defaultAppFiles: [URL]
     @Published private(set) var hasTextFiles: Bool = false
@@ -84,10 +102,18 @@ final class PrintDialogModel: ObservableObject {
     private let previewQueue = DispatchQueue(label: "com.finderright.print.preview", qos: .userInitiated)
     private var documentCache: [URL: PrintPreviewDocument] = [:]
     private var pdfPageCache: [String: PrintRenderedPage] = [:]
+    private struct TextLayoutKey: Equatable {
+        let paper: PrintPaperSize
+        let metrics: PrintPaperMetrics?
+        let orientation: PrintOrientation
+        let margin: PrintMarginPreset
+        let textFontSize: PrintTextFontSize
+    }
+
     private var pdfPageCacheOrder: [String] = []
     private var activeDocument: PrintPreviewDocument?
     private var activeTextPaginator: PrintTextPaginator?
-    private var activeTextLayoutKey: String?
+    private var activeTextLayoutKey: TextLayoutKey?
     private var previewRequestID: UInt64 = 0
 
     init(
@@ -106,6 +132,8 @@ final class PrintDialogModel: ObservableObject {
         }
         self.selectedPrinterID = initialPrinterID
         self.paperSize = saved.paperSize
+        self.mediaType = saved.mediaType
+        self.quality = saved.quality
         self.colorMode = saved.colorMode
         self.copies = PrintOptions.minCopies
         self.duplex = saved.duplex
@@ -138,14 +166,12 @@ final class PrintDialogModel: ObservableObject {
     }
 
     var isGrayscalePreview: Bool {
-        if capabilities.isDetected && capabilities.supportsColor == false {
-            return true
-        }
+        if !capabilities.supportsColorSelection { return capabilities.supportsColor == false }
         return colorMode == .grayscale
     }
 
     var layoutOptions: PrintLayoutOptions {
-        PrintLayoutOptions(
+        var layout = PrintLayoutOptions(
             orientation: orientation,
             scaleMode: scaleMode,
             scalePercent: scalePercent,
@@ -155,14 +181,21 @@ final class PrintDialogModel: ObservableObject {
             offsetY: offsetY,
             textFontSize: textFontSize
         )
+        layout.paperMetrics = capabilities.paperMetrics(for: paperSize)
+        return layout
+    }
+
+    var canEditCustomDimensions: Bool {
+        scaleMode == .custom && activeDocumentSupportsVisualTransform && renderedPage != nil
     }
 
     var effectiveGeometry: PrintLayoutGeometry {
-        let contentSize = renderedPage?.contentSize ?? effectivePaperSize.pdfPageSize
+        let layout = layoutOptions
+        let contentSize = renderedPage?.contentSize ?? layout.paperMetrics?.pageSize ?? effectivePaperSize.pdfPageSize
         return PrintLayoutGeometry.compute(
             paperSize: effectivePaperSize,
             contentSize: contentSize,
-            layout: layoutOptions,
+            layout: layout,
             isText: activeDocumentIsText
         )
     }
@@ -183,6 +216,8 @@ final class PrintDialogModel: ObservableObject {
         PrintOptions(
             printerID: selectedPrinterID.isEmpty ? nil : selectedPrinterID,
             paperSize: paperSize,
+            mediaType: mediaType,
+            quality: quality,
             colorMode: colorMode,
             copies: copies,
             duplex: duplex,
@@ -218,7 +253,7 @@ final class PrintDialogModel: ObservableObject {
     }
 
     var canPrint: Bool {
-        !printers.isEmpty && !isClassifying && pageRangeErrorMessage == nil
+        !printers.isEmpty && !isClassifying && !isLoadingCapabilities && pageRangeErrorMessage == nil
     }
 
     var printSummaryFootnote: String? {
@@ -240,26 +275,33 @@ final class PrintDialogModel: ObservableObject {
     }
 
     var capabilityFootnote: String? {
-        guard !isAllDefaultApp, capabilities.isDetected else { return nil }
-        let hideColor = !capabilities.supportsColorSelection
-        let hideDuplex = !capabilities.supportsDuplex
-        if hideColor && hideDuplex {
-            return L("当前打印机不支持彩色切换与自动双面，已自动隐藏对应选项。")
+        guard !isAllDefaultApp, !isLoadingCapabilities, !capabilities.isDetected else { return nil }
+        return L("未能读取打印机选项，使用打印机默认设置。")
+    }
+
+    func qualityTitle(_ quality: PrintQuality) -> String {
+        capabilities.qualityNames[quality] ?? L(quality.titleKey)
+    }
+
+    func mediaTypeTitle(_ token: String?) -> String {
+        guard let token else { return L("打印机默认") }
+        if let name = capabilities.mediaTypeNames[token] { return name }
+        switch token.lowercased() {
+        case "auto": return L("自动")
+        case "stationery", "plain": return L("普通纸")
+        case "photographic", "photo": return L("相纸")
+        case "photographic-glossy", "glossy": return L("光面相纸")
+        case "photographic-matte", "matte": return L("哑光相纸")
+        case "envelope": return L("信封")
+        default: return token
         }
-        if hideDuplex {
-            return L("当前打印机不支持自动双面打印，已自动隐藏双面选项。")
-        }
-        if hideColor {
-            return L("当前打印机不支持彩色切换，已自动隐藏色彩选项。")
-        }
-        return nil
     }
 
     func paperSizeTitle(for size: PrintPaperSize) -> String {
         if size == .auto, let defaultPaper = capabilities.defaultPaperSize {
-            return String(format: L("打印机默认 (%@)"), L(defaultPaper.titleKey))
+            return String(format: L("打印机默认 (%@)"), paperSizeTitle(for: defaultPaper))
         }
-        return L(size.titleKey)
+        return capabilities.paperNames[size] ?? L(size.titleKey)
     }
 
     func decrementCopies() {
@@ -267,7 +309,7 @@ final class PrintDialogModel: ObservableObject {
     }
 
     func incrementCopies() {
-        copies = min(PrintOptions.maxCopies, copies + 1)
+        copies = min(capabilities.maxCopies, copies + 1)
     }
 
     func selectAlignment(_ target: PrintAlignment) {
@@ -289,13 +331,64 @@ final class PrintDialogModel: ObservableObject {
         alignment = .center
         offsetX = 0
         offsetY = 0
+        syncCustomDimensionTexts()
     }
 
-    func setCustomScalePercent(_ value: Double) {
+    func setCustomScalePercent(
+        _ value: Double,
+        roundToInteger: Bool = true,
+        excludingDimensionAxis: PrintDimensionAxis? = nil
+    ) {
         let clamped = min(max(value, PrintLayoutOptions.minScalePercent), PrintLayoutOptions.maxScalePercent)
-        scalePercent = clamped.rounded()
+        scalePercent = roundToInteger ? clamped.rounded() : (clamped * 100).rounded() / 100
         if scaleMode != .custom {
             scaleMode = .custom
+        }
+        syncCustomDimensionTexts(excluding: excludingDimensionAxis)
+    }
+
+    func syncCustomDimensionTexts(excluding axis: PrintDimensionAxis? = nil) {
+        guard renderedPage != nil, activeDocumentSupportsVisualTransform else {
+            if axis == nil {
+                customWidthText = ""
+                customHeightText = ""
+            }
+            return
+        }
+        let sizeMM = effectiveGeometry.drawSizeMillimeters
+        if axis != .width {
+            let formatted = PrintLayoutGeometry.formatMillimeters(sizeMM.width)
+            if customWidthText != formatted {
+                customWidthText = formatted
+            }
+        }
+        if axis != .height {
+            let formatted = PrintLayoutGeometry.formatMillimeters(sizeMM.height)
+            if customHeightText != formatted {
+                customHeightText = formatted
+            }
+        }
+    }
+
+    func applyCustomDimensionInput(_ raw: String, axis: PrintDimensionAxis, commit: Bool) {
+        guard let rendered = renderedPage, activeDocumentSupportsVisualTransform else { return }
+        if let mm = PrintLayoutGeometry.parseMillimeters(raw),
+           let targetPercent = PrintLayoutGeometry.scalePercent(
+               forTargetMillimeters: mm,
+               axis: axis,
+               paperSize: effectivePaperSize,
+               contentSize: rendered.contentSize,
+               layout: layoutOptions
+           ) {
+            setCustomScalePercent(
+                targetPercent,
+                roundToInteger: false,
+                excludingDimensionAxis: commit ? nil : axis
+            )
+            return
+        }
+        if commit {
+            syncCustomDimensionTexts()
         }
     }
 
@@ -446,7 +539,13 @@ final class PrintDialogModel: ObservableObject {
         case .text(let content):
             let paper = effectivePaperSize
             let layout = layoutOptions
-            let layoutKey = "\(paper.rawValue)|\(layout.orientation.rawValue)|\(layout.margin.rawValue)|\(layout.textFontSize.rawValue)"
+            let layoutKey = TextLayoutKey(
+                paper: paper,
+                metrics: layout.paperMetrics,
+                orientation: layout.orientation,
+                margin: layout.margin,
+                textFontSize: layout.textFontSize
+            )
             let requestedPage = currentPageIndex
 
             previewRequestID &+= 1
@@ -493,15 +592,16 @@ final class PrintDialogModel: ObservableObject {
     // MARK: - 能力与路由探测
 
     private func loadCapabilities(for printerID: String, forceRefresh: Bool = false) {
+        capabilityRequestID &+= 1
         guard !printerID.isEmpty else {
-            capabilities = .unknown
+            applyCapabilities(.unknown)
             return
         }
         if !forceRefresh, let cached = capabilitiesCache[printerID] {
             applyCapabilities(cached)
             return
         }
-        capabilityRequestID &+= 1
+        isLoadingCapabilities = true
         let requestID = capabilityRequestID
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let detected = PrinterService.queryCapabilities(for: printerID)
@@ -516,16 +616,25 @@ final class PrintDialogModel: ObservableObject {
     }
 
     private func applyCapabilities(_ detected: PrinterCapabilities) {
-        let oldDefaultPaper = capabilities.defaultPaperSize
+        let oldPaper = effectivePaperSize
+        let oldMetrics = layoutOptions.paperMetrics
+        let previousPaperSelection = paperSize
         capabilities = detected
-        if detected.isDetected, paperSize != .auto, !detected.supportedPaperSizes.contains(paperSize) {
+        isLoadingCapabilities = false
+        copies = min(copies, detected.maxCopies)
+        if paperSize != .auto, !detected.supportedPaperSizes.contains(paperSize) {
             paperSize = .auto
         }
+        if let mediaType, !detected.mediaTypes.contains(mediaType) { self.mediaType = nil }
+        if !detected.selectableQualities.contains(quality) { quality = .auto }
         if !detected.supportedDuplexModes.contains(duplex) {
             duplex = .oneSided
         }
-        if paperSize == .auto, oldDefaultPaper != detected.defaultPaperSize {
+        // `paperSize` 变更时其 `didSet` 已触发重分页与尺寸同步；此处仅补处理纸型未变但默认纸型/边距变化的情况。
+        if paperSize == previousPaperSelection,
+           (oldPaper != effectivePaperSize || oldMetrics != layoutOptions.paperMetrics) {
             refreshTextPaginationIfNeeded()
+            syncCustomDimensionTexts()
         }
     }
 
@@ -568,6 +677,7 @@ struct PrintDialogView: View {
     let onCancel: () -> Void
 
     @FocusState private var isPageRangeFocused: Bool
+    @FocusState private var focusedDimension: PrintDimensionAxis?
 
     private func printerLabel(_ printer: PrinterInfo) -> String {
         var suffixes: [String] = []
@@ -592,7 +702,12 @@ struct PrintDialogView: View {
                     )
                 }
             },
-            set: { model.setCustomScalePercent($0) }
+            set: {
+                if focusedDimension != nil {
+                    focusedDimension = nil
+                }
+                model.setCustomScalePercent($0)
+            }
         )
     }
 
@@ -721,6 +836,41 @@ struct PrintDialogView: View {
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(tint.opacity(0.22), lineWidth: 1))
     }
 
+    private func dimensionField(
+        titleKey: String,
+        accessibilityKey: String,
+        text: Binding<String>,
+        axis: PrintDimensionAxis
+    ) -> some View {
+        FRTextFieldContainer(isFocused: focusedDimension == axis, height: 28) {
+            HStack(spacing: 4) {
+                Text(LocalizedStringKey(titleKey))
+                    .font(.system(size: 11.5))
+                    .foregroundColor(FRTheme.mute)
+                    .fixedSize()
+                TextField("", text: text)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12, weight: .medium).monospacedDigit())
+                    .multilineTextAlignment(.trailing)
+                    .focused($focusedDimension, equals: axis)
+                    .accessibilityLabel(Text(LocalizedStringKey(accessibilityKey)))
+                    .onChange(of: text.wrappedValue) { newValue in
+                        guard focusedDimension == axis else { return }
+                        model.applyCustomDimensionInput(newValue, axis: axis, commit: false)
+                    }
+                    .onSubmit {
+                        model.applyCustomDimensionInput(text.wrappedValue, axis: axis, commit: true)
+                        focusedDimension = nil
+                    }
+                Text(verbatim: "mm")
+                    .font(.system(size: 11))
+                    .foregroundColor(FRTheme.mute)
+                    .fixedSize()
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
     private var printerAndPaperCard: some View {
         FRCard {
             FRRow(title: Text("打印机")) {
@@ -763,16 +913,88 @@ struct PrintDialogView: View {
                 .padding(.vertical, 8)
             }
 
-            FRDivider()
+            if !model.isLoadingCapabilities {
+                if !model.capabilities.supportedPaperSizes.isEmpty {
+                    FRDivider()
 
-            FRRow(title: Text("纸张大小")) {
-                FRPicker(
-                    label: "纸张大小",
-                    title: Text(verbatim: model.paperSizeTitle(for: model.paperSize)),
-                    selection: $model.paperSize
-                ) {
-                    ForEach(model.capabilities.selectablePaperSizes) { size in
-                        Text(verbatim: model.paperSizeTitle(for: size)).tag(size)
+                    FRRow(title: Text("纸张大小")) {
+                        FRPicker(
+                            label: "纸张大小",
+                            title: Text(verbatim: model.paperSizeTitle(for: model.paperSize)),
+                            selection: $model.paperSize
+                        ) {
+                            ForEach(model.capabilities.selectablePaperSizes) { size in
+                                Text(verbatim: model.paperSizeTitle(for: size)).tag(size)
+                            }
+                        }
+                        .frame(maxWidth: 210, alignment: .trailing)
+                    }
+                }
+
+                if !model.capabilities.mediaTypes.isEmpty {
+                    FRDivider()
+
+                    FRRow(title: Text("纸张类型")) {
+                        FRPicker(
+                            label: "纸张类型",
+                            title: Text(verbatim: model.mediaTypeTitle(model.mediaType)),
+                            selection: $model.mediaType
+                        ) {
+                            Text("打印机默认").tag(String?.none)
+                            ForEach(model.capabilities.mediaTypes, id: \.self) { token in
+                                Text(verbatim: model.mediaTypeTitle(token)).tag(Optional(token))
+                            }
+                        }
+                        .frame(maxWidth: 210, alignment: .trailing)
+                    }
+                }
+
+                if model.capabilities.selectableQualities.count > 1 {
+                    FRDivider()
+
+                    FRRow(title: Text("打印质量")) {
+                        FRPicker(label: "打印质量", title: Text(verbatim: model.qualityTitle(model.quality)), selection: $model.quality) {
+                            ForEach(model.capabilities.selectableQualities) { quality in
+                                Text(verbatim: model.qualityTitle(quality)).tag(quality)
+                            }
+                        }
+                        .frame(maxWidth: 210, alignment: .trailing)
+                    }
+                }
+
+                if model.capabilities.supportsColorSelection {
+                    FRDivider()
+
+                    FRRow(title: Text("色彩")) {
+                        FRSegmentedPicker(
+                            label: "色彩",
+                            selection: $model.colorMode,
+                            PrintColorMode.allCases,
+                            titleKey: \.titleKey
+                        )
+                        .controlSize(.small)
+                    }
+                }
+
+                if model.capabilities.supportsDuplex {
+                    FRDivider()
+
+                    FRRow(title: Text("双面打印")) {
+                        if model.capabilities.supportedDuplexModes.count == 2 {
+                            FRSegmentedPicker(
+                                label: "双面打印",
+                                selection: $model.duplex,
+                                model.capabilities.supportedDuplexModes,
+                                titleKey: \.titleKey
+                            )
+                            .controlSize(.small)
+                        } else {
+                            FRPicker(label: "双面打印", titleKey: model.duplex.titleKey, selection: $model.duplex) {
+                                ForEach(model.capabilities.supportedDuplexModes) { mode in
+                                    Text(LocalizedStringKey(mode.titleKey)).tag(mode)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -789,69 +1011,35 @@ struct PrintDialogView: View {
                 .controlSize(.small)
             }
 
-            if model.capabilities.supportsColorSelection {
+            if model.capabilities.maxCopies > 1 {
                 FRDivider()
 
-                FRRow(title: Text("色彩")) {
-                    FRSegmentedPicker(
-                        label: "色彩",
-                        selection: $model.colorMode,
-                        PrintColorMode.allCases,
-                        titleKey: \.titleKey
-                    )
-                    .controlSize(.small)
-                }
-            }
-
-            FRDivider()
-
-            FRRow(title: Text("份数")) {
-                HStack(spacing: 6) {
-                    Button(action: model.decrementCopies) {
-                        Image(systemName: "minus")
-                            .font(.system(size: 11, weight: .semibold))
-                            .frame(width: 14, height: 14)
-                    }
-                    .buttonStyle(.frSecondary)
-                    .controlSize(.small)
-                    .disabled(model.copies <= PrintOptions.minCopies)
-                    .accessibilityLabel(Text("减少份数"))
-
-                    Text(verbatim: "\(model.copies)")
-                        .font(.system(size: 13, weight: .semibold).monospacedDigit())
-                        .foregroundColor(FRTheme.text)
-                        .frame(minWidth: 28, alignment: .center)
-
-                    Button(action: model.incrementCopies) {
-                        Image(systemName: "plus")
-                            .font(.system(size: 11, weight: .semibold))
-                            .frame(width: 14, height: 14)
-                    }
-                    .buttonStyle(.frSecondary)
-                    .controlSize(.small)
-                    .disabled(model.copies >= PrintOptions.maxCopies)
-                    .accessibilityLabel(Text("增加份数"))
-                }
-            }
-
-            if model.capabilities.supportsDuplex {
-                FRDivider()
-
-                FRRow(title: Text("双面打印")) {
-                    if model.capabilities.supportedDuplexModes.count == 2 {
-                        FRSegmentedPicker(
-                            label: "双面打印",
-                            selection: $model.duplex,
-                            model.capabilities.supportedDuplexModes,
-                            titleKey: \.titleKey
-                        )
-                        .controlSize(.small)
-                    } else {
-                        FRPicker(label: "双面打印", titleKey: model.duplex.titleKey, selection: $model.duplex) {
-                            ForEach(model.capabilities.supportedDuplexModes) { mode in
-                                Text(LocalizedStringKey(mode.titleKey)).tag(mode)
-                            }
+                FRRow(title: Text("份数")) {
+                    HStack(spacing: 6) {
+                        Button(action: model.decrementCopies) {
+                            Image(systemName: "minus")
+                                .font(.system(size: 11, weight: .semibold))
+                                .frame(width: 14, height: 14)
                         }
+                        .buttonStyle(.frSecondary)
+                        .controlSize(.small)
+                        .disabled(model.copies <= PrintOptions.minCopies)
+                        .accessibilityLabel(Text("减少份数"))
+
+                        Text(verbatim: "\(model.copies)")
+                            .font(.system(size: 13, weight: .semibold).monospacedDigit())
+                            .foregroundColor(FRTheme.text)
+                            .frame(minWidth: 28, alignment: .center)
+
+                        Button(action: model.incrementCopies) {
+                            Image(systemName: "plus")
+                                .font(.system(size: 11, weight: .semibold))
+                                .frame(width: 14, height: 14)
+                        }
+                        .buttonStyle(.frSecondary)
+                        .controlSize(.small)
+                        .disabled(model.copies >= model.capabilities.maxCopies)
+                        .accessibilityLabel(Text("增加份数"))
                     }
                 }
             }
@@ -927,7 +1115,36 @@ struct PrintDialogView: View {
                                 .frame(width: 40, alignment: .trailing)
                         }
                         .padding(.horizontal, 16)
-                        .padding(.bottom, 12)
+                        .padding(.bottom, model.canEditCustomDimensions ? 6 : 12)
+
+                        if model.canEditCustomDimensions {
+                            HStack(spacing: 8) {
+                                dimensionField(
+                                    titleKey: "宽度",
+                                    accessibilityKey: "打印宽度（毫米）",
+                                    text: $model.customWidthText,
+                                    axis: .width
+                                )
+
+                                Image(systemName: "link")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundColor(FRTheme.mute)
+                                    .help(L("保持宽高比自适应"))
+                                    .accessibilityHidden(true)
+
+                                dimensionField(
+                                    titleKey: "高度",
+                                    accessibilityKey: "打印高度（毫米）",
+                                    text: $model.customHeightText,
+                                    axis: .height
+                                )
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, 12)
+                            .onChange(of: focusedDimension) { newFocus in
+                                model.syncCustomDimensionTexts(excluding: newFocus)
+                            }
+                        }
                     }
 
                     FRDivider()

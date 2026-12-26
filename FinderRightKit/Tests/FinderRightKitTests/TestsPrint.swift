@@ -261,18 +261,101 @@ enum PrintTests {
             try assertEqual(reloaded.lastPrintOptions.copies, 1)
         }
 
+        runTest("打印纸张类型：厂商介质名称、类型和质量同时传参，切换打印机后不沿用无效选项") {
+            var canon = PrinterCapabilities.parse(lpoptionsOutput: """
+            PageSize/Size: *A4 4x6
+            MediaType/MediaType: com.canon-mtgr stationery photographic *auto photographic
+            cupsPrintQuality/Quality: Draft *Normal High
+            """)
+            canon.loadDriverDetails(ppd: """
+            *zh_CN.MediaType com.canon-mtgr/高级光面照片纸 II: ""
+            *MediaType com.canon-mtgr/Photo Paper Plus Glossy II: ""
+            *MediaType unavailable/Other: ""
+            """, language: "zh_CN")
+            try assertEqual(canon.mediaTypes, ["com.canon-mtgr", "stationery", "photographic", "auto"])
+            try assertEqual(canon.mediaTypeNames, ["com.canon-mtgr": "高级光面照片纸 II"])
+            let options = PrintOptions(paperSize: .photo4x6, mediaType: "com.canon-mtgr", quality: .high)
+            let saved = try JSONEncoder().encode(options.persistedPreferences)
+            try assertEqual(try JSONDecoder().decode(PrintOptions.self, from: saved).mediaType, "com.canon-mtgr")
+            try assertEqual(options.lprArguments(for: "/a.pdf", fitToPage: false, capabilities: canon),
+                            ["-o", "media=4x6", "-o", "MediaType=com.canon-mtgr", "-o", "cupsPrintQuality=High", "/a.pdf"])
+            let ipp = PrinterCapabilities.parse(lpoptionsOutput: "media-type/Type: *stationery photographic")
+            try assertNil(options.clamped(to: ipp).mediaType)
+            try assertEqual(options.lprArguments(for: "/a.pdf", fitToPage: false, capabilities: ipp), ["/a.pdf"])
+            try assertEqual(PrintOptions(mediaType: "photographic").lprArguments(for: "/a.pdf", fitToPage: false, capabilities: ipp),
+                            ["-o", "media-type=photographic", "/a.pdf"])
+            let legacy = try JSONDecoder().decode(PrintOptions.self, from: Data("{}".utf8))
+            try assertNil(legacy.mediaType)
+            try assertEqual(legacy.lprArguments(for: "/a.pdf", fitToPage: false, capabilities: canon), ["/a.pdf"])
+            try assertTrue(PrinterCapabilities.unknown.mediaTypes.isEmpty)
+        }
+
+        runTest("打印质量：按驱动提供的档位传参，兼容旧偏好与切换打印机") {
+            let canon = PrinterCapabilities.parse(lpoptionsOutput: "cupsPrintQuality/Quality: Draft *Normal High")
+            try assertEqual(canon.selectableQualities, [.auto, .draft, .normal, .high])
+            let old = try JSONDecoder().decode(PrintOptions.self, from: Data("{}".utf8))
+            try assertEqual(old.quality, .auto)
+            try assertEqual(old.lprArguments(for: "/a.pdf", fitToPage: false, capabilities: canon), ["/a.pdf"])
+            for (quality, token) in [(PrintQuality.draft, "Draft"), (.normal, "Normal"), (.high, "High")] {
+                let opts = PrintOptions(quality: quality)
+                try assertEqual(opts.lprArguments(for: "/a.pdf", fitToPage: false, capabilities: canon),
+                                ["-o", "cupsPrintQuality=\(token)", "/a.pdf"])
+                let data = try JSONEncoder().encode(opts.persistedPreferences)
+                try assertEqual(try JSONDecoder().decode(PrintOptions.self, from: data).quality, quality)
+            }
+            let ipp = PrinterCapabilities.parse(lpoptionsOutput: "print-quality/Quality: *4 5")
+            try assertEqual(ipp.selectableQualities, [.auto, .normal, .high])
+            try assertEqual(PrintOptions(quality: .high).lprArguments(for: "/a.pdf", fitToPage: false, capabilities: ipp),
+                            ["-o", "print-quality=5", "/a.pdf"])
+            let draft = PrintOptions(quality: .draft)
+            try assertEqual(draft.clamped(to: ipp).quality, .auto)
+            try assertEqual(draft.lprArguments(for: "/a.pdf", fitToPage: false, capabilities: ipp), ["/a.pdf"])
+            try assertEqual(PrinterCapabilities.unknown.selectableQualities, [.auto])
+        }
+
+        runTest("打印机选项：自定义纸型与质量、无边距、份数上限和探测失败") {
+            let full = CGRect(x: 0, y: 0, width: 288, height: 432)
+            let metrics = PrintPaperMetrics(pageSize: full.size, printableRect: full)
+            var caps = PrinterCapabilities.parse(lpoptionsOutput: """
+            PageSize/Size: 4x6 *4x6.Fullbleed Label-X Custom.WIDTHxHEIGHT
+            Quality/Quality: Fast *Normal PhotoMax
+            """, paperMetrics: ["4x6.Fullbleed": metrics, "Label-X": metrics])
+            caps.loadDriverDetails(ppd: """
+            *cupsMaxCopies: 3
+            *zh_CN.Quality PhotoMax/照片精细: ""
+            """, language: "zh_CN")
+            try assertEqual(caps.supportedPaperSizes.map(\.rawValue), ["4x6", "4x6.Fullbleed", "Label-X"])
+            try assertEqual(caps.defaultPaperSize?.rawValue, "4x6.Fullbleed")
+            try assertEqual(caps.paperMetrics(for: .auto), metrics)
+            try assertEqual(caps.selectableQualities.map(\.rawValue), ["auto", "Fast", "normal", "PhotoMax"])
+            let quality = PrintQuality(rawValue: "PhotoMax")
+            try assertEqual(caps.qualityNames[quality], "照片精细")
+            try assertNil(caps.supportsColor)
+            let opts = PrintOptions(paperSize: PrintPaperSize(rawValue: "Label-X"), quality: quality, copies: 8, duplex: .longEdge)
+            let decoded = try JSONDecoder().decode(PrintOptions.self, from: JSONEncoder().encode(opts))
+            try assertEqual(decoded, opts)
+            try assertEqual(opts.clamped(to: caps).copies, 3)
+            try assertEqual(opts.lprArguments(for: "/f", fitToPage: false, capabilities: caps),
+                            ["-#", "3", "-o", "media=Label-X", "-o", "Quality=PhotoMax", "/f"])
+            let unknown = PrinterCapabilities.unknown
+            try assertEqual(unknown.selectablePaperSizes, [.auto])
+            try assertEqual(opts.clamped(to: unknown).paperSize, .auto)
+            try assertEqual(opts.clamped(to: unknown).quality, .auto)
+            try assertEqual(opts.lprArguments(for: "/f", fitToPage: false, capabilities: unknown), ["-#", "8", "/f"])
+        }
+
         runTest("打印机能力解析：按型号识别纸张、色彩、双面并裁剪 lpr 参数") {
             // 1. 彩色单面喷墨机（类似 Canon TS3600）
             let canonOutput = """
             ColorModel/Color Mode: Gray *RGB
             cupsPrintQuality/Quality: Draft *Normal High
-            PageSize/Media Size: 3.5x5 3.5x5.Fullbleed 4x6 4x6.Fullbleed 5x7 *A4 A5 B5 Legal Letter Custom.WIDTHxHEIGHT
+            PageSize/Media Size: 3.5x5 3.5x5.Fullbleed 4x6 4x6.Fullbleed 5x5 5x5.Fullbleed 5x7 *A4 A5 B5 Legal Letter Custom.WIDTHxHEIGHT
             MediaType/MediaType: stationery *auto
             """
             let canon = PrinterCapabilities.parse(lpoptionsOutput: canonOutput)
             try assertTrue(canon.isDetected)
             try assertEqual(canon.defaultPaperSize, .a4)
-            try assertEqual(canon.supportedPaperSizes, [.a4, .a5, .b5, .letter, .legal, .photo4x6, .photo5x7])
+            try assertEqual(canon.supportedPaperSizes, [.a4, .a5, .b5, .letter, .legal, .photo3_5x5, .photo4x6, .photo5x5, .photo5x7])
             try assertTrue(!canon.supportedPaperSizes.contains(.a3), "不支持 A3 时不应出现在列表")
             try assertEqual(canon.supportsColor, true)
             try assertTrue(canon.supportsColorSelection)
@@ -336,8 +419,8 @@ enum PrintTests {
             // 3. 空输出或异常输出回退为 .unknown
             try assertEqual(PrinterCapabilities.parse(lpoptionsOutput: ""), .unknown)
             try assertTrue(!PrinterCapabilities.unknown.isDetected)
-            try assertTrue(PrinterCapabilities.unknown.supportsColorSelection)
-            try assertTrue(PrinterCapabilities.unknown.supportsDuplex)
+            try assertTrue(!PrinterCapabilities.unknown.supportsColorSelection)
+            try assertTrue(!PrinterCapabilities.unknown.supportsDuplex)
         }
 
         runTest("快速搜索动作：打印仅在有打印机且含可打印文件时出现，并过滤混选文件夹") {
@@ -476,6 +559,171 @@ enum PrintTests {
             try assertTrue(snapped.snappedX)
             try assertTrue(!snapped.snappedY)
             try assertTrue(abs(snapped.y + 0.05) < 0.0001)
+
+            // 7. 自定义缩放物理尺寸（mm）反算与宽高自适应
+            let photoSize = CGSize(width: 1600, height: 900)
+            let byWidthPct = PrintLayoutGeometry.scalePercent(
+                forTargetMillimeters: 160,
+                axis: .width,
+                paperSize: .a4,
+                contentSize: photoSize,
+                layout: PrintLayoutOptions(orientation: .auto, scaleMode: .custom, margin: .none)
+            )
+            try assertTrue(byWidthPct != nil)
+            let byWidthGeo = PrintLayoutGeometry.compute(
+                paperSize: .a4,
+                contentSize: photoSize,
+                layout: PrintLayoutOptions(orientation: .auto, scaleMode: .custom, scalePercent: byWidthPct!, margin: .none)
+            )
+            try assertTrue(abs(byWidthGeo.drawSizeMillimeters.width - 160) < 0.1, "目标宽度应为 160mm，实际: \(byWidthGeo.drawSizeMillimeters.width)")
+            try assertTrue(abs(byWidthGeo.drawSizeMillimeters.height - 90) < 0.1, "高度应等比自适应为 90mm，实际: \(byWidthGeo.drawSizeMillimeters.height)")
+
+            let byHeightPct = PrintLayoutGeometry.scalePercent(
+                forTargetMillimeters: 100,
+                axis: .height,
+                paperSize: .a4,
+                contentSize: photoSize,
+                layout: PrintLayoutOptions(orientation: .portrait, scaleMode: .custom, margin: .standard)
+            )
+            try assertTrue(byHeightPct != nil)
+            let byHeightGeo = PrintLayoutGeometry.compute(
+                paperSize: .a4,
+                contentSize: photoSize,
+                layout: PrintLayoutOptions(orientation: .portrait, scaleMode: .custom, scalePercent: byHeightPct!, margin: .standard)
+            )
+            try assertTrue(abs(byHeightGeo.drawSizeMillimeters.height - 100) < 0.1, "目标高度应为 100mm，实际: \(byHeightGeo.drawSizeMillimeters.height)")
+            try assertTrue(abs(byHeightGeo.drawSizeMillimeters.width - (100 * 16.0 / 9.0)) < 0.15, "宽度应等比自适应")
+
+            // 8. 小尺寸（如 25mm 宽证件照）允许低于 20% 缩放，越界输入钳制到 5...200，非法输入返回 nil
+            let smallPct = PrintLayoutGeometry.scalePercent(
+                forTargetMillimeters: 25,
+                axis: .width,
+                paperSize: .a4,
+                contentSize: CGSize(width: 595, height: 842),
+                layout: PrintLayoutOptions(orientation: .portrait, scaleMode: .custom, margin: .none)
+            )
+            try assertTrue(smallPct != nil && smallPct! < 20 && smallPct! > 5, "25mm 宽应允许低于 20% 缩放，实际: \(String(describing: smallPct))")
+            let tooLargePct = PrintLayoutGeometry.scalePercent(
+                forTargetMillimeters: 1000,
+                axis: .width,
+                paperSize: .a4,
+                contentSize: CGSize(width: 595, height: 842),
+                layout: PrintLayoutOptions(orientation: .portrait, scaleMode: .custom, margin: .none)
+            )
+            try assertEqual(tooLargePct, PrintLayoutOptions.maxScalePercent)
+            let tooSmallPct = PrintLayoutGeometry.scalePercent(
+                forTargetMillimeters: 1,
+                axis: .width,
+                paperSize: .a4,
+                contentSize: CGSize(width: 595, height: 842),
+                layout: PrintLayoutOptions(orientation: .portrait, scaleMode: .custom, margin: .none)
+            )
+            try assertEqual(tooSmallPct, PrintLayoutOptions.minScalePercent)
+            try assertEqual(
+                PrintLayoutGeometry.scalePercent(
+                    forTargetMillimeters: 0,
+                    axis: .width,
+                    paperSize: .a4,
+                    contentSize: photoSize,
+                    layout: PrintLayoutOptions()
+                ),
+                nil
+            )
+
+            try assertEqual(PrintLayoutGeometry.formatMillimeters(210.0), "210")
+            try assertEqual(PrintLayoutGeometry.formatMillimeters(148.54), "148.5")
+            try assertEqual(PrintLayoutGeometry.parseMillimeters(" 120.5 mm "), 120.5)
+            try assertEqual(PrintLayoutGeometry.parseMillimeters("88．5"), 88.5)
+            try assertEqual(PrintLayoutGeometry.parseMillimeters("-10"), nil)
+            try assertEqual(PrintLayoutGeometry.parseMillimeters("abc"), nil)
+            try assertEqual(PrintLayoutOptions(scaleMode: .custom, scalePercent: 47.643).normalizedScalePercent, 47.64)
+        }
+
+        runTest("打印排版几何：4×6 适应、毫米尺寸和拖拽均按驱动可打印区域定位") {
+            let paper = PrintPaperSize.photo4x6
+            let area = CGRect(origin: .zero, size: paper.pdfPageSize).insetBy(dx: 9.6378, dy: 14.1732)
+            var layout = PrintLayoutOptions(orientation: .portrait)
+            layout.paperMetrics = PrintPaperMetrics(pageSize: paper.pdfPageSize, printableRect: area)
+            let fit = PrintLayoutGeometry.compute(paperSize: paper, contentSize: paper.pdfPageSize, layout: layout)
+            try assertEqual(fit.pageSize, CGSize(width: 288, height: 432))
+            try assertTrue(abs(fit.drawSizeMillimeters.height - 142.2) < 0.01)
+            try assertTrue(abs(fit.drawSizeMillimeters.width - 94.8) < 0.01)
+
+            let image = CGSize(width: 856, height: 540)
+            layout.scaleMode = .custom
+            layout.margin = .none
+            layout.scalePercent = PrintLayoutGeometry.scalePercent(
+                forTargetMillimeters: 85.6, axis: .width, paperSize: paper, contentSize: image, layout: layout
+            ) ?? 0
+            for dx in [-1.0, 1.0] {
+                for dy in [-1.0, 1.0] {
+                    layout.offsetX = dx
+                    layout.offsetY = dy
+                    let g = PrintLayoutGeometry.compute(paperSize: paper, contentSize: image, layout: layout)
+                    let rect = g.drawRectTopOrigin
+                    try assertTrue(abs(g.drawSizeMillimeters.width - 85.6) < 0.01)
+                    try assertTrue(abs(dx < 0 ? rect.minX - area.minX : rect.maxX - area.maxX) < 0.001)
+                    try assertTrue(abs(dy < 0 ? rect.minY - area.minY : rect.maxY - area.maxY) < 0.001)
+                    try assertTrue(abs(g.drawRectBottomOrigin.minY - (432 - rect.maxY)) < 0.001)
+                    try assertTrue(area.insetBy(dx: -0.001, dy: -0.001).contains(g.drawRectBottomOrigin))
+                    try assertTrue(abs(g.effectiveOffset.x) < 0.05 && abs(g.effectiveOffset.y) < 0.3)
+                }
+            }
+            try assertNil(layout.persistedPreferences.paperMetrics)
+        }
+
+        runTest("打印排版几何：4×6 横向、不对称边距、缺失驱动数据及默认纸型") {
+            let paper = PrintPaperSize.photo4x6
+            let image = CGSize(width: 600, height: 400)
+            var layout = PrintLayoutOptions(alignment: .topLeft)
+            layout.paperMetrics = PrintPaperMetrics(pageSize: paper.pdfPageSize, printableRect: CGRect(x: 8, y: 12, width: 270, height: 400))
+            let landscape = PrintLayoutGeometry.compute(paperSize: paper, contentSize: image, layout: layout)
+            try assertEqual(landscape.pageSize, CGSize(width: 432, height: 288))
+            try assertEqual(landscape.clipRectTopOrigin, CGRect(x: 12, y: 10, width: 400, height: 270))
+            try assertEqual(landscape.clipRectBottomOrigin, CGRect(x: 12, y: 8, width: 400, height: 270))
+            try assertEqual(landscape.drawRectTopOrigin.origin, CGPoint(x: 12, y: 10))
+            layout.margin = .standard
+            let text = PrintLayoutGeometry.compute(paperSize: paper, contentSize: image, layout: layout, isText: true)
+            try assertEqual(text.contentBoundsTopOrigin, CGRect(x: 36, y: 36, width: 216, height: 360))
+            var options = PrintOptions()
+            let caps = PrinterCapabilities.parse(lpoptionsOutput: "PageSize/Media Size: *4x6 4x6.Fullbleed A4")
+            options.layout.paperMetrics = caps.paperMetrics(for: .auto)
+            let fallback = PrintLayoutGeometry.compute(paperSize: paper, contentSize: image, layout: options.layout)
+            try assertEqual(fallback.clipRectTopOrigin, CGRect(x: 18, y: 18, width: 396, height: 252))
+            try assertTrue(options.needsPDFSynthesis(for: .directCUPS(fitToPage: false)))
+        }
+
+        runTest("打印排版几何：按打印机和纸型匹配实际尺寸，区分同尺寸无边距变体") {
+            var caps = PrinterCapabilities.parse(lpoptionsOutput: "PageSize: A3 A4 A5 *B5 Letter Legal 3.5x5 4x6 4x6.Fullbleed 5x5 5x7")
+            let b5 = PrintPaperMetrics(pageSize: CGSize(width: 515.91, height: 728.50),
+                                       printableRect: CGRect(x: 10, y: 14, width: 495.91, height: 700.50))
+            caps.paperMetricsByToken["B5"] = b5
+            try assertEqual(caps.paperMetrics(for: .auto), b5)
+            let full = CGRect(origin: .zero, size: PrintPaperSize.photo4x6.pdfPageSize)
+            caps.paperMetricsByToken["4x6.Fullbleed"] = PrintPaperMetrics(pageSize: full.size, printableRect: full)
+            try assertEqual(caps.paperMetrics(for: .photo4x6).printableRect, full.insetBy(dx: 18, dy: 18))
+            var other = PrinterCapabilities.parse(lpoptionsOutput: "PageSize: *4x6.Fullbleed 4x6 B5")
+            other.paperMetricsByToken["4x6.Fullbleed"] = caps.paperMetricsByToken["4x6.Fullbleed"]
+            try assertEqual(other.paperMetrics(for: .auto).printableRect, full)
+            try assertTrue(other.paperMetrics(for: .b5) != b5)
+            for paper in caps.supportedPaperSizes {
+                guard let token = caps.rawPaperTokens[paper] else { throw TestFailure(message: "缺少介质名") }
+                if paper != .b5 {
+                    let bounds = CGRect(origin: .zero, size: paper.pdfPageSize)
+                    caps.paperMetricsByToken[token] = PrintPaperMetrics(pageSize: bounds.size, printableRect: bounds.insetBy(dx: 9, dy: 14))
+                }
+                let metrics = caps.paperMetrics(for: paper)
+                var layout = PrintLayoutOptions(orientation: .portrait, alignment: .bottomRight, offsetX: 1, offsetY: 1)
+                layout.paperMetrics = metrics
+                let g = PrintLayoutGeometry.compute(paperSize: paper, contentSize: CGSize(width: 600, height: 900), layout: layout)
+                try assertEqual(g.pageSize, metrics.pageSize)
+                try assertEqual(g.clipRectTopOrigin, metrics.printableRect)
+                try assertTrue(metrics.printableRect.insetBy(dx: -0.001, dy: -0.001).contains(g.drawRectTopOrigin))
+                let text = PrintLayoutGeometry.compute(paperSize: paper, contentSize: paper.pdfPageSize, layout: layout, isText: true)
+                try assertEqual(text.contentBoundsTopOrigin, CGRect(origin: .zero, size: metrics.pageSize).insetBy(dx: 36, dy: 36))
+                let decoded = try JSONDecoder().decode(PrintLayoutOptions.self, from: JSONEncoder().encode(layout))
+                try assertNil(decoded.paperMetrics)
+            }
         }
 
         runTest("打印页码解析与旧版配置兼容：范围校验、向后兼容与 PDF 直通判定") {
