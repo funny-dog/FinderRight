@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="docs/images/icon.png" alt="FinderRight" width="72" />
+
 # FinderRight
 
 **全面增强 macOS Finder：右键文件操作、扩展空格预览、开发者工具与剪贴板截图一站补齐。**
@@ -13,10 +15,6 @@
 ![platform](https://img.shields.io/badge/platform-macOS%2013%2B%20(Apple%20Silicon)-blue)
 ![license](https://img.shields.io/badge/license-MIT-green)
 
-<br/>
-
-<img src="docs/images/demo.gif" alt="FinderRight demo: new file, cut & paste, open terminal from the Finder right-click menu" width="800" />
-
 觉得好用欢迎 [⭐ Star](https://github.com/funny-dog/FinderRight) 和反馈 / If it helps, a [⭐ Star](https://github.com/funny-dog/FinderRight) or feedback is appreciated.
 
 </div>
@@ -27,41 +25,28 @@
 
 ### ✨ 功能
 
-- 📄 **新建文件** —— 一键创建常用文本、空白 Office 文档、自定义模板，或直接从剪贴板新建文本与图片。
-- ✂️ **剪切 / 粘贴** —— 补齐 Finder 缺失的 ⌘X / ⌘V 剪切功能，粘贴时才移动文件，并支持查看和移除待剪切项。
-- 💻 **打开终端 / 编辑器** —— 在当前目录快速打开自定义终端或代码编辑器。
-- 📋 **复制路径 / 文件名 / 文件内容** —— 支持多种路径格式与可选扩展名，也能直接复制文件内容。
-- 🔗 **复制适应性链接** —— 为选中的本地文件或文件夹创建适应性链接（默认快捷键 ⌃H），粘贴到 Obsidian、Apple 备忘录等笔记应用即可点击打开，文件移动或重命名后仍保持有效。
-- 💾 **查看磁盘占用** —— 在右键菜单顶部实时显示文件或文件夹大小，点击可查看子项占用排行，大目录扫描时逐批即时展示已统计项与扫描中目录，并支持逐级进入子目录查看。
-- 🔍 **快速搜索** —— 默认按 ⇧⌘G 替代系统「前往文件夹」，支持本机文件名实时搜索、分层排序（置顶 > 应用 > 可见文件 > 隐藏内容）、同层常用优先（置顶除外）、中文拼音与首字母检索、应用中文名与缩写直搜并回车启动、⌘D 或右键置顶、路径直达与 Tab 补全。打开搜索即可看到置顶项目、最近使用和常用目录。右键可置顶或从最近使用中移除。
-- 📁 **移动到 / 复制到** —— 一键将选中项送到常用目录，支持按最近使用排序，耗时传输实时展示字节进度、支持中途取消并清理半成品，已完成项可按批撤销。
-- 🛠 **开发者工具** —— 集成复制哈希、符号链接、项目相对路径、目录树、文件比较、本地 Git 状态和自定义命令，可单独开关与排序。
-- 🖼️ **图片快速转换 / 缩放** —— 选中图片时可批量转换格式（PNG / JPEG / HEIC）或按常用尺寸等比缩放，并支持撤销。
-- 🖨️ **右键打印** —— 选中文件且本机存在可用打印机时自动出现（默认快捷键 ⌘P），支持在「默认应用直接打印」与「打印设置弹窗（支持实时预览、方向、缩放、页边距、九宫格与拖拽定位、页码范围、纸张大小与类型、打印质量、色彩、份数与双面）」之间切换，也支持在快速搜索动作菜单中调用。纸张、质量、色彩和双面选项随打印机变化。无边距纸型需在「纸张大小」中单独选择。选「适应」可保留完整画面，无法读取打印机边距时默认四周预留约 6.4 毫米。
-- ✏️ **批量重命名** —— 多选后按查找替换、前后缀、序号、日期或大小写批量改名，预览提供字符级增删差异高亮并可展开核对完整长文件名，确认后执行并支持撤销。
-- 📦 **压缩 / 解压** —— 快速打包含 UTF-8 文件名的 ZIP 压缩包，或直接解压常见归档文件（耗时解压支持进度查看与中途取消并自动清理临时目录）。
-- 👀 **扩展空格预览** —— 增强系统快速查看，按空格即可预览文件夹、压缩包、源码配置和渲染后的 Markdown。
-- 👁 **切换隐藏文件** —— 一键显示或隐藏隐藏文件，即时生效无需重启 Finder。
-- 🙈 **隐藏与取消隐藏选中项** —— 默认关闭，在「设置 → 右键菜单 → 文件操作」开启；隐藏仅设置标记（不加密、不限制访问，文件夹不递归子项，排除点号名、符号链接、卷根和多硬链接），可在「设置 → 扩展功能 → 访达增强 → 管理已隐藏文件」找回，或按 ⇧⌘. 显示后右键取消隐藏。
-- ↩️ **撤销** —— 按 ⌘Z 即可撤销上一次移动、剪切、新建或压缩等操作。
-- 📋 **轻量剪贴板** —— 在本地记录近期复制的文本、图片与文件（最多 100 条），支持快捷键唤起、键盘上下选择、单条删除、分栏预览、展开后搜索过滤和拖放使用。
-- 📸 **快速截图** —— 支持在系统原生截图面板与 FinderRight 瞬时快照之间切换，框选后支持颜色画笔标注、撤销与滚动长截图（需在设置中开启，并授予辅助功能权限，点按或长按工具条/键盘 ↑↓ 步进上下滚动，按 ESC 取消或回车复制），可直接或双击选区复制、或保存到常用目录。
-- 🕘 **操作历史** —— 按日期记录每次操作的结果与失败原因，支持搜索、筛选和在访达中定位。
-- ☁️ **云盘里也能用** —— 在 iCloud、Google Drive 等云盘目录中通过右键「服务」菜单使用各项操作。
-- 🪟 **简洁模式** —— 点击设置窗口右上角即可收拢为可拖动的紧凑小窗并记住状态，随时还原完整视图。
-- 🧩 **右键菜单管理** —— 按分组搜索菜单项、拖动排序、预览不同场景。在「打开方式」中设置终端和编辑器。搜索索引、剪贴板、截图和快速查看在「设置 → 扩展功能」中管理。
-- ⌨️ **自定义快捷键**，🌗 **中英双语**，🔄 **应用内自动更新**
+- **右键文件操作**：新建文件（含模板与剪贴板新建）、剪切 / 粘贴、移动到 / 复制到、复制路径 / 文件名 / 内容、适应性链接、批量重命名、图片转换 / 缩放、压缩 / 解压、右键打印、显示或隐藏文件、单级撤销
+- **访达与效率**：快速搜索、磁盘占用分析、快速截图（含标注与长截图）、轻量剪贴板、打开终端 / 编辑器、操作历史
+- **开发者工具**：复制哈希、符号链接、项目相对路径、目录树、文件比较、本地 Git 状态、自定义命令
+- **空格预览增强**：文件夹、常见压缩包、源码与配置、Markdown、JSON / CSV / SQLite / Notebook
+- **体验与适配**：云盘「服务」入口、右键菜单与快捷键自定义、简洁模式、中英双语、应用内更新
 
 ### 📸 截图
+
+<p align="center">
+  <img src="docs/images/settings-demo.gif" alt="FinderRight 设置页多主题与界面演示" width="560" />
+  <br />
+  <sub>设置界面：9 套主题色（含 2 套渐变主题）、深浅色模式与设置页演示</sub>
+</p>
 
 <div align="center">
 <table>
   <tr>
     <td align="center" valign="middle">
-      <img src="docs/images/menu-new-file.png" alt="FinderRight 空白处右键菜单" height="260" />
+      <img src="docs/images/menu-new-file.png" alt="FinderRight 空白处右键菜单" height="210" />
     </td>
     <td align="center" valign="middle">
-      <img src="docs/images/menu-file-actions.png" alt="FinderRight 选中项右键菜单" height="260" />
+      <img src="docs/images/menu-file-actions.png" alt="FinderRight 选中项右键菜单" height="210" />
     </td>
   </tr>
   <tr>
@@ -75,10 +60,27 @@
 <table>
   <tr>
     <td align="center" valign="middle">
-      <img src="docs/images/disk-usage.jpg" alt="FinderRight 磁盘空间占用" height="290" />
+      <img src="docs/images/quick-search.jpg" alt="FinderRight 快速搜索" height="220" />
     </td>
     <td align="center" valign="middle">
-      <img src="docs/images/clipboard.jpg" alt="FinderRight 轻量剪贴板" height="290" />
+      <img src="docs/images/quick-screenshot.jpg" alt="FinderRight 快速截图" height="220" />
+    </td>
+  </tr>
+  <tr>
+    <td align="center"><sub>快速搜索与实时筛选</sub></td>
+    <td align="center"><sub>快速截图与画笔标注</sub></td>
+  </tr>
+</table>
+</div>
+
+<div align="center">
+<table>
+  <tr>
+    <td align="center" valign="middle">
+      <img src="docs/images/disk-usage.jpg" alt="FinderRight 磁盘空间占用" height="220" />
+    </td>
+    <td align="center" valign="middle">
+      <img src="docs/images/clipboard.jpg" alt="FinderRight 轻量剪贴板" height="220" />
     </td>
   </tr>
   <tr>
@@ -87,12 +89,6 @@
   </tr>
 </table>
 </div>
-
-<p align="center">
-  <img src="docs/images/settings-demo.gif" alt="FinderRight 设置页多主题与界面演示" width="720" />
-  <br />
-  <sub>设置界面：9 套主题色（含 2 套渐变主题）、深浅色模式与设置页演示</sub>
-</p>
 
 ### 📥 安装
 
@@ -160,6 +156,36 @@ killall Finder
 | 升级后权限开关是开的却不生效 | 从 1.2.0 及更早版本升级需重新授权一次（见「升级」）。 |
 | 选中文件夹或 ZIP 按空格仍是系统预览 | 在「设置 → 扩展功能 → 快速查看」打开「预览增强」，再重新打开快速查看。 |
 | 按空格看 `.md` 不是 FinderRight 的排版 | 在同一处打开「Markdown 渲染」；若提示检测到其他应用的 Markdown 预览，关闭其中一个。 |
+
+<details>
+<summary>完整功能说明</summary>
+
+- 📄 **新建文件** —— 一键创建常用文本、空白 Office 文档、自定义模板，或直接从剪贴板新建文本与图片。
+- ✂️ **剪切 / 粘贴** —— 补齐 Finder 缺失的 ⌘X / ⌘V 剪切功能，粘贴时才移动文件，并支持查看和移除待剪切项。
+- 💻 **打开终端 / 编辑器** —— 在当前目录快速打开自定义终端或代码编辑器。
+- 📋 **复制路径 / 文件名 / 文件内容** —— 支持多种路径格式与可选扩展名，也能直接复制文件内容。
+- 🔗 **复制适应性链接** —— 为选中的本地文件或文件夹创建适应性链接（默认快捷键 ⌃H），粘贴到 Obsidian、Apple 备忘录等笔记应用即可点击打开，文件移动或重命名后仍保持有效。
+- 💾 **查看磁盘占用** —— 在右键菜单顶部实时显示文件或文件夹大小，点击可查看子项占用排行，大目录扫描时逐批即时展示已统计项与扫描中目录，并支持逐级进入子目录查看。
+- 🔍 **快速搜索** —— 默认按 ⇧⌘G 替代系统「前往文件夹」，支持本机文件名实时搜索、分层排序（置顶 > 应用 > 可见文件 > 隐藏内容）、同层常用优先（置顶除外）、中文拼音与首字母检索、应用中文名与缩写直搜并回车启动、⌘D 或右键置顶、路径直达与 Tab 补全。首页先列出置顶项目，再保留最近使用的两项，剩余位置按使用频率和时间补足 8 项，下方显示常用目录。右键可置顶或从最近使用中移除。
+- 📁 **移动到 / 复制到** —— 一键将选中项送到常用目录，支持按最近使用排序，耗时传输实时展示字节进度、支持中途取消并清理半成品，已完成项可按批撤销。
+- 🛠 **开发者工具** —— 集成复制哈希、符号链接、项目相对路径、目录树、文件比较、本地 Git 状态和自定义命令，可单独开关与排序。
+- 🖼️ **图片快速转换 / 缩放** —— 选中图片时可批量转换格式（PNG / JPEG / HEIC）或按常用尺寸等比缩放，并支持撤销。
+- 🖨️ **右键打印** —— 选中文件且本机存在可用打印机时自动出现（默认快捷键 ⌘P），支持在「默认应用直接打印」与「打印设置弹窗（支持实时预览、方向、缩放、页边距、九宫格与拖拽定位、页码范围、纸张大小与类型、打印质量、色彩、份数与双面）」之间切换，也支持在快速搜索动作菜单中调用。纸张、质量、色彩和双面选项随打印机变化。无边距纸型需在「纸张大小」中单独选择。选「适应」可保留完整画面，无法读取打印机边距时默认四周预留约 6.4 毫米。
+- ✏️ **批量重命名** —— 多选后按查找替换、前后缀、序号、日期或大小写批量改名，预览提供字符级增删差异高亮并可展开核对完整长文件名，确认后执行并支持撤销。
+- 📦 **压缩 / 解压** —— 快速打包含 UTF-8 文件名的 ZIP 压缩包，或直接解压常见归档文件（耗时解压支持进度查看与中途取消并自动清理临时目录）。
+- 👀 **扩展空格预览** —— 增强系统快速查看，按空格即可预览文件夹、压缩包、源码配置和渲染后的 Markdown。
+- 👁 **切换隐藏文件** —— 一键显示或隐藏隐藏文件，即时生效无需重启 Finder。
+- 🙈 **隐藏与取消隐藏选中项** —— 默认关闭，在「设置 → 右键菜单 → 文件操作」开启；隐藏仅设置标记（不加密、不限制访问，文件夹不递归子项，排除点号名、符号链接、卷根和多硬链接），可在「设置 → 扩展功能 → 访达增强 → 管理已隐藏文件」找回，或按 ⇧⌘. 显示后右键取消隐藏。
+- ↩️ **撤销** —— 按 ⌘Z 即可撤销上一次移动、剪切、新建或压缩等操作。
+- 📋 **轻量剪贴板** —— 在本地记录近期复制的文本、图片与文件（最多 100 条），支持快捷键唤起、键盘上下选择、单条删除、分栏预览、展开后搜索过滤和拖放使用。
+- 📸 **快速截图** —— 支持在系统原生截图面板与 FinderRight 瞬时快照之间切换，框选后支持颜色画笔标注、撤销与滚动长截图（需在设置中开启，并授予辅助功能权限，点按或长按工具条/键盘 ↑↓ 步进上下滚动，按 ESC 取消或回车复制），可直接或双击选区复制、或保存到常用目录。
+- 🕘 **操作历史** —— 按日期记录每次操作的结果与失败原因，支持搜索、筛选和在访达中定位。
+- ☁️ **云盘里也能用** —— 在 iCloud、Google Drive 等云盘目录中通过右键「服务」菜单使用各项操作。
+- 🪟 **简洁模式** —— 点击设置窗口右上角即可收拢为可拖动的紧凑小窗并记住状态，随时还原完整视图。
+- 🧩 **右键菜单管理** —— 按分组搜索菜单项、拖动排序、预览不同场景。在「打开方式」中设置终端和编辑器。搜索索引、剪贴板、截图和快速查看在「设置 → 扩展功能」中管理。
+- ⌨️ **自定义快捷键**，🌗 **中英双语**，🔄 **应用内自动更新**
+
+</details>
 
 <details>
 <summary>云盘与「服务」菜单</summary>
@@ -249,41 +275,28 @@ bash scripts/build.sh          # 产出 .app 与 DMG / ZIP
 
 ### ✨ Features
 
-- 📄 **New File** — Create common text files, blank Office documents, custom templates, or new text and image files straight from the clipboard.
-- ✂️ **Cut / Paste** — Bring ⌘X / ⌘V cut-and-paste to Finder, moving files only on paste with a queue viewer to inspect or remove items.
-- 💻 **Open in Terminal / Editor** — Open the current location directly in your preferred terminal or code editor.
-- 📋 **Copy Path / File Name / File Content** — Copy paths in multiple formats, file names with or without extensions, or file contents directly.
-- 🔗 **Copy Adaptive Link** — Create resilient local file or folder links (default shortcut ⌃H) for Obsidian, Apple Notes, and other note apps that stay valid even after moving or renaming.
-- 💾 **Disk Usage** — View file or folder sizes right at the top of Finder’s right-click menu, with a drill-down breakdown that streams scanned items incrementally for large folders while showing pending subfolders.
-- 🔍 **Quick Search** — Replace Go to Folder (⇧⌘G by default) to search local files with tiered ranking (pinned > apps > visible files > hidden contents), a boost for recently and frequently opened or revealed items within each unpinned tier, Chinese pinyin and initials matching, localized app names and acronyms with Return-to-launch, ⌘D or right-click pinning, and path completion. Quick Search opens with pinned items, recent items, and favorite folders. Right-click to pin or remove them from Recents.
-- 📁 **Move To / Copy To** — Send selected items to favorite folders in one click with optional recent-first sorting, real-time byte progress, mid-transfer cancellation with automatic cleanup, and per-batch undo.
-- 🛠 **Developer Tools** — Copy hashes, create symlinks, copy relative paths or directory trees, compare files, manage local Git status, and run custom commands, each toggleable and reorderable.
-- 🖼️ **Image Convert / Scale** — Batch convert selected images (PNG / JPEG / HEIC) or resize them proportionally to preset dimensions, with undo support.
-- 🖨️ **Right-Click Print** — Shown automatically when files are selected and a local printer is available (default shortcut ⌘P). Choose between direct default-app printing or FinderRight’s print dialog (with live preview, orientation, scale, margins, 9-grid or drag positioning, page range, plus printer-aware paper size, paper type, print quality, color, and duplex options), also available from Quick Search actions. Select a borderless size under Paper Size if your printer offers it. Choose Fit to keep the whole image within the selected paper’s printable area. If printer margins are unavailable, the dialog reserves ¼ inch on each side.
-- ✏️ **Batch Rename** — Rename multiple selected items by find & replace, prefix/suffix, numbering, date, or letter case, with character-level diff highlights in preview, expandable full names, and undo.
-- 📦 **Compress / Extract** — Create UTF-8 ZIP archives or extract common archive formats directly from the menu, with progress tracking and mid-extraction cancellation that cleans up staging files.
-- 👀 **Extended Quick Look Previews** — Enhance Space-bar Quick Look to inspect folders, archives, source/config files, and rendered Markdown.
-- 👁 **Toggle Hidden Files** — Show or hide hidden files instantly without restarting Finder.
-- 🙈 **Hide & Unhide Selected Items** — Off by default; enable in Settings → Context Menu → File Actions. Hiding only sets the hidden flag (no encryption or access restriction; folders do not recurse; skips dot-names, symlinks, volume roots, and hard-linked files). Restore from Settings → Extras → Finder Enhancements → Manage Hidden Files, or press ⇧⌘. in Finder to reveal and unhide.
-- ↩️ **Undo** — Press ⌘Z to undo your last move, cut, new file, or compression action.
-- 📋 **Lightweight Clipboard** — Keep a local history of recently copied text, images, and files (up to 100 items), ready for quick preview, search in the expanded view, keyboard navigation, per-item deletion, clicking, or drag-and-drop.
-- 📸 **Quick Screenshot** — Switch between the macOS Screenshot panel and FinderRight instant snapshots, annotate with the color brush and undo or capture scrolling long screenshots (off by default, enable in Settings; requires Accessibility permission; click or hold the ↑↓ buttons or arrow keys to step up/down, press Esc to cancel or Return to copy), then copy (or double-click the selection) or save directly to favorite folders.
-- 🕘 **Operation History** — Review past action results and errors by date, with search, filtering, and Finder reveal.
-- ☁️ **Works in Cloud Folders** — Access FinderRight actions inside iCloud Drive, Google Drive, and other cloud folders via right-click → Services.
-- 🪟 **Compact Mode** — Collapse Settings into a small draggable window that remembers your choice.
-- 🧩 **Context menu settings** — Search grouped items, drag to reorder and preview different selections. Configure terminals and editors under Open With. Manage indexing, clipboard, screenshots and Quick Look in Settings → Extras.
-- ⌨️ **Custom shortcuts**, 🌗 **English & Chinese**, 🔄 **in-app auto-update**
+- **Right-click file actions**: New File (templates & from clipboard), Cut / Paste, Move To / Copy To, Copy Path / Name / Content, Adaptive Links, Batch Rename, Image Convert / Scale, Compress / Extract, Right-Click Print, Show/Hide Files, Undo
+- **Finder & productivity**: Quick Search, Disk Usage, Quick Screenshot (annotations & scrolling capture), Lightweight Clipboard, Open in Terminal / Editor, Operation History
+- **Developer tools**: Copy Hash, Symbolic Links, Project Relative Paths, Directory Tree, File Compare, Local Git Status, Custom Commands
+- **Extended Quick Look**: Folders, common archives, source & config files, Markdown, JSON / CSV / SQLite / Notebook
+- **Customization & reach**: Cloud folder Services menu, customizable context menu & shortcuts, Compact Mode, English & Chinese, in-app updates
 
 ### 📸 Screenshots
+
+<p align="center">
+  <img src="docs/images/settings-demo.gif" alt="FinderRight Settings — themes and pages walkthrough" width="560" />
+  <br />
+  <sub>Settings: 9 themes (including 2 gradient themes), Light/Dark mode, and preference tabs</sub>
+</p>
 
 <div align="center">
 <table>
   <tr>
     <td align="center" valign="middle">
-      <img src="docs/images/menu-new-file.png" alt="FinderRight folder context menu" height="260" />
+      <img src="docs/images/menu-new-file.png" alt="FinderRight folder context menu" height="210" />
     </td>
     <td align="center" valign="middle">
-      <img src="docs/images/menu-file-actions.png" alt="FinderRight file &amp; folder context menu" height="260" />
+      <img src="docs/images/menu-file-actions.png" alt="FinderRight file &amp; folder context menu" height="210" />
     </td>
   </tr>
   <tr>
@@ -297,10 +310,27 @@ bash scripts/build.sh          # 产出 .app 与 DMG / ZIP
 <table>
   <tr>
     <td align="center" valign="middle">
-      <img src="docs/images/disk-usage.jpg" alt="FinderRight Disk Usage Breakdown" height="290" />
+      <img src="docs/images/quick-search.jpg" alt="FinderRight Quick Search" height="220" />
     </td>
     <td align="center" valign="middle">
-      <img src="docs/images/clipboard.jpg" alt="FinderRight Lightweight Clipboard &amp; Preview" height="290" />
+      <img src="docs/images/quick-screenshot.jpg" alt="FinderRight Quick Screenshot" height="220" />
+    </td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Quick Search &amp; Live Filtering</sub></td>
+    <td align="center"><sub>Quick Screenshot &amp; Brush Annotations</sub></td>
+  </tr>
+</table>
+</div>
+
+<div align="center">
+<table>
+  <tr>
+    <td align="center" valign="middle">
+      <img src="docs/images/disk-usage.jpg" alt="FinderRight Disk Usage Breakdown" height="220" />
+    </td>
+    <td align="center" valign="middle">
+      <img src="docs/images/clipboard.jpg" alt="FinderRight Lightweight Clipboard &amp; Preview" height="220" />
     </td>
   </tr>
   <tr>
@@ -309,12 +339,6 @@ bash scripts/build.sh          # 产出 .app 与 DMG / ZIP
   </tr>
 </table>
 </div>
-
-<p align="center">
-  <img src="docs/images/settings-demo.gif" alt="FinderRight Settings — themes and pages walkthrough" width="720" />
-  <br />
-  <sub>Settings: 9 themes (including 2 gradient themes), Light/Dark mode, and preference tabs</sub>
-</p>
 
 > The screenshots show the Chinese interface; FinderRight is also fully available in English.
 
@@ -384,6 +408,36 @@ killall Finder
 | Permissions look on but don't work after upgrading | Upgrading from 1.2.0 or earlier requires re-granting once (see "Upgrading"). |
 | Space on a folder or ZIP still shows the system preview | Turn on "Enhanced previews" in Settings → Extras → Quick Look, then reopen Quick Look. |
 | Space on a `.md` file doesn't show FinderRight's formatting | Turn on "Markdown rendering" in the same place; if it reports another app’s Markdown preview, turn one of them off. |
+
+<details>
+<summary>Full feature details</summary>
+
+- 📄 **New File** — Create common text files, blank Office documents, custom templates, or new text and image files straight from the clipboard.
+- ✂️ **Cut / Paste** — Bring ⌘X / ⌘V cut-and-paste to Finder, moving files only on paste with a queue viewer to inspect or remove items.
+- 💻 **Open in Terminal / Editor** — Open the current location directly in your preferred terminal or code editor.
+- 📋 **Copy Path / File Name / File Content** — Copy paths in multiple formats, file names with or without extensions, or file contents directly.
+- 🔗 **Copy Adaptive Link** — Create resilient local file or folder links (default shortcut ⌃H) for Obsidian, Apple Notes, and other note apps that stay valid even after moving or renaming.
+- 💾 **Disk Usage** — View file or folder sizes right at the top of Finder’s right-click menu, with a drill-down breakdown that streams scanned items incrementally for large folders while showing pending subfolders.
+- 🔍 **Quick Search** — Replace Go to Folder (⇧⌘G by default) to search local files with tiered ranking (pinned > apps > visible files > hidden contents), a boost for recently and frequently opened or revealed items within each unpinned tier, Chinese pinyin and initials matching, localized app names and acronyms with Return-to-launch, ⌘D or right-click pinning, and path completion. Quick Search shows pinned items first, then up to two recent items. Frequency and recency fill any remaining slots up to eight, followed by favorite folders. Right-click to pin or remove them from Recents.
+- 📁 **Move To / Copy To** — Send selected items to favorite folders in one click with optional recent-first sorting, real-time byte progress, mid-transfer cancellation with automatic cleanup, and per-batch undo.
+- 🛠 **Developer Tools** — Copy hashes, create symlinks, copy relative paths or directory trees, compare files, manage local Git status, and run custom commands, each toggleable and reorderable.
+- 🖼️ **Image Convert / Scale** — Batch convert selected images (PNG / JPEG / HEIC) or resize them proportionally to preset dimensions, with undo support.
+- 🖨️ **Right-Click Print** — Shown automatically when files are selected and a local printer is available (default shortcut ⌘P). Choose between direct default-app printing or FinderRight’s print dialog (with live preview, orientation, scale, margins, 9-grid or drag positioning, page range, plus printer-aware paper size, paper type, print quality, color, and duplex options), also available from Quick Search actions. Select a borderless size under Paper Size if your printer offers it. Choose Fit to keep the whole image within the selected paper’s printable area. If printer margins are unavailable, the dialog reserves ¼ inch on each side.
+- ✏️ **Batch Rename** — Rename multiple selected items by find & replace, prefix/suffix, numbering, date, or letter case, with character-level diff highlights in preview, expandable full names, and undo.
+- 📦 **Compress / Extract** — Create UTF-8 ZIP archives or extract common archive formats directly from the menu, with progress tracking and mid-extraction cancellation that cleans up staging files.
+- 👀 **Extended Quick Look Previews** — Enhance Space-bar Quick Look to inspect folders, archives, source/config files, and rendered Markdown.
+- 👁 **Toggle Hidden Files** — Show or hide hidden files instantly without restarting Finder.
+- 🙈 **Hide & Unhide Selected Items** — Off by default; enable in Settings → Context Menu → File Actions. Hiding only sets the hidden flag (no encryption or access restriction; folders do not recurse; skips dot-names, symlinks, volume roots, and hard-linked files). Restore from Settings → Extras → Finder Enhancements → Manage Hidden Files, or press ⇧⌘. in Finder to reveal and unhide.
+- ↩️ **Undo** — Press ⌘Z to undo your last move, cut, new file, or compression action.
+- 📋 **Lightweight Clipboard** — Keep a local history of recently copied text, images, and files (up to 100 items), ready for quick preview, search in the expanded view, keyboard navigation, per-item deletion, clicking, or drag-and-drop.
+- 📸 **Quick Screenshot** — Switch between the macOS Screenshot panel and FinderRight instant snapshots, annotate with the color brush and undo or capture scrolling long screenshots (off by default, enable in Settings; requires Accessibility permission; click or hold the ↑↓ buttons or arrow keys to step up/down, press Esc to cancel or Return to copy), then copy (or double-click the selection) or save directly to favorite folders.
+- 🕘 **Operation History** — Review past action results and errors by date, with search, filtering, and Finder reveal.
+- ☁️ **Works in Cloud Folders** — Access FinderRight actions inside iCloud Drive, Google Drive, and other cloud folders via right-click → Services.
+- 🪟 **Compact Mode** — Collapse Settings into a small draggable window that remembers your choice.
+- 🧩 **Context menu settings** — Search grouped items, drag to reorder and preview different selections. Configure terminals and editors under Open With. Manage indexing, clipboard, screenshots and Quick Look in Settings → Extras.
+- ⌨️ **Custom shortcuts**, 🌗 **English & Chinese**, 🔄 **in-app auto-update**
+
+</details>
 
 <details>
 <summary>Cloud folders and the Services menu</summary>
