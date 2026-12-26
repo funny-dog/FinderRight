@@ -43,6 +43,8 @@ final class PreviewController: NSViewController, QLPreviewingController, NSOutli
     private var roots: [PreviewNode] = []
     private var folderURL: URL?
     private var documentFileSize: Int64?
+    private var sourceModificationDate: Date?
+    private var documentSummary: PreviewDocumentSummary?
     private var folderSizeState: FolderSizeState = .idle
     private var folderSizeToken: PreviewCancellationToken?
     private var archiveSummary: PreviewArchiveSummary?
@@ -58,12 +60,7 @@ final class PreviewController: NSViewController, QLPreviewingController, NSOutli
     private var sourceName = ""
     private var pendingFolders = 0
 
-    private let dates: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateStyle = .short
-        formatter.timeStyle = .short
-        return formatter
-    }()
+    private let dates = QuickLookInfoFormatter.defaultDateFormatter()
 
     private func text(_ key: String) -> String { Self.text(key) }
 
@@ -109,6 +106,7 @@ final class PreviewController: NSViewController, QLPreviewingController, NSOutli
         status.setContentHuggingPriority(.defaultLow, for: .horizontal)
         status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         status.setAccessibilityLabel(text("Preview status"))
+        status.setAccessibilityIdentifier(QuickLookExtensionOwnership.statusBarAccessibilityIdentifier)
         workingStatus.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         workingStatus.textColor = .secondaryLabelColor
         workingStatus.maximumNumberOfLines = 1
@@ -180,6 +178,8 @@ final class PreviewController: NSViewController, QLPreviewingController, NSOutli
         outline.enclosingScrollView?.isHidden = false
         folderURL = nil
         documentFileSize = nil
+        sourceModificationDate = nil
+        documentSummary = nil
         folderSizeState = .idle
         archiveSummary = nil
         activeJSONDocument = nil
@@ -193,22 +193,24 @@ final class PreviewController: NSViewController, QLPreviewingController, NSOutli
         status.stringValue = text("Loading…")
         status.isShimmering = true
         queue.async { [weak self] in
-            let result = Result { () -> (PreviewListing?, Bool, NSAttributedString?, (raw: String, formatted: String, truncated: Bool)?, Int64?) in
+            let result = Result { () -> (PreviewListing?, Bool, NSAttributedString?, (raw: String, formatted: String, truncated: Bool)?, Int64?, Date?, PreviewDocumentSummary?) in
                 try autoreleasepool {
                     try current.checkCancellation()
                     let access = url.startAccessingSecurityScopedResource()
                     defer { if access { url.stopAccessingSecurityScopedResource() } }
-                    let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .isPackageKey, .fileSizeKey])
+                    let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .isPackageKey, .fileSizeKey, .contentModificationDateKey])
                     guard values.isSymbolicLink != true, values.isPackage != true else {
                         throw CocoaError(.fileReadUnsupportedScheme)
                     }
                     let directory = values.isDirectory == true
                     let fileSize = directory ? nil : values.fileSize.map(Int64.init)
+                    let modDate = values.contentModificationDate
                     if !directory && PreviewDocument.supports(url) {
                         // 与 Markdown 扩展一致，富文本生成也在后台完成，避免复杂文档阻塞主线程。
                         do {
                             let document = try PreviewDocument.read(url, request: current)
                             try current.checkCancellation()
+                            let summary = PreviewDocumentSummary.from(document)
                             let content = DocumentPreviewView.content(for: document, language: url.pathExtension,
                                                                      text: Self.text, isCancelled: { current.isCancelled })
                             try current.checkCancellation()
@@ -218,7 +220,7 @@ final class PreviewController: NSViewController, QLPreviewingController, NSOutli
                             } else {
                                 formattedJSON = nil
                             }
-                            return (nil, false, content, formattedJSON, fileSize)
+                            return (nil, false, content, formattedJSON, fileSize, modDate, summary)
                         }
                         catch where PreviewDocument.sniffsText(url) { throw SystemFallback(underlying: error) }
                     }
@@ -228,7 +230,7 @@ final class PreviewController: NSViewController, QLPreviewingController, NSOutli
                         listing = try PreviewContents.zip(url, isCancelled: { current.isCancelled })
                     } else { listing = try PreviewArchive.read(url, request: current) }
                     try current.checkCancellation()
-                    return (listing, directory, nil, nil, fileSize)
+                    return (listing, directory, nil, nil, fileSize, modDate, nil)
                 }
             }
             DispatchQueue.main.async {
@@ -245,12 +247,14 @@ final class PreviewController: NSViewController, QLPreviewingController, NSOutli
                     return
                 }
                 do {
-                    let (listing, directory, content, formattedJSON, fileSize) = try result.get()
+                    let (listing, directory, content, formattedJSON, fileSize, modDate, docSummary) = try result.get()
+                    self.sourceModificationDate = modDate
                     if let content {
                         self.showingDocument = true
                         self.outline.enclosingScrollView?.isHidden = true
                         self.documentView.isHidden = false
                         self.documentFileSize = fileSize
+                        self.documentSummary = docSummary
                         self.activeJSONDocument = formattedJSON
                         self.showingFormattedJSON = true
                         self.formatToggleButton.isHidden = formattedJSON == nil
@@ -333,6 +337,8 @@ final class PreviewController: NSViewController, QLPreviewingController, NSOutli
         roots = []
         folderURL = nil
         documentFileSize = nil
+        sourceModificationDate = nil
+        documentSummary = nil
         folderSizeState = .idle
         archiveSummary = nil
         activeJSONDocument = nil
@@ -407,6 +413,11 @@ final class PreviewController: NSViewController, QLPreviewingController, NSOutli
         workingStatus.toolTip = nil
     }
 
+    private func formattedModifiedDate() -> String? {
+        guard let date = sourceModificationDate else { return nil }
+        return String(format: text("Modified %@"), dates.string(from: date))
+    }
+
     private func updateStatus() {
         if pendingFolders > 0 {
             hideWorkingStatus()
@@ -418,10 +429,15 @@ final class PreviewController: NSViewController, QLPreviewingController, NSOutli
         if showingDocument {
             hideWorkingStatus()
             var parts = [sourceName]
+            if let summaryText = documentSummary?.formatted(localize: text) {
+                parts.append(summaryText)
+            }
             if let fileSize = documentFileSize {
                 parts.append(DiskUsage.formatted(fileSize))
             }
-            parts.append(text("Read-only preview"))
+            if let modified = formattedModifiedDate() {
+                parts.append(modified)
+            }
             if activeJSONDocument != nil, showingFormattedJSON {
                 parts.append(text("Formatted single-line JSON"))
             }
@@ -429,9 +445,13 @@ final class PreviewController: NSViewController, QLPreviewingController, NSOutli
             status.toolTip = status.stringValue
             return
         }
-        let summary = roots.isEmpty ? text("Empty") : String(format: text("%ld top-level items"), roots.count)
-        var parts = [sourceName, summary]
+        var parts = [sourceName]
         if folderURL != nil {
+            let summary = roots.isEmpty ? text("Empty") : String(format: text("%ld top-level items"), roots.count)
+            parts.append(summary)
+            if let modified = formattedModifiedDate() {
+                parts.append(modified)
+            }
             switch folderSizeState {
             case .calculating:
                 let prefix = parts.joined(separator: " · ") + " ·"
@@ -454,6 +474,14 @@ final class PreviewController: NSViewController, QLPreviewingController, NSOutli
             if archiveSummary.hasKnownSize {
                 let sizeText = DiskUsage.formatted(archiveSummary.totalUncompressedBytes)
                 parts.append(String(format: text("%@ uncompressed"), sizeText))
+            }
+            if let modified = formattedModifiedDate() {
+                parts.append(modified)
+            }
+        } else {
+            parts.append(text("Empty"))
+            if let modified = formattedModifiedDate() {
+                parts.append(modified)
             }
         }
         if truncated {

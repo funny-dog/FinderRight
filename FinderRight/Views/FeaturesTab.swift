@@ -15,6 +15,7 @@ struct FeaturesTab: View {
     @ObservedObject private var clipboardService = ClipboardHistoryService.shared
     @ObservedObject private var clipboardShortcut = GlobalClipboardShortcut.shared
     @ObservedObject private var screenshotService = ScreenshotService.shared
+    @ObservedObject private var quickLookInfoBar = QuickLookInfoBarService.shared
 
     var body: some View {
         FRPage(title: "扩展功能") {
@@ -40,6 +41,7 @@ struct FeaturesTab: View {
 
     private func refresh() {
         screenshotService.refreshPermission()
+        quickLookInfoBar.refreshPermission()
         indexService.refreshPermissionStatus()
         indexService.refreshRootStatuses()
     }
@@ -164,9 +166,9 @@ struct FeaturesTab: View {
             FRRow(title: Text("同层常用优先"), subtitle: Text("根据最近打开或定位的次数调整排序，仅保存在本机。")) {
                 Button("清空常用排序记录") {
                     SharedConfig.shared.quickSearchUsage.clear()
+                    QuickSearchHomeCache.shared.prewarm()
                     ClipboardToast.show(message: NSLocalizedString("已清空常用排序记录", comment: ""), style: .success)
                 }
-                    QuickSearchHomeCache.shared.prewarm()
                 .buttonStyle(.frDestructive)
                 .controlSize(.small)
             }
@@ -334,6 +336,27 @@ struct FeaturesTab: View {
                 switchLabel: "Markdown 渲染",
                 checksMarkdownConflicts: true
             )
+            FRDivider()
+            FRRow(
+                title: Text("预览悬浮信息条"),
+                subtitle: Text("在访达空格预览旁显示修改时间、大小与尺寸，需辅助功能权限")
+            ) {
+                FRSwitch(label: "预览悬浮信息条", isOn: Binding(
+                    get: { quickLookInfoBar.isEnabled },
+                    set: { quickLookInfoBar.setEnabled($0) }
+                ))
+            }
+            if quickLookInfoBar.isEnabled && !quickLookInfoBar.hasAccessibilityAccess {
+                FRDivider()
+                FRRow(title: Text("需要「辅助功能」权限")) {
+                    HStack(spacing: 8) {
+                        Button("重新检测") { quickLookInfoBar.refreshPermission() }
+                            .buttonStyle(.frSecondary)
+                        Button("授权辅助功能…") { quickLookInfoBar.requestAccessibilityPermission() }
+                            .buttonStyle(.frPrimary)
+                    }
+                }
+            }
         }
     }
 
@@ -413,7 +436,9 @@ private struct PreviewExtensionToggle: View {
                 busy = false
                 hasConflict = conflict
                 switch result {
-                case .success(let value): enabled = value
+                case .success(let value):
+                    enabled = value
+                    QuickLookInfoBarService.shared.refreshExtensionStates()
                 case .failure(let error):
                     enabled = nil
                     errorMessage = error.localizedDescription

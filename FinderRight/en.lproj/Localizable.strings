@@ -2069,3 +2069,13 @@
 "切换后自动重启。" = "Restarts after switching.";
 "不显示结果窗口。" = "Hides the output window.";
 "尚未添加自定义排除规则" = "No custom exclusions yet";
+
+/* 预览悬浮信息条 */
+"预览悬浮信息条" = "Quick Look Info Bar";
+"在访达空格预览旁显示修改时间、大小与尺寸，需辅助功能权限" = "Show modification time, size, and dimensions next to Finder Quick Look (requires Accessibility)";
+"需要「辅助功能」权限" = "Accessibility Permission Required";
+"修改于 %@" = "Modified %@";
+"1 页" = "1 page";
+"%ld 页" = "%ld pages";
+"1 行" = "1 line";
+"%ld 行" = "%ld lines";

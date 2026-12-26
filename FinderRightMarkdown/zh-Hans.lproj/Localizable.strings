@@ -8,3 +8,6 @@
 "Copy link address" = "复制链接地址";
 
 "Large file; showing only the first 1 MB" = "文件较大，仅显示前 1 MB";
+"Modified %@" = "修改于 %@";
+"1 word" = "1 字";
+"%ld words" = "%ld 字";

@@ -8,3 +8,6 @@
 "Copy link address" = "Copy link address";
 
 "Large file; showing only the first 1 MB" = "Large file; showing only the first 1 MB";
+"Modified %@" = "Modified %@";
+"1 word" = "1 word";
+"%ld words" = "%ld words";

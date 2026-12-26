@@ -26,6 +26,7 @@ struct FinderRightKitTestsRunner {
         AdaptiveLinkTests.run()
         HiddenFilesTests.run()
         PrintTests.run()
+        QuickLookInfoBarTests.run()
         SettingsKeyboardTests.run()
         ScrollScreenshotTests.run()
         RegressionTests.run()

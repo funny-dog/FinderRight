@@ -81,6 +81,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         GlobalClipboardShortcut.shared.start { ClipboardHistoryController.shared.toggleFromShortcut() }
         ScreenshotService.shared.start()
         PrinterService.shared.start()
+        QuickLookInfoBarService.shared.start()
         ServiceShortcutSync.run()
         ServicesProvider.register { [weak self] urls, caller in
             self?.quickSearchContextCoordinator.deliverService(urls: urls, callerBundleId: caller)
@@ -147,6 +148,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         UndoCenter.shared.clear()
         FileSearchIndexService.shared.prepareForTermination()
         ClipboardHistoryService.shared.prepareForTermination()
+        QuickLookInfoBarService.shared.prepareForTermination()
     }
 
     // MARK: - Reopen 响应（Spotlight / 启动台 / 访达重复打开）

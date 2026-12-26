@@ -44,3 +44,13 @@
 "Show Raw" = "Show Raw";
 "Format JSON" = "Format JSON";
 "Calculating size…" = "Calculating size…";
+"Modified %@" = "Modified %@";
+"1 line" = "1 line";
+"%ld lines" = "%ld lines";
+"1 word" = "1 word";
+"%ld words" = "%ld words";
+"%ld rows × %ld columns" = "%ld rows × %ld columns";
+"1 table" = "1 table";
+"%ld tables" = "%ld tables";
+"1 cell" = "1 cell";
+"%ld cells" = "%ld cells";

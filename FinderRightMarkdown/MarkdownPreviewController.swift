@@ -13,6 +13,8 @@ final class MarkdownPreviewController: NSViewController, QLPreviewingController 
     private var needsReload = false
     private var savedScroll: NSPoint?
 
+    private let dates = QuickLookInfoFormatter.defaultDateFormatter()
+
     private func text(_ key: String) -> String { Self.text(key) }
 
     private static func text(_ key: String) -> String {
@@ -28,6 +30,7 @@ final class MarkdownPreviewController: NSViewController, QLPreviewingController 
         status.lineBreakMode = .byTruncatingMiddle
         status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         status.setAccessibilityLabel(text("Preview status"))
+        status.setAccessibilityIdentifier(QuickLookExtensionOwnership.statusBarAccessibilityIdentifier)
         for item in [documentView, status] as [NSView] {
             item.translatesAutoresizingMaskIntoConstraints = false
             container.addSubview(item)
@@ -66,10 +69,13 @@ final class MarkdownPreviewController: NSViewController, QLPreviewingController 
                 defer { if access { url.stopAccessingSecurityScopedResource() } }
                 let document = try PreviewDocument.readMarkdown(url, request: current)
                 try current.checkCancellation()
-                let fileSize = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize.map(Int64.init)
+                let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+                let fileSize = values?.fileSize.map(Int64.init)
+                let modDate = values?.contentModificationDate
+                let summary = PreviewDocumentSummary.from(document)
                 let content = DocumentPreviewView.content(for: document, text: Self.text, isCancelled: { current.isCancelled })
                 try current.checkCancellation()
-                return (content, fileSize)
+                return (content, fileSize, modDate, summary)
             } }
             DispatchQueue.main.async {
                 guard let self, self.request === current, !current.isCancelled else {
@@ -78,7 +84,7 @@ final class MarkdownPreviewController: NSViewController, QLPreviewingController 
                 }
                 self.status.isShimmering = false
                 switch result {
-                case .success(let (content, fileSize)):
+                case .success(let (content, fileSize, modDate, summary)):
                     self.documentView.show(content)
                     if let point = self.savedScroll {
                         self.documentView.contentView.scroll(to: point)
@@ -86,10 +92,15 @@ final class MarkdownPreviewController: NSViewController, QLPreviewingController 
                         self.savedScroll = nil
                     }
                     var parts = [name]
+                    if let summaryText = summary?.formatted(localize: self.text) {
+                        parts.append(summaryText)
+                    }
                     if let fileSize {
                         parts.append(DiskUsage.formatted(fileSize))
                     }
-                    parts.append(self.text("Read-only preview"))
+                    if let modDate {
+                        parts.append(String(format: self.text("Modified %@"), self.dates.string(from: modDate)))
+                    }
                     self.status.stringValue = parts.joined(separator: " · ")
                 case .failure(let error):
                     let reason = self.text((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
