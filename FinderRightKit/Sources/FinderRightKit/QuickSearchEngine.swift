@@ -100,7 +100,7 @@ public enum QuickSearchEngine {
         switch mode(for: rawInput) {
         case .favorites:
             let page = homePage(home: normalizedHome, favoriteDirectories: favoriteDirectories,
-                                pinnedPaths: normalizedPinned, appByPath: appByPath, usage: usage, limit: limit)
+                                pinnedPaths: normalizedPinned, appByPath: appByPath, usage: usage, now: now, limit: limit)
             return (.favorites, page.items)
 
         case .path:
@@ -306,19 +306,29 @@ public enum QuickSearchEngine {
     ) -> HomePage {
         homePage(home: FileSearchIndexPolicy.normalizePath(home), favoriteDirectories: favoriteDirectories,
                  pinnedPaths: normalizedUniquePaths(pinnedPaths), appByPath: applicationsByPath(standardApps),
-                 usage: usage, limit: limit)
+                 usage: usage, now: Date(), limit: limit)
     }
 
     private static func homePage(
         home: String, favoriteDirectories: [String], pinnedPaths: [String],
-        appByPath: [String: StandardAppEntry], usage: QuickSearchUsage, limit: Int
+        appByPath: [String: StandardAppEntry], usage: QuickSearchUsage, now: Date, limit: Int
     ) -> HomePage {
         var items = homeItems(paths: pinnedPaths, home: home, appByPath: appByPath, limit: limit, kind: .pinned)
         let slots = min(8, limit) - items.count
         if slots > 0 {
             let pinned = Set(pinnedPaths)
-            items += homeItems(paths: usage.recentPaths.filter { !pinned.contains($0) },
-                               home: home, appByPath: appByPath, limit: slots, kind: .recent)
+            let paths = usage.recentPaths.filter { !pinned.contains($0) }
+            let recent = homeItems(paths: paths, home: home, appByPath: appByPath,
+                                   limit: min(2, slots), kind: .recent)
+            items += recent
+            // 前两项已跳过隐藏和失效路径。只对后续候选稳定排序，同分保留最近使用顺序。
+            if slots > 2, recent.count == 2, let end = paths.firstIndex(of: recent[1].path) {
+                let ranked = paths.dropFirst(end + 1).sorted {
+                    (usage.entries[$0]?.bonus(at: now) ?? 0) > (usage.entries[$1]?.bonus(at: now) ?? 0)
+                }
+                items += homeItems(paths: ranked, home: home, appByPath: appByPath,
+                                   limit: slots - recent.count, kind: .recent)
+            }
         }
         let configured = existingDirectories(from: favoriteDirectories)
         if items.count < limit {

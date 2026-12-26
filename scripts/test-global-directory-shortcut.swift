@@ -28,6 +28,8 @@ struct GlobalDirectoryShortcutTests {
         precondition(!ServiceShortcutSync.defaultShowsServicesMenu, "在服务中显示 FinderRight 应默认关闭")
         let application = DialogTestApplication.shared as! DialogTestApplication
         application.setActivationPolicy(.prohibited)
+        testQuickSearchComposition()
+        if CommandLine.arguments.contains("--quick-search-ime") { return }
         let delegate = AppDelegate()
         delegate.prewarmQuickSearchPanelIfNeeded()
         guard let prewarmedPanel = delegate.reusableQuickSearchPanel else {
@@ -361,6 +363,30 @@ struct GlobalDirectoryShortcutTests {
         try testFileSearchIndexAndQuickSearch(root: directory)
         try testQuickSearchScopePreviewAndDrag(root: directory)
         try testQuickSearchContextualActions(root: directory)
+    }
+
+    private static func testQuickSearchComposition() {
+        let controller = QuickSearchController(initialPath: "前")
+        defer { controller.close(restoreFocus: false) }
+        let panel = controller.panelForTesting
+        panel.contentView?.layoutSubtreeIfNeeded()
+        waitUntil(timeout: 2) { panel.firstResponder is NSTextView }
+        guard let editor = panel.firstResponder as? NSTextView else {
+            preconditionFailure("快速搜索输入框应获得焦点")
+        }
+
+        let selection = NSRange(location: NSNotFound, length: 0)
+        editor.setMarkedText("pin", selectedRange: NSRange(location: 2, length: 0), replacementRange: selection)
+        // 模拟停顿时面板刷新并收到重新聚焦请求。
+        controller.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification, object: panel))
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+        precondition(controller.searchQueryForTesting == "前", "拼音未上屏时不应参与搜索")
+        precondition(editor.string == "前pin" && editor.hasMarkedText(), "刷新不能清除未上屏的拼音")
+        precondition(editor.selectedRange().location == 3, "重新聚焦不能移动拼音中的光标")
+
+        editor.insertText("拼", replacementRange: selection)
+        precondition(!editor.hasMarkedText() && controller.searchQueryForTesting == "前拼", "选词后应更新搜索词")
+        print("✓ 快速搜索拼音停顿、刷新、光标与选词检查通过")
     }
 
     private static func testQuickSearchHome(root: URL) throws {

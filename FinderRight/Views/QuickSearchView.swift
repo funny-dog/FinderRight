@@ -1271,6 +1271,10 @@ private final class QuickSearchNSTextField: NSTextField {
     var onFocusChange: ((Bool) -> Void)?
     var onBeginEditing: (() -> Void)?
 
+    var isComposing: Bool {
+        (currentEditor() as? NSTextView)?.hasMarkedText() == true
+    }
+
     override func mouseDown(with event: NSEvent) {
         onBeginEditing?()
         super.mouseDown(with: event)
@@ -1280,7 +1284,7 @@ private final class QuickSearchNSTextField: NSTextField {
         let ok = super.becomeFirstResponder()
         if ok {
             onFocusChange?(true)
-            if let editor = currentEditor() {
+            if !isComposing, let editor = currentEditor() {
                 editor.selectedRange = NSRange(location: stringValue.utf16.count, length: 0)
             }
         }
@@ -1307,7 +1311,7 @@ private struct QuickSearchTextField: NSViewRepresentable {
         Coordinator(parent: self)
     }
 
-    func makeNSView(context: Context) -> NSTextField {
+    func makeNSView(context: Context) -> QuickSearchNSTextField {
         let field = QuickSearchNSTextField()
         field.isBordered = false
         field.isBezeled = false
@@ -1327,22 +1331,26 @@ private struct QuickSearchTextField: NSViewRepresentable {
         field.delegate = context.coordinator
         context.coordinator.textField = field
         DispatchQueue.main.async {
+            guard !field.isComposing else { return }
             field.window?.makeFirstResponder(field)
         }
         return field
     }
 
-    func updateNSView(_ nsView: NSTextField, context: Context) {
+    func updateNSView(_ nsView: QuickSearchNSTextField, context: Context) {
         context.coordinator.parent = self
+        nsView.onFocusChange = onFocusChanged
+        nsView.onBeginEditing = onBeginEditing
+        // 拼音尚未上屏时，编辑器比搜索词多一段临时文本。刷新结果不能回写旧值或移动光标。
+        guard !nsView.isComposing else {
+            context.coordinator.lastFocusToken = focusToken
+            return
+        }
         if nsView.placeholderString != placeholder {
             nsView.placeholderString = placeholder
         }
         if nsView.accessibilityLabel() != accessibilityLabel {
             nsView.setAccessibilityLabel(accessibilityLabel)
-        }
-        if let customField = nsView as? QuickSearchNSTextField {
-            customField.onFocusChange = onFocusChanged
-            customField.onBeginEditing = onBeginEditing
         }
         if nsView.stringValue != text {
             context.coordinator.isProgrammaticUpdate = true
@@ -1355,6 +1363,7 @@ private struct QuickSearchTextField: NSViewRepresentable {
         if context.coordinator.lastFocusToken != focusToken {
             context.coordinator.lastFocusToken = focusToken
             DispatchQueue.main.async {
+                guard !nsView.isComposing else { return }
                 nsView.window?.makeFirstResponder(nsView)
                 if let editor = nsView.currentEditor() {
                     editor.selectedRange = NSRange(location: nsView.stringValue.utf16.count, length: 0)
@@ -1382,7 +1391,8 @@ private struct QuickSearchTextField: NSViewRepresentable {
         }
 
         func controlTextDidChange(_ obj: Notification) {
-            guard !isProgrammaticUpdate, let field = obj.object as? NSTextField else { return }
+            guard !isProgrammaticUpdate, let field = obj.object as? QuickSearchNSTextField,
+                  !field.isComposing else { return }
             if parent.text != field.stringValue {
                 parent.text = field.stringValue
             }

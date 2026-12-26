@@ -3,7 +3,7 @@ import FinderRightKit
 
 enum QuickSearchTests {
     static func run() {
-        runTest("快速搜索：首页置顶保序、最近使用补足八项、隐藏失效过滤与常用目录去重") {
+        runTest("快速搜索：首页置顶保序、常用补足八项、隐藏失效过滤与常用目录去重") {
             let home = makeTempDirectory()
             defer { try? FileManager.default.removeItem(at: home) }
             let paths = (0..<11).map { home.appendingPathComponent("item-\($0)").path }
@@ -30,6 +30,28 @@ enum QuickSearchTests {
             try assertEqual(homepage([], limit: 2).map(\.path), [paths[10], paths[9]])
             let many = Array(paths.prefix(9))
             try assertEqual(homepage(many).map(\.path), many + [paths[10], home.path])
+        }
+
+        runTest("快速搜索：首页保留两项最近使用，其余按衰减得分补足八项，同分近期优先") {
+            let home = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: home) }
+            let now = Date(timeIntervalSince1970: 1_700_000_000)
+            let paths = (0..<10).map { home.appendingPathComponent("item-\($0)").path }
+            var usage = QuickSearchUsage()
+            for (i, count) in [8, 1, 1, 1, 1, 2, 2, 3, 8, 8].enumerated() {
+                try FileManager.default.createDirectory(atPath: paths[i], withIntermediateDirectories: true)
+                let date = now.addingTimeInterval(i == 9 ? -10 * 86_400 : -Double(i))
+                for _ in 0..<count { usage.record(paths[i], at: date) }
+            }
+            usage.record(home.path + "/missing", at: now)
+            func page(_ pins: [String]) -> [String] {
+                QuickSearchEngine.search(
+                    query: "", home: home.path, favoriteDirectories: [paths[0]],
+                    pinnedPaths: pins, usage: usage, now: now, indexSearch: { _, _ in [] }
+                ).items.map(\.path)
+            }
+            try assertEqual(page([paths[0]]), [0, 1, 2, 8, 7, 5, 6, 9].map { paths[$0] })
+            try assertEqual(page(Array(paths.prefix(7))), Array(paths.prefix(8)))
         }
 
         runTest("快速搜索：首页区分失效目录回退和被置顶去重的常用目录") {
