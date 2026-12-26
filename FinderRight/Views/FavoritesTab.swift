@@ -50,6 +50,7 @@ struct FavoritesTab: View {
                             set: { newValue in
                                 sortByRecent = newValue
                                 SharedConfig.shared.favoriteSortByRecent = newValue
+                                QuickSearchHomeCache.shared.prewarm()
                             }
                         ))
                     }
@@ -187,6 +188,7 @@ struct FavoritesTab: View {
     private func save(_ newPaths: [String]) {
         paths = newPaths
         SharedConfig.shared.favoriteDirectories = newPaths
+        QuickSearchHomeCache.shared.prewarm()
     }
 
     private func remove(_ path: String) {

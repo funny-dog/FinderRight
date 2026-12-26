@@ -66,6 +66,11 @@ extension AppDelegate {
         ])
     }
 
+    func prewarmQuickSearchPanelIfNeeded() {
+        guard reusableQuickSearchPanel == nil else { return }
+        reusableQuickSearchPanel = QuickSearchController.makePanelShell()
+    }
+
     func openGoToDirectory(
         initialPath: String = "",
         failure: String? = nil,
@@ -82,11 +87,16 @@ extension AppDelegate {
             return
         }
 
+        let panel = reusableQuickSearchPanel ?? QuickSearchController.makePanelShell()
+        reusableQuickSearchPanel = panel
+
         let controller = QuickSearchController(
             initialPath: initialPath,
             failure: failure,
             finderContext: finderContext,
             launchRound: launchRound,
+            homeCache: .shared,
+            reusablePanel: panel,
             onClose: { [weak self] in
                 self?.quickSearchController = nil
             }

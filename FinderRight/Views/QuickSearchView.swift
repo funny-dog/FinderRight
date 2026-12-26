@@ -41,6 +41,15 @@ final class QuickSearchViewModel: ObservableObject {
     @Published var selectedId: String?
     @Published var errorMessage: String?
     @Published var hasConfiguredFavorites: Bool = false
+    @Published var isLoadingHome = false
+
+    var emptySearchHeight: CGFloat {
+        if isLoadingHome {
+            return QuickSearchController.resultsListHeight(itemCount: QuickSearchController.maxVisibleRows)
+        }
+        return showsHiddenDirsHint ? QuickSearchController.emptyBodyWithHintHeight : QuickSearchController.emptyBodyHeight
+    }
+
     @Published var isIndexEnabled: Bool
     @Published var includeHiddenDirectories: Bool
     @Published var isIndexScopeEmpty: Bool
@@ -674,7 +683,7 @@ struct QuickSearchView: View {
             }
         } else {
             emptyStateView
-                .frame(height: viewModel.showsHiddenDirsHint ? QuickSearchController.emptyBodyWithHintHeight : QuickSearchController.emptyBodyHeight)
+                .frame(height: viewModel.emptySearchHeight)
                 .frame(maxWidth: .infinity)
         }
     }
@@ -814,7 +823,9 @@ struct QuickSearchView: View {
 
     @ViewBuilder
     private var emptyStateView: some View {
-        if viewModel.mode == .files && !viewModel.isIndexEnabled {
+        if viewModel.isLoadingHome {
+            ProgressView().controlSize(.small)
+        } else if viewModel.mode == .files && !viewModel.isIndexEnabled {
             VStack(spacing: 8) {
                 Text("已停用实时索引，仅支持路径直达；可在设置中开启或点击下方开启")
                     .font(.system(size: 12))

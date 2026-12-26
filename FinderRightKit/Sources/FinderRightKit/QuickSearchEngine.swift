@@ -95,35 +95,13 @@ public enum QuickSearchEngine {
         let normalizedHome = FileSearchIndexPolicy.normalizePath(home)
         let normalizedPinned = normalizedUniquePaths(pinnedPaths)
         let pinnedSet = Set(normalizedPinned)
-        var appByPath: [String: StandardAppEntry] = [:]
-        appByPath.reserveCapacity(standardApps.count)
-        for app in standardApps {
-            appByPath[FileSearchIndexPolicy.normalizePath(app.path)] = app
-        }
-        let currentMode = mode(for: rawInput)
+        let appByPath = applicationsByPath(standardApps)
 
-        switch currentMode {
+        switch mode(for: rawInput) {
         case .favorites:
-            let pinned = pinnedItems(
-                pinnedPaths: normalizedPinned,
-                home: normalizedHome,
-                appByPath: appByPath,
-                limit: limit
-            )
-            var items = pinned
-            let slots = min(8, limit) - pinned.count
-            if slots > 0 {
-                items += homeItems(
-                    paths: usage.recentPaths.filter { !pinnedSet.contains($0) },
-                    home: normalizedHome, appByPath: appByPath, limit: slots, kind: .recent
-                )
-            }
-            if items.count < limit {
-                let used = Set(items.map(\.path))
-                let favorites = favoriteItems(favoriteDirectories: favoriteDirectories, home: normalizedHome, limit: limit)
-                items += favorites.filter { !used.contains($0.path) }.prefix(limit - items.count)
-            }
-            return (.favorites, items)
+            let page = homePage(home: normalizedHome, favoriteDirectories: favoriteDirectories,
+                                pinnedPaths: normalizedPinned, appByPath: appByPath, usage: usage, limit: limit)
+            return (.favorites, page.items)
 
         case .path:
             let items = pathItems(for: rawInput, home: normalizedHome, limit: limit).map { item in
@@ -308,14 +286,47 @@ public enum QuickSearchEngine {
 
     // MARK: - 首页常用项
 
-    public static func pinnedItems(
-        pinnedPaths: [String],
-        home: String,
-        appByPath: [String: StandardAppEntry] = [:],
-        limit: Int = 50
-    ) -> [QuickSearchResultItem] {
-        homeItems(paths: normalizedUniquePaths(pinnedPaths), home: FileSearchIndexPolicy.normalizePath(home),
-                  appByPath: appByPath, limit: limit, kind: .pinned)
+    public struct HomePage: Equatable {
+        public let items: [QuickSearchResultItem]
+        public let hasConfiguredFavorites: Bool
+    }
+
+    private static func applicationsByPath(_ standardApps: [StandardAppEntry]) -> [String: StandardAppEntry] {
+        var appByPath: [String: StandardAppEntry] = [:]
+        appByPath.reserveCapacity(standardApps.count)
+        for app in standardApps {
+            appByPath[FileSearchIndexPolicy.normalizePath(app.path)] = app
+        }
+        return appByPath
+    }
+
+    public static func homePage(
+        home: String, favoriteDirectories: [String], pinnedPaths: [String] = [],
+        standardApps: [StandardAppEntry] = [], usage: QuickSearchUsage = QuickSearchUsage(), limit: Int = 60
+    ) -> HomePage {
+        homePage(home: FileSearchIndexPolicy.normalizePath(home), favoriteDirectories: favoriteDirectories,
+                 pinnedPaths: normalizedUniquePaths(pinnedPaths), appByPath: applicationsByPath(standardApps),
+                 usage: usage, limit: limit)
+    }
+
+    private static func homePage(
+        home: String, favoriteDirectories: [String], pinnedPaths: [String],
+        appByPath: [String: StandardAppEntry], usage: QuickSearchUsage, limit: Int
+    ) -> HomePage {
+        var items = homeItems(paths: pinnedPaths, home: home, appByPath: appByPath, limit: limit, kind: .pinned)
+        let slots = min(8, limit) - items.count
+        if slots > 0 {
+            let pinned = Set(pinnedPaths)
+            items += homeItems(paths: usage.recentPaths.filter { !pinned.contains($0) },
+                               home: home, appByPath: appByPath, limit: slots, kind: .recent)
+        }
+        let configured = existingDirectories(from: favoriteDirectories)
+        if items.count < limit {
+            let used = Set(items.map(\.path))
+            let favorites = favoriteItems(configured: configured, home: home, limit: limit)
+            items += favorites.filter { !used.contains($0.path) }.prefix(limit - items.count)
+        }
+        return HomePage(items: items, hasConfiguredFavorites: !configured.isEmpty)
     }
 
     private static func homeItems(
@@ -438,9 +449,7 @@ public enum QuickSearchEngine {
 
     // MARK: - 常用目录 / 快捷目录
 
-    public static func favoriteItems(favoriteDirectories: [String], home: String, limit: Int = 20) -> [QuickSearchResultItem] {
-        let normalizedHome = FileSearchIndexPolicy.normalizePath(home)
-        let configured = existingDirectories(from: favoriteDirectories)
+    private static func favoriteItems(configured: [String], home normalizedHome: String, limit: Int) -> [QuickSearchResultItem] {
         let source: [String]
         if !configured.isEmpty {
             source = configured
@@ -467,10 +476,6 @@ public enum QuickSearchEngine {
                 kind: .favorite
             )
         }
-    }
-
-    public static func hasExistingFavoriteDirectories(_ favoriteDirectories: [String]) -> Bool {
-        !existingDirectories(from: favoriteDirectories).isEmpty
     }
 
     private static func existingDirectories(from candidates: [String]) -> [String] {

@@ -697,9 +697,12 @@ final class FileSearchIndexService: ObservableObject {
     }
 
     func refreshPermissionStatus() {
-        let granted = FullDiskAccessChecker.check()
-        DispatchQueue.main.async {
-            if self.hasFullDiskAccess != granted { self.hasFullDiskAccess = granted }
+        probeQueue.async { [weak self] in
+            let granted = FullDiskAccessChecker.check()
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.hasFullDiskAccess != granted else { return }
+                self.hasFullDiskAccess = granted
+            }
         }
     }
 

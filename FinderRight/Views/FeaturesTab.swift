@@ -166,6 +166,7 @@ struct FeaturesTab: View {
                     SharedConfig.shared.quickSearchUsage.clear()
                     ClipboardToast.show(message: NSLocalizedString("已清空常用排序记录", comment: ""), style: .success)
                 }
+                    QuickSearchHomeCache.shared.prewarm()
                 .buttonStyle(.frDestructive)
                 .controlSize(.small)
             }

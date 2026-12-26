@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var settingsWindow: NSWindow?
     var receivedLaunchURL = false
     var quickSearchController: QuickSearchController?
+    var reusableQuickSearchPanel: QuickSearchPanel?
     lazy var quickSearchContextCoordinator: QuickSearchContextCoordinator = QuickSearchContextCoordinator(
         onPresent: { [weak self] round, context in
             self?.openGoToDirectory(finderContext: context, launchRound: round)
@@ -72,6 +73,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.quickSearchContextCoordinator.invokeFromShortcut()
         }
         FileSearchIndexService.shared.start()
+        QuickSearchHomeCache.shared.prewarm()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            self?.prewarmQuickSearchPanelIfNeeded()
+        }
         ClipboardHistoryService.shared.start()
         GlobalClipboardShortcut.shared.start { ClipboardHistoryController.shared.toggleFromShortcut() }
         ScreenshotService.shared.start()

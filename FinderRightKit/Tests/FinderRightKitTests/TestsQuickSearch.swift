@@ -32,6 +32,19 @@ enum QuickSearchTests {
             try assertEqual(homepage(many).map(\.path), many + [paths[10], home.path])
         }
 
+        runTest("快速搜索：首页区分失效目录回退和被置顶去重的常用目录") {
+            let home = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: home) }
+            let missing = home.appendingPathComponent("missing").path
+            let fallback = QuickSearchEngine.homePage(home: home.path, favoriteDirectories: [missing])
+            try assertTrue(!fallback.hasConfiguredFavorites)
+            try assertEqual(fallback.items.first?.path, home.path)
+            let pinned = QuickSearchEngine.homePage(home: home.path, favoriteDirectories: [missing, home.path],
+                                                    pinnedPaths: [home.path])
+            try assertTrue(pinned.hasConfiguredFavorites)
+            try assertEqual(pinned.items.map(\.kind), [.pinned])
+        }
+
         runTest("快速搜索：首页移除仅隐藏最近使用，重新打开恢复，保留应用名称与加分") {
             let home = makeTempDirectory()
             defer { try? FileManager.default.removeItem(at: home) }
@@ -666,10 +679,6 @@ enum QuickSearchTests {
             try assertEqual(quotedItems.first?.path, quotedDir.path)
             try assertTrue(quotedItems.contains(where: { $0.kind == .pathCompletion && $0.name == "Notes" }),
                            "shellQuoted 单引号路径应正确列出子目录补全")
-
-            let missingFav = home.appendingPathComponent("NotExists").path
-            try assertTrue(!QuickSearchEngine.hasExistingFavoriteDirectories([missingFav]))
-            try assertTrue(QuickSearchEngine.hasExistingFavoriteDirectories([missingFav, quotedDir.path]))
         }
 
         runTest("快速搜索：SharedConfig 实时索引与隐藏目录开关默认值及重置") {

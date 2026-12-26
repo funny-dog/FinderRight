@@ -167,6 +167,37 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
     static let emptyBodyWithHintHeight: CGFloat = 112
     static let fdaBannerHeight: CGFloat = 30
     static let footerHeight: CGFloat = 30
+    private static let defaultShellHeight: CGFloat =
+        topPadding + headerHeight + 12 + inputHeight + 10 + resultsListHeight(itemCount: maxVisibleRows) + 14 + footerHeight + bottomPadding
+
+    /// 创建可复用的浮动窗口外壳：窗口样式、浮动层级与关闭开窗动画只配置一次，避免每次呼出重复触发 WindowServer 开销。
+    static func makePanelShell() -> QuickSearchPanel {
+        let initialRect = NSRect(x: 0, y: 0, width: panelWidth, height: defaultShellHeight)
+        let panel = QuickSearchPanel(
+            contentRect: initialRect,
+            styleMask: [.titled, .closable, .fullSizeContentView, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.title = NSLocalizedString("快速搜索", comment: "")
+        panel.titleVisibility = .hidden
+        panel.titlebarAppearsTransparent = true
+        panel.standardWindowButton(.miniaturizeButton)?.isHidden = true
+        panel.standardWindowButton(.zoomButton)?.isHidden = true
+        panel.isMovableByWindowBackground = true
+        panel.level = .floating
+        panel.animationBehavior = .none
+        panel.hidesOnDeactivate = false
+        panel.becomesKeyOnlyIfNeeded = false
+        panel.isReleasedWhenClosed = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.setAccessibilityIdentifier("quickSearch.panel")
+        panel.setAccessibilityTitle(NSLocalizedString("快速搜索", comment: ""))
+        // NSHostingView 直接作为 fullSizeContentView 窗口的 contentView 时，SwiftUI 会在布局后把窗口额外撑高一个标题栏安全区高度（+32 pt），
+        // 导致后续高度同步反复在 460 与 492 间跳动；用普通 NSView 容器包裹后窗口高度始终精确可控。
+        panel.contentView = NSView(frame: initialRect)
+        return panel
+    }
 
     static func resultsListHeight(itemCount: Int) -> CGFloat {
         let visible = min(maxVisibleRows, max(1, itemCount))
@@ -187,6 +218,8 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
     private let indexService: FileSearchIndexService
     private let config: SharedConfig
     private let homePath: String
+    private let homeCache: QuickSearchHomeCache
+    private var waitingToShow = false
     private let actionExecutor: QuickSearchActionExecutor
     private let searchQueue = DispatchQueue(label: "com.finderright.app.quickSearch.query", qos: .userInteractive)
     private var cachedFavorites: [String] = []
@@ -252,12 +285,15 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
         indexService: FileSearchIndexService = .shared,
         config: SharedConfig = .shared,
         actionExecutor: QuickSearchActionExecutor = QuickSearchActionExecutor(),
+        homeCache: QuickSearchHomeCache? = nil,
+        reusablePanel: QuickSearchPanel? = nil,
         onClose: (() -> Void)? = nil
     ) {
         self.finderContext = finderContext
         self.currentLaunchRound = launchRound
         self.indexService = indexService
         self.config = config
+        self.homeCache = homeCache ?? QuickSearchHomeCache(config: config, indexService: indexService)
         self.actionExecutor = actionExecutor
         self.homePath = IPCBridge.realUserHomeDirectory.path
         self.onClose = onClose
@@ -268,24 +304,30 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
             homePath: self.homePath,
             indexService: indexService
         )
-        self.panel = QuickSearchPanel(
-            contentRect: NSRect(x: 0, y: 0, width: Self.panelWidth, height: 260),
-            styleMask: [.titled, .closable, .fullSizeContentView, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
+        self.panel = reusablePanel ?? Self.makePanelShell()
         super.init()
 
         capturePreviousApp()
 
-        configurePanel()
         refreshFavoritesCache()
+        if QuickSearchEngine.mode(for: initialPath) == .favorites {
+            if let page = self.homeCache.cachedPage(favorites: cachedFavorites, pinned: cachedPinnedPaths) {
+                viewModel.items = page.items
+                viewModel.selectedId = page.items.first?.id
+                viewModel.hasConfiguredFavorites = page.hasConfiguredFavorites
+            } else {
+                viewModel.isLoadingHome = true
+            }
+        }
+        configurePanel()
         bindIndexUpdates()
         bindOperationNotifications()
         if let filter = QuickSearchActionQuery.filterText(from: initialPath) {
             enterFinderActions(initialFilter: filter)
         } else {
-            runSearch(for: initialPath, immediate: true)
+            let generation = runSearch(for: initialPath, immediate: true)
+            // 快照已可操作，回车直接绑定当前选中项，不等待重排后再取第一项。
+            if !viewModel.items.isEmpty { appliedQueryGeneration = generation }
         }
     }
 
@@ -301,19 +343,6 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
     // MARK: - 窗口配置
 
     private func configurePanel() {
-        panel.title = NSLocalizedString("快速搜索", comment: "")
-        panel.titleVisibility = .hidden
-        panel.titlebarAppearsTransparent = true
-        panel.standardWindowButton(.miniaturizeButton)?.isHidden = true
-        panel.standardWindowButton(.zoomButton)?.isHidden = true
-        panel.isMovableByWindowBackground = true
-        panel.level = .floating
-        panel.hidesOnDeactivate = false
-        panel.becomesKeyOnlyIfNeeded = false
-        panel.isReleasedWhenClosed = false
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panel.setAccessibilityIdentifier("quickSearch.panel")
-        panel.setAccessibilityTitle(NSLocalizedString("快速搜索", comment: ""))
         panel.delegate = self
 
         panel.onCommandEnter = { [weak self] in
@@ -388,9 +417,7 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
             },
             onRemoveRecent: { [weak self] item in
                 guard let self, item.kind == .recent else { return }
-                self.searchQueue.async { [store = self.config.quickSearchUsage] in
-                    store.hideRecent(item.path)
-                }
+                self.homeCache.hideRecent(item.path)
                 self.runSearch(for: self.viewModel.query, immediate: true)
             },
             onOpenActionsForItem: { [weak self] item in
@@ -431,9 +458,20 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
             }
         )
 
+        let container: NSView
+        if let existing = panel.contentView {
+            container = existing
+        } else {
+            let created = NSView(frame: NSRect(x: 0, y: 0, width: Self.panelWidth, height: Self.defaultShellHeight))
+            panel.contentView = created
+            container = created
+        }
+        container.subviews.forEach { $0.removeFromSuperview() }
         let hosting = NSHostingView(rootView: rootView)
         hosting.sizingOptions = []
-        panel.contentView = hosting
+        hosting.autoresizingMask = [.width, .height]
+        hosting.frame = container.bounds
+        container.addSubview(hosting)
     }
 
     private func bindIndexUpdates() {
@@ -453,6 +491,8 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
             .store(in: &cancellables)
 
         indexService.$state
+            .removeDuplicates()
+            .dropFirst()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] state in
                 guard let self else { return }
@@ -480,6 +520,8 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
             .store(in: &cancellables)
 
         indexService.$indexConfig
+            .removeDuplicates()
+            .dropFirst()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 guard let self else { return }
@@ -488,6 +530,8 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
             .store(in: &cancellables)
 
         indexService.$hasFullDiskAccess
+            .removeDuplicates()
+            .dropFirst()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] granted in
                 guard let self else { return }
@@ -497,6 +541,8 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
             .store(in: &cancellables)
 
         indexService.$includeHiddenDirectories
+            .removeDuplicates()
+            .dropFirst()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] includeHidden in
                 guard let self else { return }
@@ -565,9 +611,22 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
 
     func show() {
         indexService.refreshPermissionStatus()
-        refreshFavoritesCache()
+        waitingToShow = true
+        if viewModel.isLoadingHome {
+            // 冷启动只短暂等待首批结果，慢卷不能一直挡住输入框。
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(30)) { [weak self] in
+                self?.presentIfWaiting()
+            }
+        } else {
+            presentIfWaiting()
+        }
+    }
+
+    private func presentIfWaiting() {
+        guard waitingToShow, !isClosing else { return }
+        waitingToShow = false
         positionCenteredUpperHalf()
-        updatePanelHeight(anchorTop: true)
+        panel.contentView?.layoutSubtreeIfNeeded()
         panel.makeKeyAndOrderFront(nil)
         scheduleFocusRetry()
     }
@@ -612,6 +671,12 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
             viewModel.errorMessage = failure
             viewModel.statusBanner = QuickSearchStatus(kind: .failed, message: failure)
             updatePanelHeight(anchorTop: true)
+        }
+        if waitingToShow {
+            if !viewModel.isLoadingHome || viewModel.layer != .search || !viewModel.query.isEmpty {
+                presentIfWaiting()
+            }
+            return
         }
         viewModel.focusToken += 1
         panel.makeKeyAndOrderFront(nil)
@@ -725,9 +790,7 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
         let count = viewModel.activeRowCount
         let cardBodyHeight: CGFloat
         if count == 0 {
-            cardBodyHeight = (viewModel.layer == .search && viewModel.showsHiddenDirsHint)
-                ? Self.emptyBodyWithHintHeight
-                : Self.emptyBodyHeight
+            cardBodyHeight = viewModel.layer == .search ? viewModel.emptySearchHeight : Self.emptyBodyHeight
         } else {
             cardBodyHeight = Self.resultsListHeight(itemCount: count)
         }
@@ -845,7 +908,9 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
         panel.onCancel = nil
         panel.onSpaceKey = nil
         panel.onBeginInputEditing = nil
+        panel.makeFirstResponder(nil)
         panel.orderOut(nil)
+        panel.contentView?.subviews.forEach { $0.removeFromSuperview() }
 
         let finishCallback = onClose
         onClose = nil
@@ -1440,6 +1505,9 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
     func togglePinnedItem(_ item: QuickSearchResultItem) {
         let nowPinned = config.toggleQuickSearchPinnedPath(item.path)
         cachedPinnedPaths = config.quickSearchPinnedPaths
+        if QuickSearchEngine.mode(for: viewModel.query) != .favorites {
+            homeCache.prewarm()
+        }
         let formatKey = nowPinned ? "已置顶「%@」" : "已取消置顶「%@」"
         viewModel.statusBanner = QuickSearchStatus(
             kind: .info,
@@ -1723,6 +1791,8 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
 
     // MARK: - 轻量测试探针（无副作用）
 
+    var panelForTesting: QuickSearchPanel { panel }
+    var isLoadingHomeForTesting: Bool { viewModel.isLoadingHome }
     var currentLayerForTesting: QuickSearchLayer { viewModel.layer }
     var activeContextForTesting: QuickSearchActionContext { viewModel.activeContext }
     var statusForTesting: QuickSearchStatus? { viewModel.statusBanner }
@@ -1818,6 +1888,14 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
         let usageStore = config.quickSearchUsage
         let mode = QuickSearchEngine.mode(for: rawQuery)
 
+        if mode == .favorites {
+            homeCache.refresh(favorites: favorites, pinned: pinnedPaths) { [weak self] page in
+                self?.applySearch(mode: .favorites, items: page.items, hasConfigured: page.hasConfiguredFavorites,
+                                  generation: gen, indexRevision: 0, isIndexRefresh: isIndexRefresh)
+            }
+            return gen
+        }
+
         let work = DispatchWorkItem { [weak self] in
             if let controller = self {
                 controller.generationLock.lock()
@@ -1853,43 +1931,9 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
                 limit: 60
             )
             guard !isCancelled() else { return }
-            let hasConfigured = result.mode == .favorites
-                ? QuickSearchEngine.hasExistingFavoriteDirectories(favorites)
-                : nil
             DispatchQueue.main.async { [weak self] in
-                guard let self, !self.isClosing, !self.isQueryCancelled(gen),
-                      self.viewModel.layer == .search else { return }
-                if self.isDraggingResult {
-                    self.deferSearchDuringDrag(isIndexRefresh: isIndexRefresh)
-                    return
-                }
-                if let hasConfigured, self.viewModel.hasConfiguredFavorites != hasConfigured {
-                    self.viewModel.hasConfiguredFavorites = hasConfigured
-                }
-                self.viewModel.mode = result.mode
-                self.viewModel.items = result.items
-                if let currentSelected = self.viewModel.selectedId,
-                   result.items.contains(where: { $0.id == currentSelected }) {
-                    // 保留已选项
-                } else {
-                    self.viewModel.selectedId = result.items.first?.id
-                }
-                self.previewInteraction.didApplyAutomaticSelection(hasResults: !result.items.isEmpty)
-                self.reconcilePreviewWithSearchResults()
-                self.appliedIndexRevision = usedIndexRevision
-                self.appliedQueryGeneration = gen
-                if self.shouldRestoreScrollOnNextSearchApply {
-                    self.shouldRestoreScrollOnNextSearchApply = false
-                    self.viewModel.scrollRestoreToken += 1
-                }
-                self.updatePanelHeight(anchorTop: true)
-
-                if let pending = self.pendingSubmit, pending.generation == gen {
-                    self.pendingSubmit = nil
-                    if let item = self.viewModel.selectedItem {
-                        self.executePendingSubmitAction(pending.action, on: item)
-                    }
-                }
+                self?.applySearch(mode: result.mode, items: result.items, hasConfigured: nil,
+                                  generation: gen, indexRevision: usedIndexRevision, isIndexRefresh: isIndexRefresh)
             }
         }
 
@@ -1902,6 +1946,45 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
             searchQueue.asyncAfter(deadline: .now() + 0.045, execute: work)
         }
         return gen
+    }
+
+    private func applySearch(mode: QuickSearchMode, items: [QuickSearchResultItem], hasConfigured: Bool?,
+                             generation gen: UInt64, indexRevision: UInt64, isIndexRefresh: Bool) {
+        guard !isClosing, !isQueryCancelled(gen),
+              viewModel.layer == .search else { return }
+        if isDraggingResult {
+            deferSearchDuringDrag(isIndexRefresh: isIndexRefresh)
+            return
+        }
+        if let hasConfigured, viewModel.hasConfiguredFavorites != hasConfigured {
+            viewModel.hasConfiguredFavorites = hasConfigured
+        }
+        if viewModel.isLoadingHome { viewModel.isLoadingHome = false }
+        if viewModel.mode != mode { viewModel.mode = mode }
+        if viewModel.items != items { viewModel.items = items }
+        if !items.contains(where: { $0.id == viewModel.selectedId }) {
+            viewModel.selectedId = items.first?.id
+        }
+        previewInteraction.didApplyAutomaticSelection(hasResults: !items.isEmpty)
+        reconcilePreviewWithSearchResults()
+        appliedIndexRevision = indexRevision
+        appliedQueryGeneration = gen
+        if shouldRestoreScrollOnNextSearchApply {
+            shouldRestoreScrollOnNextSearchApply = false
+            viewModel.scrollRestoreToken += 1
+        }
+        if waitingToShow {
+            presentIfWaiting()
+        } else {
+            updatePanelHeight(anchorTop: true)
+        }
+
+        if let pending = pendingSubmit, pending.generation == gen {
+            pendingSubmit = nil
+            if let item = viewModel.selectedItem {
+                executePendingSubmitAction(pending.action, on: item)
+            }
+        }
     }
 
     private func handleTabCompletion() {
@@ -1935,8 +2018,9 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
     }
 
     private func recordUsage(_ path: String) {
-        searchQueue.async { [store = config.quickSearchUsage] in
+        searchQueue.async { [store = config.quickSearchUsage, homeCache] in
             store.record(path)
+            DispatchQueue.main.async { homeCache.prewarm() }
         }
     }
 

@@ -29,11 +29,21 @@ struct GlobalDirectoryShortcutTests {
         let application = DialogTestApplication.shared as! DialogTestApplication
         application.setActivationPolicy(.prohibited)
         let delegate = AppDelegate()
+        delegate.prewarmQuickSearchPanelIfNeeded()
+        guard let prewarmedPanel = delegate.reusableQuickSearchPanel else {
+            preconditionFailure("空闲预热应创建可复用的快速搜索面板外壳")
+        }
+        precondition(prewarmedPanel.animationBehavior == .none, "快速搜索面板应关闭系统开窗动画")
+        precondition(prewarmedPanel.level == .floating, "快速搜索面板外壳应预设为浮动层级")
+        precondition(prewarmedPanel.contentView != nil && prewarmedPanel.contentView?.subviews.isEmpty == true,
+                     "预热外壳初始只包含空容器视图")
         weak var releasedController: QuickSearchController?
         autoreleasepool {
             delegate.openGoToDirectory(initialPath: "/")
             precondition(application.modalCalls == 0 && NSApp.modalWindow == nil, "快速搜索不能进入后台模态循环")
             guard let controller = delegate.quickSearchController else { preconditionFailure("非模态搜索面板应保持可用") }
+            precondition(controller.panelForTesting === prewarmedPanel, "首次唤起应直接复用预热面板外壳")
+            precondition(controller.panelForTesting.contentView?.subviews.count == 1, "打开时容器应挂载单个 SwiftUI 宿主视图")
             releasedController = controller
             delegate.openGoToDirectory()
             precondition(delegate.quickSearchController === controller, "重复唤起应复用搜索面板")
@@ -54,6 +64,7 @@ struct GlobalDirectoryShortcutTests {
             precondition(controller.isPinned, "切换固定按钮后当前会话应保持固定")
             controller.windowWillClose(Notification(name: NSWindow.willCloseNotification))
             precondition(delegate.quickSearchController == nil, "取消后应清除搜索面板状态")
+            precondition(prewarmedPanel.contentView?.subviews.isEmpty == true, "关闭后应从容器卸载旧的 SwiftUI 视图树")
         }
         let firstReleaseDeadline = Date(timeIntervalSinceNow: 2)
         while releasedController != nil && Date() < firstReleaseDeadline {
@@ -63,6 +74,7 @@ struct GlobalDirectoryShortcutTests {
         autoreleasepool {
             delegate.openGoToDirectory()
             guard let reopened = delegate.quickSearchController else { preconditionFailure("再次唤起应创建搜索面板") }
+            precondition(reopened.panelForTesting === prewarmedPanel, "关闭后再次唤起应继续复用同一个面板外壳")
             releasedController = reopened
             precondition(!reopened.isPinned, "关闭后再次打开应恢复为非固定状态")
             reopened.windowWillClose(Notification(name: NSWindow.willCloseNotification))
@@ -78,6 +90,11 @@ struct GlobalDirectoryShortcutTests {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
+        let homeRoot = directory.appendingPathComponent("quick-search-home")
+        try FileManager.default.createDirectory(at: homeRoot, withIntermediateDirectories: true)
+        try testQuickSearchHome(root: homeRoot)
+        try FileManager.default.removeItem(at: homeRoot)
+        if CommandLine.arguments.contains("--quick-search-home") { return }
         let config = SharedConfig(fileURL: directory.appendingPathComponent("settings.plist"))
         let action = FinderKeyTakeover.goToDirectoryActionId
         let modifiers = Int(NSEvent.ModifierFlags([.command, .control, .option, .shift]).rawValue)
@@ -344,6 +361,89 @@ struct GlobalDirectoryShortcutTests {
         try testFileSearchIndexAndQuickSearch(root: directory)
         try testQuickSearchScopePreviewAndDrag(root: directory)
         try testQuickSearchContextualActions(root: directory)
+    }
+
+    private static func testQuickSearchHome(root: URL) throws {
+        let fm = FileManager.default
+        let config = SharedConfig(fileURL: root.appendingPathComponent("home-settings.plist"))
+        let service = FileSearchIndexService(config: config, homePath: root.path)
+        let queue = DispatchQueue(label: "test.quickSearch.home")
+        let cache = QuickSearchHomeCache(config: config, indexService: service, queue: queue)
+        let folders = ["Projects", "Downloads", "Documents", "Design", "Photos", "Music", "Notes"].map {
+            root.appendingPathComponent($0, isDirectory: true)
+        }
+        for folder in folders { try fm.createDirectory(at: folder, withIntermediateDirectories: true) }
+        let paths = folders.map(\.path)
+        config.favoriteDirectories = paths
+        config.quickSearchPinnedPaths = [paths[0]]
+        config.quickSearchUsage.record(paths[1])
+        func makeController() -> QuickSearchController {
+            QuickSearchController(indexService: service, config: config, homeCache: cache)
+        }
+
+        // 暂停首页队列模拟慢卷，不依赖真实网络或磁盘速度。
+        queue.suspend()
+        let cold = makeController()
+        cold.show()
+        precondition(!cold.panelForTesting.isVisible && cold.isLoadingHomeForTesting)
+        waitUntil(timeout: 1) { cold.panelForTesting.isVisible }
+        precondition(cold.isLoadingHomeForTesting)
+        let reservedHeight = cold.panelForTesting.frame.height
+        cold.updateQueryForTesting(paths[2], immediate: true)
+        waitUntil(timeout: 2) { cold.selectedSearchItemIdForTesting == paths[2] }
+        queue.resume()
+        waitUntil(timeout: 2) { cache.cachedPage(favorites: paths, pinned: [paths[0]]) != nil }
+        precondition(cold.selectedSearchItemIdForTesting == paths[2], "迟到的首页不能覆盖路径查询")
+        cold.close(restoreFocus: false)
+
+        queue.suspend()
+        let warm = makeController()
+        warm.show()
+        precondition(warm.panelForTesting.isVisible && !warm.isLoadingHomeForTesting)
+        precondition(warm.searchItemsForTesting.map(\.path) == paths)
+        precondition(warm.panelForTesting.frame.height == reservedHeight, "命中快照应直接使用完整列表高度")
+        warm.moveSelectionForTesting(delta: 1)
+        var submitted: String?
+        warm.actionInterceptorForTesting = { item, _ in submitted = item.path }
+        warm.submitCurrentSelection(openDirectly: false)
+        precondition(submitted == paths[1], "校验期间回车应立即绑定快照选中项")
+        try fm.removeItem(at: folders[0])
+        queue.resume()
+        waitUntil(timeout: 2) { warm.searchItemsForTesting.count == paths.count - 1 }
+        precondition(warm.selectedSearchItemIdForTesting == paths[1])
+        warm.close(restoreFocus: false)
+
+        queue.suspend()
+        let beforeRemoval = makeController()
+        cache.hideRecent(paths[1])
+        beforeRemoval.updateQueryForTesting("", immediate: true)
+        queue.resume()
+        waitUntil(timeout: 2) { beforeRemoval.searchItemsForTesting.first?.kind == .favorite }
+        precondition(beforeRemoval.searchItemsForTesting.first?.path == paths[1])
+        beforeRemoval.close(restoreFocus: false)
+
+        config.favoriteDirectories = [paths[2]]
+        config.quickSearchPinnedPaths = []
+        config.quickSearchUsage.clear()
+        cache.prewarm()
+        let fresh = makeController()
+        precondition(fresh.searchItemsForTesting.isEmpty, "清空或修改配置后不能复用旧快照")
+        fresh.show()
+        waitUntil(timeout: 2) { fresh.panelForTesting.isVisible && !fresh.isLoadingHomeForTesting }
+        precondition(fresh.searchItemsForTesting.map(\.path) == [paths[2]])
+        precondition(fresh.panelForTesting.frame.height < reservedHeight, "少量结果仍按内容调整高度")
+        fresh.close(restoreFocus: false)
+
+        queue.suspend()
+        let emptyCache = QuickSearchHomeCache(config: config, indexService: service, queue: queue)
+        let dismissed = QuickSearchController(indexService: service, config: config, homeCache: emptyCache)
+        dismissed.show()
+        dismissed.close(restoreFocus: false)
+        queue.resume()
+        waitUntil(timeout: 2) { emptyCache.cachedPage(favorites: [paths[2]], pinned: []) != nil }
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        precondition(!dismissed.panelForTesting.isVisible, "提前关闭后不能被延时回调重新打开")
+        print("✓ 快速搜索首页：冷启动、快照首帧、慢卷、输入与选中项、清空和关闭检查通过")
     }
 
     private static func waitUntil(timeout: TimeInterval, condition: () -> Bool) {
