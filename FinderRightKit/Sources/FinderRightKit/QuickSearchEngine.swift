@@ -94,7 +94,6 @@ public enum QuickSearchEngine {
     ) -> (mode: QuickSearchMode, items: [QuickSearchResultItem]) {
         let normalizedHome = FileSearchIndexPolicy.normalizePath(home)
         let normalizedPinned = normalizedUniquePaths(pinnedPaths)
-        let pinnedSet = Set(normalizedPinned)
         let appByPath = applicationsByPath(standardApps)
 
         switch mode(for: rawInput) {
@@ -104,6 +103,7 @@ public enum QuickSearchEngine {
             return (.favorites, page.items)
 
         case .path:
+            let pinnedSet = Set(normalizedPinned)
             let items = pathItems(for: rawInput, home: normalizedHome, limit: limit).map { item in
                 let isPinned = pinnedSet.contains(item.path)
                 let localized = appByPath[item.path]?.localizedName
@@ -333,8 +333,7 @@ public enum QuickSearchEngine {
         let configured = existingDirectories(from: favoriteDirectories)
         if items.count < limit {
             let used = Set(items.map(\.path))
-            let favorites = favoriteItems(configured: configured, home: home, limit: limit)
-            items += favorites.filter { !used.contains($0.path) }.prefix(limit - items.count)
+            items += favoriteItems(configured: configured, home: home, excluding: used, limit: limit - items.count)
         }
         return HomePage(items: items, hasConfiguredFavorites: !configured.isEmpty)
     }
@@ -459,7 +458,7 @@ public enum QuickSearchEngine {
 
     // MARK: - 常用目录 / 快捷目录
 
-    private static func favoriteItems(configured: [String], home normalizedHome: String, limit: Int) -> [QuickSearchResultItem] {
+    private static func favoriteItems(configured: [String], home normalizedHome: String, excluding used: Set<String>, limit: Int) -> [QuickSearchResultItem] {
         let source: [String]
         if !configured.isEmpty {
             source = configured
@@ -473,7 +472,7 @@ public enum QuickSearchEngine {
             ])
         }
 
-        return source.prefix(limit).map { path in
+        return source.lazy.filter { !used.contains($0) }.prefix(limit).map { path in
             let url = URL(fileURLWithPath: path, isDirectory: true)
             let name = path == "/" ? "/" : url.lastPathComponent
             let parent = path == "/" ? "/" : abbreviatePath(url.deletingLastPathComponent().path, home: normalizedHome)

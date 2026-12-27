@@ -621,15 +621,13 @@ final class PrintDialogModel: ObservableObject {
         let previousPaperSelection = paperSize
         capabilities = detected
         isLoadingCapabilities = false
-        copies = min(copies, detected.maxCopies)
-        if paperSize != .auto, !detected.supportedPaperSizes.contains(paperSize) {
-            paperSize = .auto
-        }
-        if let mediaType, !detected.mediaTypes.contains(mediaType) { self.mediaType = nil }
-        if !detected.selectableQualities.contains(quality) { quality = .auto }
-        if !detected.supportedDuplexModes.contains(duplex) {
-            duplex = .oneSided
-        }
+        // 与实际打印共用选项校验，保留用户在彩色打印机上的色彩偏好。
+        let supported = options
+        if copies != supported.copies { copies = supported.copies }
+        if paperSize != supported.paperSize { paperSize = supported.paperSize }
+        if mediaType != supported.mediaType { mediaType = supported.mediaType }
+        if quality != supported.quality { quality = supported.quality }
+        if duplex != supported.duplex { duplex = supported.duplex }
         // `paperSize` 变更时其 `didSet` 已触发重分页与尺寸同步；此处仅补处理纸型未变但默认纸型/边距变化的情况。
         if paperSize == previousPaperSelection,
            (oldPaper != effectivePaperSize || oldMetrics != layoutOptions.paperMetrics) {
