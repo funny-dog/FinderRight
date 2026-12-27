@@ -60,7 +60,6 @@ final class QuickLookInfoBarService: ObservableObject {
     private var isWindowFrameSettled = false
     private var firstSeenWindowAt: Date?
     private var lastSampledWindowFrame: CGRect?
-    private var emptyCandidateStreak = 0
 
     /// 缓存自有预览扩展启用状态，用于自动避让自有扩展预览（避免内外双状态栏）
     private var previewExtensionEnabled = true
@@ -102,13 +101,12 @@ final class QuickLookInfoBarService: ObservableObject {
         ) { [weak self] _ in
             self?.repositionVisibleBar()
         }
-        refreshExtensionStates()
-        handleWorkspaceChange()
+        refreshPermission()
     }
 
     /// 后台刷新两个自有预览扩展的启用状态与冲突情况（绝不阻塞主线程）。
     func refreshExtensionStates() {
-        guard !isRefreshingExtensions else { return }
+        guard isEnabled, !isRefreshingExtensions else { return }
         isRefreshingExtensions = true
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let previewOn = (try? PreviewExtensionManager.isEnabled(PreviewExtensionManager.identifier)) ?? true
@@ -117,9 +115,15 @@ final class QuickLookInfoBarService: ObservableObject {
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.isRefreshingExtensions = false
+                guard self.previewExtensionEnabled != previewOn || self.markdownExtensionEnabled != markdownOn
+                    || self.hasMarkdownConflict != conflict else { return }
                 self.previewExtensionEnabled = previewOn
                 self.markdownExtensionEnabled = markdownOn
                 self.hasMarkdownConflict = conflict
+                // 首次读取扩展状态时，预览可能已打开。用最新设置重新判断是否避让。
+                if let url = self.currentURL {
+                    self.loadMetadataAndPresent(for: url, generation: self.nextGeneration())
+                }
             }
         }
     }
@@ -140,12 +144,8 @@ final class QuickLookInfoBarService: ObservableObject {
     }
 
     func refreshPermission() {
+        handleWorkspaceChange()
         refreshExtensionStates()
-        if syncAccessibilityAccess() {
-            handleWorkspaceChange()
-        } else {
-            deactivate()
-        }
     }
 
     func requestAccessibilityPermission() {
@@ -162,6 +162,8 @@ final class QuickLookInfoBarService: ObservableObject {
     }
 
     private func deactivate() {
+        followUpRefreshWork?.cancel()
+        followUpRefreshWork = nil
         detachObserver()
         removeKeyMonitor()
         hideBar()
@@ -170,14 +172,10 @@ final class QuickLookInfoBarService: ObservableObject {
     // MARK: - 访达前台状态、AXObserver 与只读按键观察
 
     private func handleWorkspaceChange() {
-        guard isEnabled, syncAccessibilityAccess() else {
-            deactivate()
-            return
-        }
-        guard let front = NSWorkspace.shared.frontmostApplication,
+        guard isEnabled, syncAccessibilityAccess(),
+              let front = NSWorkspace.shared.frontmostApplication,
               front.bundleIdentifier == Self.finderBundleId else {
-            removeKeyMonitor()
-            hideBar()
+            deactivate()
             return
         }
         attachObserverIfNeeded(pid: front.processIdentifier)
@@ -318,9 +316,9 @@ final class QuickLookInfoBarService: ObservableObject {
         pendingRefreshWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
 
-        followUpRefreshWork?.cancel()
-        followUpRefreshWork = nil
+        // 首次检查可能早于窗口出现，期间的 AX 通知和空结果都不能取消补查。
         if let followUpDelay {
+            followUpRefreshWork?.cancel()
             let followUp = DispatchWorkItem { [weak self] in
                 self?.refreshState()
             }
@@ -350,17 +348,14 @@ final class QuickLookInfoBarService: ObservableObject {
         }
 
         attachObservedWindow(qlMatch.element)
+        let frameChanged = currentWindowFrame != qlMatch.frame
         currentWindowFrame = qlMatch.frame
-        updateWindowSettleState(currentFrame: qlMatch.frame)
         startSyncTimerIfNeeded()
 
         let candidates = resolvePreviewCandidates(in: app, quickLookWindow: qlMatch.element)
-        if !candidates.isEmpty {
-            cachedSelectionURLs = candidates
-            emptyCandidateStreak = 0
-        }
+        if !candidates.isEmpty { cachedSelectionURLs = candidates }
         let resolvedURL = QuickLookSelectionResolver.pickActiveURL(
-            from: candidates.isEmpty ? cachedSelectionURLs : candidates,
+            from: cachedSelectionURLs,
             windowTitle: qlMatch.title
         )
 
@@ -372,31 +367,20 @@ final class QuickLookInfoBarService: ObservableObject {
             ownedByExtension = containsFinderRightPreviewStatus(in: qlMatch.element)
             lastCheckedOwnership = (resolvedURL, qlMatch.title, ownedByExtension)
         }
-        if ownedByExtension {
-            currentURL = nil
+        let targetURL = ownedByExtension ? nil : resolvedURL
+        if currentURL != targetURL {
+            currentURL = targetURL
             currentDisplayText = ""
-            panelController.hide()
-            return
-        }
-
-        guard let targetURL = resolvedURL else {
-            emptyCandidateStreak += 1
-            if emptyCandidateStreak >= 2 {
+            let generation = nextGeneration()
+            if let targetURL {
+                loadMetadataAndPresent(for: targetURL, generation: generation)
+            } else {
                 panelController.hide()
             }
-            return
+        } else if frameChanged, isWindowFrameSettled {
+            repositionVisibleBar()
         }
-        emptyCandidateStreak = 0
-
-        if currentURL == targetURL {
-            if isWindowFrameSettled, !currentDisplayText.isEmpty {
-                repositionVisibleBar()
-            }
-            return
-        }
-
-        currentURL = targetURL
-        loadMetadataAndPresent(for: targetURL, windowFrame: qlMatch.frame)
+        updateWindowSettleState(currentFrame: qlMatch.frame)
     }
 
     /// 首次检测到 Quick Look 窗口时，等待系统从图标飞出放大的过渡动画稳定后再展示悬浮条。
@@ -486,8 +470,6 @@ final class QuickLookInfoBarService: ObservableObject {
     private func hideBar() {
         pendingRefreshWork?.cancel()
         pendingRefreshWork = nil
-        followUpRefreshWork?.cancel()
-        followUpRefreshWork = nil
         stopSettleTimer()
         stopSyncTimer()
         detachObservedWindow()
@@ -499,56 +481,36 @@ final class QuickLookInfoBarService: ObservableObject {
         isWindowFrameSettled = false
         firstSeenWindowAt = nil
         lastSampledWindowFrame = nil
-        emptyCandidateStreak = 0
         panelController.hide()
     }
 
-    private func loadMetadataAndPresent(for url: URL, windowFrame: CGRect) {
-        let generation = nextGeneration()
-        let formatter = dateFormatter
+    private func loadMetadataAndPresent(for url: URL, generation: UInt64) {
         let previewOn = previewExtensionEnabled
         let markdownOn = markdownExtensionEnabled
         let markdownConflict = hasMarkdownConflict
 
         metadataQueue.async { [weak self] in
-            if QuickLookExtensionOwnership.isHandledByFinderRight(
+            guard let self, self.isCurrentGeneration(generation) else { return }
+            let owned = QuickLookExtensionOwnership.isHandledByFinderRight(
                 url: url,
                 previewExtensionEnabled: previewOn,
                 markdownExtensionEnabled: markdownOn,
                 hasMarkdownConflict: markdownConflict
-            ) {
-                DispatchQueue.main.async {
-                    guard let self, self.isCurrentGeneration(generation) else { return }
-                    self.currentDisplayText = ""
-                    self.panelController.hide()
-                }
-                return
-            }
-
-            let info = QuickLookMetadataReader.read(url: url) {
-                guard let self else { return true }
-                return !self.isCurrentGeneration(generation)
+            )
+            let info = owned ? nil : QuickLookMetadataReader.read(url: url) {
+                !self.isCurrentGeneration(generation)
             }
             DispatchQueue.main.async {
-                guard let self,
-                      self.isCurrentGeneration(generation),
-                      let activeFrame = self.currentWindowFrame ?? Optional(windowFrame) else { return }
-                guard let info else {
-                    self.currentDisplayText = ""
+                guard self.isCurrentGeneration(generation) else { return }
+                self.currentDisplayText = info.map {
+                    QuickLookInfoFormatter.format($0, dateFormatter: self.dateFormatter) { key in
+                        NSLocalizedString(key, comment: "Quick Look info bar")
+                    }
+                } ?? ""
+                if self.currentDisplayText.isEmpty {
                     self.panelController.hide()
-                    return
-                }
-                let text = QuickLookInfoFormatter.format(info, dateFormatter: formatter) { key in
-                    NSLocalizedString(key, comment: "Quick Look info bar")
-                }
-                guard !text.isEmpty else {
-                    self.currentDisplayText = ""
-                    self.panelController.hide()
-                    return
-                }
-                self.currentDisplayText = text
-                if self.isWindowFrameSettled {
-                    self.presentBar(text: text, axWindowFrame: activeFrame)
+                } else {
+                    self.repositionVisibleBar()
                 }
             }
         }
@@ -556,17 +518,14 @@ final class QuickLookInfoBarService: ObservableObject {
 
     private func repositionVisibleBar() {
         guard isWindowFrameSettled, let frame = currentWindowFrame, !currentDisplayText.isEmpty else { return }
-        presentBar(text: currentDisplayText, axWindowFrame: frame)
-    }
-
-    private func presentBar(text: String, axWindowFrame: CGRect) {
+        let text = currentDisplayText
         let screens = NSScreen.screens.map {
             QuickLookBarLayout.ScreenGeometry(frame: $0.frame, visibleFrame: $0.visibleFrame)
         }
-        let primaryHeight = NSScreen.screens.first?.frame.height ?? 900
+        let primaryHeight = screens.first?.frame.height ?? 900
         let contentSize = panelController.preferredSize(for: text)
         let targetFrame = QuickLookBarLayout.barFrame(
-            forWindowAXFrame: axWindowFrame,
+            forWindowAXFrame: frame,
             contentSize: contentSize,
             screens: screens,
             primaryScreenHeight: primaryHeight
@@ -589,7 +548,7 @@ final class QuickLookInfoBarService: ObservableObject {
                 }
             }
         }
-        let onScreenFrames = finderOnScreenWindowFrames(pid: pid)
+        lazy var onScreenFrames = finderOnScreenWindowFrames(pid: pid)
         for window in candidates where isQuickLookWindow(window) {
             guard let frame = windowAXFrame(window), frame.width >= 60, frame.height >= 60 else { continue }
             // 校验该单例面板当前确实在屏幕上可见（避免已 orderOut 的残留 AX 节点误触发）
@@ -647,15 +606,15 @@ final class QuickLookInfoBarService: ObservableObject {
     private func containsFinderRightPreviewStatus(in quickLookWindow: AXUIElement) -> Bool {
         var queue: [(AXUIElement, Int)] = [(quickLookWindow, 0)]
         var visited = 0
-        while !queue.isEmpty, visited < 35 {
-            let (node, depth) = queue.removeFirst()
+        while visited < queue.count, visited < 35 {
+            let (node, depth) = queue[visited]
             visited += 1
             if let identifier = node.copyAttribute(kAXIdentifierAttribute) as? String,
                identifier == QuickLookExtensionOwnership.statusBarAccessibilityIdentifier {
                 return true
             }
-            guard depth < 5 else { continue }
-            for child in node.children.prefix(10) {
+            guard depth < 5, queue.count < 35 else { continue }
+            for child in node.children.prefix(min(10, 35 - queue.count)) {
                 queue.append((child, depth + 1))
             }
         }
@@ -727,8 +686,8 @@ final class QuickLookInfoBarService: ObservableObject {
         let maxVisited = 90
         let maxDepth = 7
 
-        while !queue.isEmpty, visited < maxVisited {
-            let (node, depth) = queue.removeFirst()
+        while visited < queue.count, visited < maxVisited {
+            let (node, depth) = queue[visited]
             visited += 1
 
             let role = node.copyAttribute(kAXRoleAttribute) as? String ?? ""
@@ -745,8 +704,8 @@ final class QuickLookInfoBarService: ObservableObject {
                 }
             }
 
-            guard depth < maxDepth else { continue }
-            for child in node.children {
+            guard depth < maxDepth, queue.count < maxVisited else { continue }
+            for child in node.children.prefix(maxVisited - queue.count) {
                 queue.append((child, depth + 1))
             }
         }
@@ -789,10 +748,11 @@ final class QuickLookInfoBarService: ObservableObject {
     }
 
     private func extractDirectURL(from element: AXUIElement) -> URL? {
-        if let rawURL = element.copyAttribute(kAXURLAttribute) as? URL {
+        let attribute = element.copyAttribute(kAXURLAttribute)
+        if let rawURL = attribute as? URL {
             return normalizeFileURL(rawURL)
         }
-        if let rawString = element.copyAttribute(kAXURLAttribute) as? String,
+        if let rawString = attribute as? String,
            let parsed = URL(string: rawString) {
             return normalizeFileURL(parsed)
         }

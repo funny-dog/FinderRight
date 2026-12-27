@@ -314,7 +314,7 @@ enum PrintPreviewRenderer {
             return nil
         }
 
-        let natural = naturalPixelSize(from: source)
+        let natural = ImageTransformer.displayDimensions(from: source).map { CGSize(width: $0.width, height: $0.height) } ?? .zero
         let maxSide: Int
         if let override = maxPixelsOverride {
             maxSide = override
@@ -338,18 +338,5 @@ enum PrintPreviewRenderer {
             ? natural
             : CGSize(width: cgImage.width, height: cgImage.height)
         return (cgImage, resolvedNatural)
-    }
-
-    private static func naturalPixelSize(from source: CGImageSource) -> CGSize {
-        guard let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              var width = props[kCGImagePropertyPixelWidth] as? CGFloat,
-              var height = props[kCGImagePropertyPixelHeight] as? CGFloat,
-              width > 0, height > 0 else {
-            return .zero
-        }
-        if let orientation = props[kCGImagePropertyOrientation] as? Int, (5...8).contains(orientation) {
-            swap(&width, &height)
-        }
-        return CGSize(width: width, height: height)
     }
 }

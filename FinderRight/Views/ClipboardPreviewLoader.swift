@@ -115,22 +115,15 @@ enum ClipboardPreviewLoader {
         case .files(let urls):
             guard let url = urls.first, isImageFile(url),
                   let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
-                  CGImageSourceGetCount(source) >= 1,
-                  let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-                  var width = properties[kCGImagePropertyPixelWidth] as? Int,
-                  var height = properties[kCGImagePropertyPixelHeight] as? Int,
-                  width > 0, height > 0,
+                  let size = ImageTransformer.displayDimensions(from: source),
                   let image = makeCGThumbnail(from: source, maxPixels: maxDetailPixels) ?? NSImage(contentsOf: url) else {
                 return nil
-            }
-            if let orientation = properties[kCGImagePropertyOrientation] as? Int, (5...8).contains(orientation) {
-                swap(&width, &height)
             }
             let byteCount = Int64((try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
             return ClipboardImageDetail(
                 image: image,
-                pixelWidth: width,
-                pixelHeight: height,
+                pixelWidth: size.width,
+                pixelHeight: size.height,
                 byteCount: byteCount
             )
         }

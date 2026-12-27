@@ -70,6 +70,19 @@ public enum ImageTransformer {
     /// 转换操作的像素内存上限（宽 x 高），超出则拦截并提示先缩放；缩放操作走流式缩略图下采样不受此限制
     public static let maxConversionPixels = 40_000_000
 
+    /// 预览首帧的显示尺寸。EXIF 方向 5...8 会交换宽高，不需要解码位图。
+    public static func displayDimensions(from source: CGImageSource) -> (width: Int, height: Int)? {
+        guard CGImageSourceGetCount(source) > 0,
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              var width = props[kCGImagePropertyPixelWidth] as? Int,
+              var height = props[kCGImagePropertyPixelHeight] as? Int,
+              width > 0, height > 0 else { return nil }
+        if let orientation = props[kCGImagePropertyOrientation] as? Int, (5...8).contains(orientation) {
+            swap(&width, &height)
+        }
+        return (width, height)
+    }
+
     /// 解码前检查转换尺寸，避免像素乘法溢出或分配过大的完整位图。
     public static func validateConversionSize(width: Int, height: Int) throws {
         guard width > 0, height > 0 else { throw ImageTransformError.cannotReadImageSource }

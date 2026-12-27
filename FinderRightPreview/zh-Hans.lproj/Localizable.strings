@@ -19,7 +19,6 @@
 "The archive directory is too large to preview" = "压缩包目录过大，无法预览";
 "Folder and archive contents" = "文件夹与压缩包内容";
 "File contents" = "文件内容";
-"Read-only preview" = "只读预览";
 "Cell" = "单元";
 "Image and HTML outputs are not shown" = "不显示图片与 HTML 输出";
 "Empty notebook" = "空 Notebook";

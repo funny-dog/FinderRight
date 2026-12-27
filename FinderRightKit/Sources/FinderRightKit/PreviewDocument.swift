@@ -143,8 +143,9 @@ public enum PreviewDocument {
     }
 
     /// 限长读取并解码文本，纯文本与 CSV 共用；截断边界按 UTF-8/UTF-16 处理后再交给解码。
-    static func readTextPrefix(_ url: URL, fallbackEncoding: String.Encoding? = nil) throws -> (text: String, truncated: Bool) {
-        let limit = 1_048_576
+    static func readTextPrefix(
+        _ url: URL, limit: Int = 1_048_576, fallbackEncoding: String.Encoding? = nil
+    ) throws -> (text: String, truncated: Bool) {
         let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
         guard values.isRegularFile == true, values.isSymbolicLink != true else { throw PreviewDocumentError.invalid }
         let file = try FileHandle(forReadingFrom: url)

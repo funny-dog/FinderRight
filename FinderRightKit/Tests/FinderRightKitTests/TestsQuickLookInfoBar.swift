@@ -46,6 +46,31 @@ enum QuickLookInfoBarTests {
             try assertTrue(formatted.hasPrefix("→ target.txt"), "符号链接文案应以目标开头：\(formatted)")
         }
 
+        runTest("QuickLook 文本探测与文档预览使用相同的编码和截断规则") {
+            let dir = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let file = dir.appendingPathComponent("config.conf")
+            func usesPreview() -> Bool {
+                QuickLookExtensionOwnership.isHandledByFinderRight(
+                    url: file, previewExtensionEnabled: true, markdownExtensionEnabled: false
+                )
+            }
+            try Data().write(to: file)
+            try assertTrue(usesPreview())
+            try Data([0x61, 0x80]).write(to: file)
+            try assertTrue(!usesPreview(), "无效的尾字节不能当作采样截断")
+            try Data((String(repeating: "a", count: 4095) + "中文").utf8).write(to: file)
+            try assertTrue(usesPreview(), "取样边界落在汉字中间时仍应识别文本")
+
+            let utf16 = dir.appendingPathComponent("note.txt")
+            try "甲\r\n乙\r丙\n".write(to: utf16, atomically: true, encoding: .utf16)
+            try assertEqual(QuickLookMetadataReader.read(url: utf16)?.lineCount, 3)
+            try assertNil(PreviewDocumentSummary.from(.text("partial", truncated: true)))
+            try assertNil(PreviewDocumentSummary.from(.table(
+                PreviewDatabaseTable(name: "", columns: ["A"], rows: [["1"]], truncated: true)
+            )))
+        }
+
         runTest("QuickLook 文档统计与自有扩展避让判断") {
             try assertEqual(PreviewDocumentSummary.countLines(in: "a\nb\nc"), 3)
             try assertEqual(PreviewDocumentSummary.countLines(in: "a\nb\n"), 2)
@@ -162,6 +187,7 @@ enum QuickLookInfoBarTests {
 
             try assertEqual(QuickLookInfoFormatter.formatDuration(84), "01:24")
             try assertEqual(QuickLookInfoFormatter.formatDuration(3665), "1:01:05")
+            try assertNil(QuickLookInfoFormatter.formatDuration(.greatestFiniteMagnitude))
         }
 
         runTest("QuickLook 多选匹配：按窗口标题锁定当前项") {

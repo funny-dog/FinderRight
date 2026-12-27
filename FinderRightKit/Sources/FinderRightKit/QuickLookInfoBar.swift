@@ -53,40 +53,30 @@ public enum PreviewDocumentSummary: Equatable {
 
     public static func from(_ document: PreviewDocument) -> PreviewDocumentSummary? {
         switch document {
-        case .text(let source, _):
-            return .lines(countLines(in: source))
-        case .json(let raw, _, _):
-            return .lines(countLines(in: raw))
-        case .propertyList(let source, _, _):
-            return .lines(countLines(in: source))
+        // 限长截取的内容不能代表整个文件，避免将部分统计显示为总数。
+        case .text(let source, let truncated), .json(let source, _, let truncated),
+             .propertyList(let source, _, let truncated):
+            return truncated ? nil : .lines(countLines(in: source))
         case .markdown(let source, _):
             return .words(countWords(in: source))
         case .table(let table):
-            return .table(rows: table.rows.count, columns: table.columns.count)
-        case .database(let tables, _):
-            return .tables(tables.count)
-        case .notebook(let cells, _):
-            return .cells(cells.count)
+            return table.truncated ? nil : .table(rows: table.rows.count, columns: table.columns.count)
+        case .database(let tables, let truncated):
+            return truncated ? nil : .tables(tables.count)
+        case .notebook(let cells, let truncated):
+            return truncated ? nil : .cells(cells.count)
         }
     }
 
     public static func countLines(in text: String) -> Int {
-        countLines(in: text.utf8)
-    }
-
-    public static func countLines<C: Collection>(in bytes: C) -> Int where C.Element == UInt8 {
-        guard !bytes.isEmpty else { return 0 }
         var lines = 0
-        var lastWasNewline = false
-        for byte in bytes {
-            if byte == 0x0A {
-                lines += 1
-                lastWasNewline = true
-            } else {
-                lastWasNewline = false
-            }
+        var previous: UInt8?
+        for byte in text.utf8 {
+            if byte == 13 || (byte == 10 && previous != 13) { lines += 1 }
+            previous = byte
         }
-        return lastWasNewline ? lines : lines + 1
+        guard let previous, previous != 10, previous != 13 else { return lines }
+        return lines + 1
     }
 
     /// 格式化文档关键统计，供两个自有 Quick Look 预览扩展共用。
@@ -157,7 +147,7 @@ public enum QuickLookExtensionOwnership {
     ) -> Bool {
         let resolvedURL = (url as NSURL).filePathURL ?? url
         guard resolvedURL.isFileURL else { return false }
-        let keys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey, .isPackageKey, .fileSizeKey]
+        let keys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey, .isPackageKey]
         guard let values = try? resolvedURL.resourceValues(forKeys: keys) else { return false }
 
         // 符号链接与文件包（.app / .pages 等）均由系统预览接管
@@ -176,35 +166,11 @@ public enum QuickLookExtensionOwnership {
 
         guard previewExtensionEnabled else { return false }
 
-        if archiveExtensions.contains(ext) {
-            return true
+        if PreviewDocument.sniffsText(resolvedURL) {
+            // 与预览扩展共用解码和截断规则，悬浮条只探测文件头。
+            return (try? PreviewDocument.readTextPrefix(resolvedURL, limit: 4096)) != nil
         }
-        if PreviewDocument.supports(resolvedURL) {
-            if PreviewDocument.sniffsText(resolvedURL) {
-                return looksLikeSmallTextFile(resolvedURL, fileSize: values.fileSize)
-            }
-            return true
-        }
-        return false
-    }
-
-    private static func looksLikeSmallTextFile(_ url: URL, fileSize: Int?) -> Bool {
-        if let fileSize, fileSize > 50 * 1024 * 1024 { return false }
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
-        defer { try? handle.close() }
-        guard let sample = try? handle.read(upToCount: 4096) else { return false }
-        if sample.isEmpty { return true }
-        if sample.starts(with: [0xFF, 0xFE]) || sample.starts(with: [0xFE, 0xFF]) {
-            return true
-        }
-        guard !sample.contains(0) else { return false }
-        // 允许末尾截断多字节 UTF-8
-        for drop in 0...min(3, sample.count) {
-            if String(data: sample.dropLast(drop), encoding: .utf8) != nil {
-                return true
-            }
-        }
-        return false
+        return archiveExtensions.contains(ext) || PreviewDocument.supports(resolvedURL)
     }
 }
 
@@ -213,6 +179,7 @@ public enum QuickLookMetadataReader {
     private static let maxTextLineCountBytes: Int64 = 1_048_576
     private static let resourceKeys: Set<URLResourceKey> = [
         .isDirectoryKey,
+        .isRegularFileKey,
         .isPackageKey,
         .isSymbolicLinkKey,
         .fileSizeKey,
@@ -239,11 +206,12 @@ public enum QuickLookMetadataReader {
         var pageCount: Int?
         var lineCount: Int?
 
-        if !isDirectory && !isPackage && !isSymlink && !isCancelled() {
+        if values.isRegularFile == true && !isPackage && !isSymlink && !isCancelled() {
             let contentType = values.contentType ?? UTType(filenameExtension: resolvedURL.pathExtension)
             if let contentType {
                 if contentType.conforms(to: .image) {
-                    if let size = readImageDimensions(resolvedURL) {
+                    if let source = CGImageSourceCreateWithURL(resolvedURL as CFURL, nil),
+                       let size = ImageTransformer.displayDimensions(from: source) {
                         pixelWidth = size.width
                         pixelHeight = size.height
                     }
@@ -287,27 +255,8 @@ public enum QuickLookMetadataReader {
     }
 
     private static func readTextLineCount(_ url: URL) -> Int? {
-        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe),
-              !data.isEmpty,
-              data.count <= maxTextLineCountBytes,
-              !data.contains(0) else { return nil }
-        return PreviewDocumentSummary.countLines(in: data)
-    }
-
-    private static func readImageDimensions(_ url: URL) -> (width: Int, height: Int)? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let rawWidth = properties[kCGImagePropertyPixelWidth] as? Int,
-              let rawHeight = properties[kCGImagePropertyPixelHeight] as? Int,
-              rawWidth > 0, rawHeight > 0 else {
-            return nil
-        }
-        let orientation = (properties[kCGImagePropertyOrientation] as? Int) ?? 1
-        // EXIF 方向 5..8 包含 90°/270° 旋转，显示宽高互换
-        if (5...8).contains(orientation) {
-            return (rawHeight, rawWidth)
-        }
-        return (rawWidth, rawHeight)
+        guard let prefix = try? PreviewDocument.readTextPrefix(url), !prefix.truncated else { return nil }
+        return PreviewDocumentSummary.countLines(in: prefix.text)
     }
 
     private static func readPDFPageCount(_ url: URL) -> Int? {
@@ -384,14 +333,12 @@ public enum QuickLookMetadataReader {
 /// 格式化悬浮条展示文案。
 public enum QuickLookInfoFormatter {
     public static func formatDuration(_ seconds: TimeInterval) -> String? {
-        guard seconds.isFinite, seconds >= 0 else { return nil }
-        let total = Int(seconds.rounded())
-        guard total > 0 else { return nil }
+        guard let total = Int(exactly: seconds.rounded()), total > 0 else { return nil }
         let hours = total / 3600
         let minutes = (total % 3600) / 60
         let secs = total % 60
         if hours > 0 {
-            return String(format: "%d:%02d:%02d", hours, minutes, secs)
+            return String(format: "%ld:%02ld:%02ld", hours, minutes, secs)
         }
         return String(format: "%02d:%02d", minutes, secs)
     }
