@@ -1,9 +1,15 @@
 name: CI
+run-name: ${{ inputs.title || github.event.pull_request.title || 'CI' }}
 
 # 发版脚本推送 main 后主动触发，日常推送和发布标签均不重复运行。
 on:
   pull_request:
   workflow_dispatch:
+    inputs:
+      title:
+        description: 运行标题（可选，发版脚本自动传入提交标题）
+        required: false
+        type: string
 
 permissions:
   contents: read

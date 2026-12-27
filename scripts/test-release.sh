@@ -58,7 +58,7 @@ if tool == "gh":
         elif mode == "failed":
             print("122 completed failure")
     elif args[:2] == ["workflow", "run"]:
-        assert args[2:] == ["ci.yml", "--ref", "main"]
+        assert args[2:] == ["ci.yml", "--ref", "main", "-f", "title=chore: 发布 v1.12.4（构建号 48）"]
         (root / "dispatched").touch()
     elif args[:2] == ["run", "watch"]:
         assert args[2:] == ["123", "--exit-status"]
@@ -103,6 +103,8 @@ elif tool == "git":
         print("offline-sha")
     elif args[:2] == ["rev-parse", "--git-path"]:
         print("manifest")
+    elif args[:3] == ["log", "-1", "--format=%s"]:
+        print("chore: 发布 v1.12.4（构建号 48）")
     elif args[0] == "ls-remote":
         print(("other" if mode == "moved" else "offline-sha") + " refs/heads/main")
     elif args[0] == "show-ref":
@@ -194,7 +196,7 @@ echo UNREACHABLE
         assert (root / "published").exists() == (draft == "0")
     pipeline = "publish_full_pipeline 1.12.4 notes 1 offline-sha"
     calls = run("CI 失败不打标签", pipeline, 37)
-    assert [c[1] for c in calls] == ["rev-parse", "push", "run", "workflow", "run", "run"], calls
+    assert [c[1] for c in calls] == ["rev-parse", "push", "run", "log", "workflow", "run", "run"], calls
     assert calls[1][2:] == ["--no-follow-tags", "origin", "offline-sha:refs/heads/main"]
     for mode in ("fresh", "failed", "running", "passed"):
         calls = run("CI 去重与标签顺序 " + mode, pipeline, RELEASE_TEST_MODE=mode)

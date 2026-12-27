@@ -293,7 +293,7 @@ git_commit_version() {
 }
 
 wait_for_remote_ci() {
-  local target_sha="$1" run previous_id="" run_id status conclusion i
+  local target_sha="$1" run previous_id="" run_id status conclusion i title
   local query=(gh run list --workflow ci.yml --branch main --event workflow_dispatch
     --commit "$target_sha" --limit 1 --json databaseId,status,conclusion
     -q '.[0] | select(. != null) | [.databaseId, .status, .conclusion] | @tsv')
@@ -305,7 +305,8 @@ wait_for_remote_ci() {
   fi
   if [ -z "$run_id" ] || [ "$status" = completed ]; then
     previous_id="$run_id"
-    gh workflow run ci.yml --ref main
+    title="$(git log -1 --format=%s "$target_sha")"
+    gh workflow run ci.yml --ref main -f "title=$title"
     for i in {1..30}; do
       run="$("${query[@]}")"
       read -r run_id status conclusion <<< "$run"
