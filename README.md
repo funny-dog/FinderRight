@@ -170,10 +170,10 @@ killall Finder
 - 📁 **移动到 / 复制到** —— 一键将选中项送到常用目录，支持按最近使用排序，耗时传输实时展示字节进度、支持中途取消并清理半成品，已完成项可按批撤销。
 - 🛠 **开发者工具** —— 集成复制哈希、符号链接、项目相对路径、目录树、文件比较、本地 Git 状态和自定义命令，可单独开关与排序。
 - 🖼️ **图片快速转换 / 缩放** —— 选中图片时可批量转换格式（PNG / JPEG / HEIC）或按常用尺寸等比缩放，并支持撤销。
-- 🖨️ **右键打印** —— 选中文件且本机存在可用打印机时自动出现（默认快捷键 ⌘P），支持在「默认应用直接打印」与「打印设置弹窗（支持实时预览、方向、缩放、页边距、九宫格与拖拽定位、页码范围、纸张大小与类型、打印质量、色彩、份数与双面）」之间切换，也支持在快速搜索动作菜单中调用。纸张、质量、色彩和双面选项随打印机变化。无边距纸型需在「纸张大小」中单独选择。选「适应」可保留完整画面，无法读取打印机边距时默认四周预留约 6.4 毫米。
+- 🖨️ **右键打印** —— 选中文件且本机存在可用打印机时自动出现（默认快捷键 ⌘P），支持在「默认应用直接打印」与「打印设置弹窗（支持实时预览、方向、缩放、页边距、九宫格与拖拽定位、页码范围、纸张大小与类型、打印质量、色彩、份数与双面）」之间切换，也支持在快速搜索动作菜单中调用。自定义缩放时可按毫米输入宽度或高度。纸张、质量、色彩和双面选项随打印机变化。无边距纸型需在「纸张大小」中单独选择。选「适应」可保留完整画面，无法读取打印机边距时默认四周预留约 6.4 毫米。
 - ✏️ **批量重命名** —— 多选后按查找替换、前后缀、序号、日期或大小写批量改名，预览提供字符级增删差异高亮并可展开核对完整长文件名，确认后执行并支持撤销。
 - 📦 **压缩 / 解压** —— 快速打包含 UTF-8 文件名的 ZIP 压缩包，或直接解压常见归档文件（耗时解压支持进度查看与中途取消并自动清理临时目录）。
-- 👀 **扩展空格预览** —— 增强系统快速查看，按空格即可预览文件夹、压缩包、源码配置和渲染后的 Markdown。
+- 👀 **扩展空格预览** —— 按空格浏览文件夹、压缩包、源码、配置文件和 Markdown。文档底栏按类型显示行数、字数或表格行列数。授予辅助功能权限后，系统预览旁还可显示文件大小、修改时间、图片尺寸或视频时长。可在「设置 → 扩展功能 → 快速查看」关闭悬浮信息条。
 - 👁 **切换隐藏文件** —— 一键显示或隐藏隐藏文件，即时生效无需重启 Finder。
 - 🙈 **隐藏与取消隐藏选中项** —— 默认关闭，在「设置 → 右键菜单 → 文件操作」开启；隐藏仅设置标记（不加密、不限制访问，文件夹不递归子项，排除点号名、符号链接、卷根和多硬链接），可在「设置 → 扩展功能 → 访达增强 → 管理已隐藏文件」找回，或按 ⇧⌘. 显示后右键取消隐藏。
 - ↩️ **撤销** —— 按 ⌘Z 即可撤销上一次移动、剪切、新建或压缩等操作。
@@ -422,10 +422,10 @@ killall Finder
 - 📁 **Move To / Copy To** — Send selected items to favorite folders in one click with optional recent-first sorting, real-time byte progress, mid-transfer cancellation with automatic cleanup, and per-batch undo.
 - 🛠 **Developer Tools** — Copy hashes, create symlinks, copy relative paths or directory trees, compare files, manage local Git status, and run custom commands, each toggleable and reorderable.
 - 🖼️ **Image Convert / Scale** — Batch convert selected images (PNG / JPEG / HEIC) or resize them proportionally to preset dimensions, with undo support.
-- 🖨️ **Right-Click Print** — Shown automatically when files are selected and a local printer is available (default shortcut ⌘P). Choose between direct default-app printing or FinderRight’s print dialog (with live preview, orientation, scale, margins, 9-grid or drag positioning, page range, plus printer-aware paper size, paper type, print quality, color, and duplex options), also available from Quick Search actions. Select a borderless size under Paper Size if your printer offers it. Choose Fit to keep the whole image within the selected paper’s printable area. If printer margins are unavailable, the dialog reserves ¼ inch on each side.
+- 🖨️ **Right-Click Print** — Shown automatically when files are selected and a local printer is available (default shortcut ⌘P). Choose between direct default-app printing or FinderRight’s print dialog (with live preview, orientation, scale, margins, 9-grid or drag positioning, page range, plus printer-aware paper size, paper type, print quality, color, and duplex options), also available from Quick Search actions. Enter a width or height in millimeters with Custom scaling. Select a borderless size under Paper Size if your printer offers it. Choose Fit to keep the whole image within the selected paper’s printable area. If printer margins are unavailable, the dialog reserves ¼ inch on each side.
 - ✏️ **Batch Rename** — Rename multiple selected items by find & replace, prefix/suffix, numbering, date, or letter case, with character-level diff highlights in preview, expandable full names, and undo.
 - 📦 **Compress / Extract** — Create UTF-8 ZIP archives or extract common archive formats directly from the menu, with progress tracking and mid-extraction cancellation that cleans up staging files.
-- 👀 **Extended Quick Look Previews** — Enhance Space-bar Quick Look to inspect folders, archives, source/config files, and rendered Markdown.
+- 👀 **Extended Quick Look Previews** — Press Space to browse folders, archives, source files, configuration files and Markdown. Document footers show line counts, word counts or table dimensions. With Accessibility permission, a floating bar beside system previews shows file size, modification time, image dimensions or video duration. Turn it off in Settings → Extras → Quick Look.
 - 👁 **Toggle Hidden Files** — Show or hide hidden files instantly without restarting Finder.
 - 🙈 **Hide & Unhide Selected Items** — Off by default; enable in Settings → Context Menu → File Actions. Hiding only sets the hidden flag (no encryption or access restriction; folders do not recurse; skips dot-names, symlinks, volume roots, and hard-linked files). Restore from Settings → Extras → Finder Enhancements → Manage Hidden Files, or press ⇧⌘. in Finder to reveal and unhide.
 - ↩️ **Undo** — Press ⌘Z to undo your last move, cut, new file, or compression action.

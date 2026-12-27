@@ -46,6 +46,17 @@ public enum ChangelogCatalog {
 
     public static let entries: [ChangelogRelease] = [
         ChangelogRelease(
+            version: "1.15.4",
+            date: "2026-12-27",
+            items: [
+                ChangelogEntry(type: .feature, textKey: "访达空格预览新增悬浮信息条，可查看文件大小、修改时间、图片尺寸或视频时长，需辅助功能权限"),
+                ChangelogEntry(type: .improvement, textKey: "文档预览底栏新增行数、字数或表格行列数等统计"),
+                ChangelogEntry(type: .improvement, textKey: "右键打印支持按毫米设置尺寸，按打印机可打印区域排版，并提供纸张类型和打印质量选项"),
+                ChangelogEntry(type: .improvement, textKey: "快速搜索打开更快，首页在置顶项后优先显示最近两项，再按使用频率和时间排序"),
+                ChangelogEntry(type: .fix, textKey: "修复快速搜索刷新结果时打断拼音输入的问题")
+            ]
+        ),
+        ChangelogRelease(
             version: "1.15.3",
             date: "2026-12-24",
             items: [

@@ -2079,3 +2079,10 @@
 "%ld 页" = "%ld pages";
 "1 行" = "1 line";
 "%ld 行" = "%ld lines";
+
+/* v1.15.4 更新日志 */
+"访达空格预览新增悬浮信息条，可查看文件大小、修改时间、图片尺寸或视频时长，需辅助功能权限" = "Finder Quick Look now shows file size, modification time, image dimensions or video duration in a floating info bar. Requires Accessibility permission.";
+"文档预览底栏新增行数、字数或表格行列数等统计" = "Document previews now show line counts, word counts or table dimensions in the footer.";
+"右键打印支持按毫米设置尺寸，按打印机可打印区域排版，并提供纸张类型和打印质量选项" = "Set print dimensions in millimeters, fit content to the printable area, and choose paper type and quality when supported by the printer.";
+"快速搜索打开更快，首页在置顶项后优先显示最近两项，再按使用频率和时间排序" = "Quick Search opens faster and shows the two most recent items after pins, then ranks the rest by frequency and recency.";
+"修复快速搜索刷新结果时打断拼音输入的问题" = "Fixed an issue where refreshing Quick Search results interrupted Pinyin input.";
