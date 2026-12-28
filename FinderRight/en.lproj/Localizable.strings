@@ -2084,6 +2084,12 @@
 "1 行" = "1 line";
 "%ld 行" = "%ld lines";
 
+/* v1.15.6 更新日志 */
+"安装包体积缩减约 33%，下载安装更轻量" = "The installer is now about 33% smaller.";
+"修复外接磁盘重新挂载后右键菜单消失的问题" = "Fixed an issue where the context menu disappeared after remounting an external drive.";
+"进一步修复外接磁盘在访达侧边栏显示为 FinderRight 应用图标的问题" = "Fixed additional cases where external drives showed the FinderRight app icon in the Finder sidebar.";
+"修复磁盘占用详情因后台文件活动频繁提示「内容已变更」的问题" = "Fixed repeated “Changed, click to refresh” notices in Disk Usage details caused by background file activity.";
+
 /* v1.15.5 更新日志 */
 "选中文件或文件夹时，可右键在同级新建文件、打开快速搜索或切换隐藏文件显示" = "Right-click a selected file or folder to create a file alongside it, open Quick Search, or toggle hidden files.";
 "右键菜单可显示已设置的快捷键。以上两项默认关闭，可在「设置 → 右键菜单 → 场景预览」中开启" = "The context menu can show assigned keyboard shortcuts. Both options are off by default. Enable them in Settings → Context Menu → Preview.";

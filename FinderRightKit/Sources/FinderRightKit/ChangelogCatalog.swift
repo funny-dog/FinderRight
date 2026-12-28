@@ -46,6 +46,16 @@ public enum ChangelogCatalog {
 
     public static let entries: [ChangelogRelease] = [
         ChangelogRelease(
+            version: "1.15.6",
+            date: "2026-12-28",
+            items: [
+                ChangelogEntry(type: .improvement, textKey: "安装包体积缩减约 33%，下载安装更轻量"),
+                ChangelogEntry(type: .fix, textKey: "修复外接磁盘重新挂载后右键菜单消失的问题"),
+                ChangelogEntry(type: .fix, textKey: "进一步修复外接磁盘在访达侧边栏显示为 FinderRight 应用图标的问题"),
+                ChangelogEntry(type: .fix, textKey: "修复磁盘占用详情因后台文件活动频繁提示「内容已变更」的问题")
+            ]
+        ),
+        ChangelogRelease(
             version: "1.15.5",
             date: "2026-12-28",
             items: [
