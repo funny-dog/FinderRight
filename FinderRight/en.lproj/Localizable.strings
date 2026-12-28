@@ -2084,6 +2084,12 @@
 "1 行" = "1 line";
 "%ld 行" = "%ld lines";
 
+/* v1.15.5 更新日志 */
+"选中文件或文件夹时，可右键在同级新建文件、打开快速搜索或切换隐藏文件显示" = "Right-click a selected file or folder to create a file alongside it, open Quick Search, or toggle hidden files.";
+"右键菜单可显示已设置的快捷键。以上两项默认关闭，可在「设置 → 右键菜单 → 场景预览」中开启" = "The context menu can show assigned keyboard shortcuts. Both options are off by default. Enable them in Settings → Context Menu → Preview.";
+"再按一次快捷键即可关闭快速搜索或取消瞬时快照" = "Press the same shortcut again to close Quick Search or cancel an instant snapshot.";
+"修复外接磁盘在访达侧边栏显示为 FinderRight 应用图标的问题" = "Fixed an issue where external drives showed the FinderRight app icon in the Finder sidebar.";
+
 /* v1.15.4 更新日志 */
 "访达空格预览新增悬浮信息条，可查看文件大小、修改时间、图片尺寸或视频时长，需辅助功能权限" = "Finder Quick Look now shows file size, modification time, image dimensions or video duration in a floating info bar. Requires Accessibility permission.";
 "文档预览底栏新增行数、字数或表格行列数等统计" = "Document previews now show line counts, word counts or table dimensions in the footer.";

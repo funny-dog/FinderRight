@@ -46,6 +46,16 @@ public enum ChangelogCatalog {
 
     public static let entries: [ChangelogRelease] = [
         ChangelogRelease(
+            version: "1.15.5",
+            date: "2026-12-28",
+            items: [
+                ChangelogEntry(type: .feature, textKey: "选中文件或文件夹时，可右键在同级新建文件、打开快速搜索或切换隐藏文件显示"),
+                ChangelogEntry(type: .feature, textKey: "右键菜单可显示已设置的快捷键。以上两项默认关闭，可在「设置 → 右键菜单 → 场景预览」中开启"),
+                ChangelogEntry(type: .improvement, textKey: "再按一次快捷键即可关闭快速搜索或取消瞬时快照"),
+                ChangelogEntry(type: .fix, textKey: "修复外接磁盘在访达侧边栏显示为 FinderRight 应用图标的问题")
+            ]
+        ),
+        ChangelogRelease(
             version: "1.15.4",
             date: "2026-12-27",
             items: [
