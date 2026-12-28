@@ -96,6 +96,7 @@ final class ScreenshotService: ObservableObject {
             case .system:
                 self.triggerSystemScreenshot()
             case .snapshot:
+                if !fromMenu, SnapshotCaptureController.shared.cancelIfActive() { return }
                 guard SnapshotCaptureController.hasScreenCaptureAccess() else {
                     self.hasScreenCaptureAccess = false
                     SnapshotCaptureController.requestScreenCaptureAccess()

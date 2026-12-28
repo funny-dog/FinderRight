@@ -166,7 +166,7 @@ killall Finder
 - 📋 **复制路径 / 文件名 / 文件内容** —— 支持多种路径格式与可选扩展名，也能直接复制文件内容。
 - 🔗 **复制适应性链接** —— 为选中的本地文件或文件夹创建适应性链接（默认快捷键 ⌃H），粘贴到 Obsidian、Apple 备忘录等笔记应用即可点击打开，文件移动或重命名后仍保持有效。
 - 💾 **查看磁盘占用** —— 在右键菜单顶部实时显示文件或文件夹大小，点击可查看子项占用排行，大目录扫描时逐批即时展示已统计项与扫描中目录，并支持逐级进入子目录查看。
-- 🔍 **快速搜索** —— 默认按 ⇧⌘G 替代系统「前往文件夹」，支持本机文件名实时搜索、分层排序（置顶 > 应用 > 可见文件 > 隐藏内容）、同层常用优先（置顶除外）、中文拼音与首字母检索、应用中文名与缩写直搜并回车启动、⌘D 或右键置顶、路径直达与 Tab 补全。首页先列出置顶项目，再保留最近使用的两项，剩余位置按使用频率和时间补足 8 项，下方显示常用目录。右键可置顶或从最近使用中移除。
+- 🔍 **快速搜索** —— 默认按 ⇧⌘G 替代系统「前往文件夹」。再按一次关闭，已固定的窗口在后台时会先回到前台。支持本机文件名实时搜索、分层排序（置顶 > 应用 > 可见文件 > 隐藏内容）、同层常用优先（置顶除外）、中文拼音与首字母检索、应用中文名与缩写直搜并回车启动、⌘D 或右键置顶、路径直达与 Tab 补全。首页先列出置顶项目，再保留最近使用的两项，剩余位置按使用频率和时间补足 8 项，下方显示常用目录。右键可置顶或从最近使用中移除。
 - 📁 **移动到 / 复制到** —— 一键将选中项送到常用目录，支持按最近使用排序，耗时传输实时展示字节进度、支持中途取消并清理半成品，已完成项可按批撤销。
 - 🛠 **开发者工具** —— 集成复制哈希、符号链接、项目相对路径、目录树、文件比较、本地 Git 状态和自定义命令，可单独开关与排序。
 - 🖼️ **图片快速转换 / 缩放** —— 选中图片时可批量转换格式（PNG / JPEG / HEIC）或按常用尺寸等比缩放，并支持撤销。
@@ -178,7 +178,7 @@ killall Finder
 - 🙈 **隐藏与取消隐藏选中项** —— 默认关闭，在「设置 → 右键菜单 → 文件操作」开启；隐藏仅设置标记（不加密、不限制访问，文件夹不递归子项，排除点号名、符号链接、卷根和多硬链接），可在「设置 → 扩展功能 → 访达增强 → 管理已隐藏文件」找回，或按 ⇧⌘. 显示后右键取消隐藏。
 - ↩️ **撤销** —— 按 ⌘Z 即可撤销上一次移动、剪切、新建或压缩等操作。
 - 📋 **轻量剪贴板** —— 在本地记录近期复制的文本、图片与文件（最多 100 条），支持快捷键唤起、键盘上下选择、单条删除、分栏预览、展开后搜索过滤和拖放使用。
-- 📸 **快速截图** —— 支持在系统原生截图面板与 FinderRight 瞬时快照之间切换，框选后支持颜色画笔标注、撤销与滚动长截图（需在设置中开启，并授予辅助功能权限，点按或长按工具条/键盘 ↑↓ 步进上下滚动，按 ESC 取消或回车复制），可直接或双击选区复制、或保存到常用目录。
+- 📸 **快速截图** —— 支持在系统原生截图面板与 FinderRight 瞬时快照之间切换。使用瞬时快照时，再按一次截图快捷键即可取消。框选后支持颜色画笔标注、撤销与滚动长截图（需在设置中开启，并授予辅助功能权限，点按或长按工具条/键盘 ↑↓ 步进上下滚动，按 ESC 取消或回车复制），可直接或双击选区复制、或保存到常用目录。
 - 🕘 **操作历史** —— 按日期记录每次操作的结果与失败原因，支持搜索、筛选和在访达中定位。
 - ☁️ **云盘里也能用** —— 在 iCloud、Google Drive 等云盘目录中通过右键「服务」菜单使用各项操作。
 - 🪟 **简洁模式** —— 点击设置窗口右上角即可收拢为可拖动的紧凑小窗并记住状态，随时还原完整视图。
@@ -418,7 +418,7 @@ killall Finder
 - 📋 **Copy Path / File Name / File Content** — Copy paths in multiple formats, file names with or without extensions, or file contents directly.
 - 🔗 **Copy Adaptive Link** — Create resilient local file or folder links (default shortcut ⌃H) for Obsidian, Apple Notes, and other note apps that stay valid even after moving or renaming.
 - 💾 **Disk Usage** — View file or folder sizes right at the top of Finder’s right-click menu, with a drill-down breakdown that streams scanned items incrementally for large folders while showing pending subfolders.
-- 🔍 **Quick Search** — Replace Go to Folder (⇧⌘G by default) to search local files with tiered ranking (pinned > apps > visible files > hidden contents), a boost for recently and frequently opened or revealed items within each unpinned tier, Chinese pinyin and initials matching, localized app names and acronyms with Return-to-launch, ⌘D or right-click pinning, and path completion. Quick Search shows pinned items first, then up to two recent items. Frequency and recency fill any remaining slots up to eight, followed by favorite folders. Right-click to pin or remove them from Recents.
+- 🔍 **Quick Search** — Replace Go to Folder (⇧⌘G by default) to search local files with tiered ranking (pinned > apps > visible files > hidden contents), a boost for recently and frequently opened or revealed items within each unpinned tier, Chinese pinyin and initials matching, localized app names and acronyms with Return-to-launch, ⌘D or right-click pinning, and path completion. Press the shortcut again to close Quick Search. If the window is pinned and in the background, the first press brings it forward. Quick Search shows pinned items first, then up to two recent items. Frequency and recency fill any remaining slots up to eight, followed by favorite folders. Right-click to pin or remove them from Recents.
 - 📁 **Move To / Copy To** — Send selected items to favorite folders in one click with optional recent-first sorting, real-time byte progress, mid-transfer cancellation with automatic cleanup, and per-batch undo.
 - 🛠 **Developer Tools** — Copy hashes, create symlinks, copy relative paths or directory trees, compare files, manage local Git status, and run custom commands, each toggleable and reorderable.
 - 🖼️ **Image Convert / Scale** — Batch convert selected images (PNG / JPEG / HEIC) or resize them proportionally to preset dimensions, with undo support.
@@ -430,7 +430,7 @@ killall Finder
 - 🙈 **Hide & Unhide Selected Items** — Off by default; enable in Settings → Context Menu → File Actions. Hiding only sets the hidden flag (no encryption or access restriction; folders do not recurse; skips dot-names, symlinks, volume roots, and hard-linked files). Restore from Settings → Extras → Finder Enhancements → Manage Hidden Files, or press ⇧⌘. in Finder to reveal and unhide.
 - ↩️ **Undo** — Press ⌘Z to undo your last move, cut, new file, or compression action.
 - 📋 **Lightweight Clipboard** — Keep a local history of recently copied text, images, and files (up to 100 items), ready for quick preview, search in the expanded view, keyboard navigation, per-item deletion, clicking, or drag-and-drop.
-- 📸 **Quick Screenshot** — Switch between the macOS Screenshot panel and FinderRight instant snapshots, annotate with the color brush and undo or capture scrolling long screenshots (off by default, enable in Settings; requires Accessibility permission; click or hold the ↑↓ buttons or arrow keys to step up/down, press Esc to cancel or Return to copy), then copy (or double-click the selection) or save directly to favorite folders.
+- 📸 **Quick Screenshot** — Switch between the macOS Screenshot panel and FinderRight instant snapshots, annotate with the color brush and undo or capture scrolling long screenshots (off by default, enable in Settings; requires Accessibility permission; click or hold the ↑↓ buttons or arrow keys to step up/down, press Esc to cancel or Return to copy), then copy (or double-click the selection) or save directly to favorite folders. Press the shortcut again to cancel a FinderRight snapshot.
 - 🕘 **Operation History** — Review past action results and errors by date, with search, filtering, and Finder reveal.
 - ☁️ **Works in Cloud Folders** — Access FinderRight actions inside iCloud Drive, Google Drive, and other cloud folders via right-click → Services.
 - 🪟 **Compact Mode** — Collapse Settings into a small draggable window that remembers your choice.

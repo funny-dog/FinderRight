@@ -32,6 +32,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         UserDefaults.standard.object(forKey: "showMenuBarIcon") as? Bool ?? true
     }
 
+    func toggleQuickSearchFromShortcut() {
+        if let quickSearchController, quickSearchController.shouldCloseFromShortcut {
+            quickSearchController.close(restoreFocus: true)
+        } else {
+            // 固定窗口在后台时也走正常呼出流程，重新读取访达选区。
+            quickSearchContextCoordinator.invokeFromShortcut()
+        }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         // 撤销记录只存内存：清掉上次崩溃或强退残留的状态文件，免得扩展显示无效的撤销菜单项
         UndoCenter.shared.clear()
@@ -69,9 +78,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 先补上默认快捷键（每行只补一次、只填空位，不覆盖用户设置），
         // 再把设置里的快捷键同步成系统服务快捷键（覆盖升级前的旧状态），register 内会刷新服务缓存
         FinderShortcutInterceptor.applyDefaultShortcutsIfNeeded()
-        GlobalDirectoryShortcut.shared.start { [weak self] in
-            self?.quickSearchContextCoordinator.invokeFromShortcut()
-        }
+        let toggleQuickSearch: () -> Void = { [weak self] in self?.toggleQuickSearchFromShortcut() }
+        GlobalDirectoryShortcut.shared.start(showPrompt: toggleQuickSearch)
         FileSearchIndexService.shared.start()
         QuickSearchHomeCache.shared.prewarm()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
@@ -87,9 +95,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.quickSearchContextCoordinator.deliverService(urls: urls, callerBundleId: caller)
         }
         // 授权「辅助功能」后快捷键由按键拦截处理，访达在前台时生效
-        FinderShortcutInterceptor.shared.start { [weak self] in
-            self?.quickSearchContextCoordinator.invokeFromShortcut()
-        }
+        FinderShortcutInterceptor.shared.start(showDirectoryPrompt: toggleQuickSearch)
 
         // 自动注册并启用自身包含的 FinderSync 扩展
         registerFinderSyncPlugin()

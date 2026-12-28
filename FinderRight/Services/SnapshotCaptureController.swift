@@ -15,7 +15,7 @@ final class SnapshotCaptureController {
     private var overlayWindow: SnapshotOverlayWindow?
     private var scrollSession: ScrollCaptureSession?
     private var previousApplication: NSRunningApplication?
-    private var isCapturing = false
+    private var pendingCaptureID: UUID?
     private var isReturningToStatic = false
 
     private init() {}
@@ -39,29 +39,37 @@ final class SnapshotCaptureController {
         NSWorkspace.shared.open(PrivacySettingsURL.accessibility)
     }
 
-    func beginCapture() {
-        DispatchQueue.main.async { [weak self] in
-            guard let self,
-                  !self.isCapturing,
-                  !self.isReturningToStatic,
-                  self.overlayWindow == nil,
-                  self.scrollSession == nil else { return }
-            guard let screen = Self.targetScreen() else { return }
-            let frontmost = NSWorkspace.shared.frontmostApplication
-            let currentPID = ProcessInfo.processInfo.processIdentifier
-            self.previousApplication = (frontmost?.processIdentifier != currentPID) ? frontmost : nil
-            self.isCapturing = true
-            Self.captureScreenImage(for: screen) { [weak self] image in
-                guard let self else { return }
-                self.isCapturing = false
-                guard let image else {
-                    self.previousApplication = nil
-                    NSSound.beep()
-                    ClipboardToast.showCopied(message: NSLocalizedString("无法抓取当前屏幕", comment: "notification"), isWarning: true)
-                    return
-                }
-                self.presentOverlay(on: screen, image: image)
+    private var isActive: Bool {
+        pendingCaptureID != nil || overlayWindow != nil || scrollSession != nil
+    }
+
+    func cancelIfActive() -> Bool {
+        guard isActive else { return false }
+        dismiss()
+        return true
+    }
+
+    // ScreenshotService 在主线程接收快捷键，立即登记本次抓图，避免连按时重复启动。
+    func beginCapture(using capture: (NSScreen, @escaping (CGImage?) -> Void) -> Void = {
+        SnapshotCaptureController.captureScreenImage(for: $0, completion: $1)
+    }) {
+        guard !isActive, let screen = Self.targetScreen() else { return }
+        let frontmost = NSWorkspace.shared.frontmostApplication
+        let currentPID = ProcessInfo.processInfo.processIdentifier
+        previousApplication = (frontmost?.processIdentifier != currentPID) ? frontmost : nil
+        let id = UUID()
+        pendingCaptureID = id
+        capture(screen) { [weak self] image in
+            // 取消后可能已开始下一次抓图，旧回调不能重开浮层或清掉新请求。
+            guard let self, self.pendingCaptureID == id else { return }
+            self.pendingCaptureID = nil
+            guard let image else {
+                self.previousApplication = nil
+                NSSound.beep()
+                ClipboardToast.showCopied(message: NSLocalizedString("无法抓取当前屏幕", comment: "notification"), isWarning: true)
+                return
             }
+            self.presentOverlay(on: screen, image: image)
         }
     }
 
@@ -119,15 +127,15 @@ final class SnapshotCaptureController {
     }
 
     private func clearOverlaySession() -> NSRunningApplication? {
-        isCapturing = false
+        pendingCaptureID = nil
         isReturningToStatic = false
         let previousApp = previousApplication
         previousApplication = nil
         if let window = overlayWindow {
             overlayWindow = nil
             window.tearDown()
+            Self.resetOverlayCursorAndDisableBackgroundUpdates()
         }
-        Self.resetOverlayCursorAndDisableBackgroundUpdates()
         return previousApp
     }
 
@@ -145,8 +153,8 @@ final class SnapshotCaptureController {
     func dismiss() {
         let performDismiss = {
             if let session = self.scrollSession {
-                self.scrollSession = nil
                 session.cancel()
+                return // onSessionEnded 负责清理静态浮层
             }
             let hadOverlay = self.overlayWindow != nil
             let previousApp = self.clearOverlaySession()
@@ -235,15 +243,7 @@ final class SnapshotCaptureController {
             excludingWindowIDs: excludedWindowIDs,
             excludeOwnApp: excludeOwnApp
         ) { [weak self, weak window] freshImage in
-            guard let self else { return }
-            guard self.isReturningToStatic, let window, self.overlayWindow === window else {
-                self.isReturningToStatic = false
-                if self.scrollSession === session {
-                    self.scrollSession = nil
-                }
-                session.stopAndReturnToStatic()
-                return
-            }
+            guard let self, self.isReturningToStatic, let window, self.overlayWindow === window else { return }
 
             self.isReturningToStatic = false
             if self.scrollSession === session {

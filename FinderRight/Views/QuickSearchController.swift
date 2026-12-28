@@ -67,11 +67,19 @@ final class QuickSearchPanel: NSPanel {
         onCommandCopy?()
     }
 
+    fileprivate func handleQuickSearchShortcut(_ event: NSEvent) -> Bool {
+        guard FinderShortcutInterceptor.shared.matchesQuickSearchShortcut(event) else { return false }
+        if !event.isARepeat { onCloseWindow?() }
+        return true
+    }
+
     private func handleShortcutEvent(_ event: NSEvent, allowPlainSpace: Bool) -> Bool {
         let textView = firstResponder as? NSTextView
         let hasMarked = textView?.hasMarkedText() == true
         // 中文输入法拼写选词时，所有快捷键与空格都交给输入法
         guard !hasMarked else { return false }
+
+        if handleQuickSearchShortcut(event) { return true }
 
         let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
         let lowerChar = event.charactersIgnoringModifiers?.lowercased()
@@ -866,6 +874,10 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
         viewModel.isPinned
     }
 
+    var shouldCloseFromShortcut: Bool {
+        !isPinned || panel.isKeyWindow || isFocusInOwnedPreviewPanel()
+    }
+
     func togglePin() {
         viewModel.isPinned.toggle()
     }
@@ -1303,6 +1315,7 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
         guard isOwningPreviewPanel,
               (panel?.currentController as AnyObject?) === self.panel,
               let event, event.type == .keyDown else { return false }
+        if self.panel.handleQuickSearchShortcut(event) { return true }
         let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
         let lowerChar = event.charactersIgnoringModifiers?.lowercased()
 

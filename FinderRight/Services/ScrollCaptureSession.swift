@@ -195,6 +195,7 @@ final class ScrollCaptureSession: NSObject, SCStreamOutput, SCStreamDelegate, @u
     }
 
     func cancel() {
+        guard !isTornDown else { return }
         stopStreamAndTearDown(restoreApp: true)
     }
 
@@ -985,6 +986,7 @@ final class ScrollCaptureSession: NSObject, SCStreamOutput, SCStreamDelegate, @u
                             self?.pixelPool.clear()
                         }
                         DispatchQueue.main.async {
+                            guard !self.isTornDown else { return }
                             self.tearDownWindows(restoreApp: restoreAppOnTeardown)
                             self.onSessionEnded()
                             completion(finalImage)

@@ -182,6 +182,13 @@ final class FinderShortcutInterceptor {
         }
     }
 
+    /// 搜索面板接收键盘事件时，复用访达快捷键。全局热键已注册时不在 chords 中。
+    func matchesQuickSearchShortcut(_ event: NSEvent) -> Bool {
+        let pressed = FinderKeyTakeover.KeyChord(keyCode: Int(event.keyCode),
+                                                modifiers: Int(event.modifierFlags.rawValue))
+        return locked { chords[FinderKeyTakeover.goToDirectoryActionId] == pressed }
+    }
+
     /// 拦截能执行的动作：剪切、粘贴、切换隐藏文件，以及有对应系统服务的动作
     private static func canHandle(_ actionId: String) -> Bool {
         FinderKeyTakeover.handlesAction(actionId)

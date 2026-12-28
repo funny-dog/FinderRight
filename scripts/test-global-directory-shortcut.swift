@@ -28,6 +28,8 @@ struct GlobalDirectoryShortcutTests {
         precondition(!ServiceShortcutSync.defaultShowsServicesMenu, "在服务中显示 FinderRight 应默认关闭")
         let application = DialogTestApplication.shared as! DialogTestApplication
         application.setActivationPolicy(.prohibited)
+        testShortcutToggle()
+        if CommandLine.arguments.contains("--shortcut-toggle") { return }
         testQuickSearchComposition()
         if CommandLine.arguments.contains("--quick-search-ime") { return }
         let delegate = AppDelegate()
@@ -470,6 +472,57 @@ struct GlobalDirectoryShortcutTests {
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
         precondition(!dismissed.panelForTesting.isVisible, "提前关闭后不能被延时回调重新打开")
         print("✓ 快速搜索首页：冷启动、快照首帧、慢卷、输入与选中项、清空和关闭检查通过")
+    }
+
+    private static func testShortcutToggle() {
+        let delegate = AppDelegate()
+        let queue = DispatchQueue(label: "test.quickSearch.toggle")
+        var presentations = 0
+        var finderFront = true
+        delegate.quickSearchContextCoordinator = QuickSearchContextCoordinator(
+            workQueue: queue,
+            isFinderFrontmost: { finderFront },
+            isAccessibilityTrusted: { true },
+            pressFinderGoToDirectoryService: { true },
+            readFinderFrontDirectory: { nil },
+            onPresent: { _, _ in presentations += 1 },
+            onUpdateContext: { _, _ in }
+        )
+        delegate.toggleQuickSearchFromShortcut()
+        queue.sync {}
+        delegate.toggleQuickSearchFromShortcut()
+        delegate.quickSearchContextCoordinator.deliverService(urls: [], callerBundleId: "com.apple.finder")
+        queue.sync {}
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
+        precondition(presentations == 0, "连按取消后，迟到的访达回调不能重开搜索")
+
+        finderFront = false
+        delegate.toggleQuickSearchFromShortcut()
+        waitUntil(timeout: 1) { presentations == 1 }
+        let search = QuickSearchController(initialPath: "/", onClose: { [weak delegate] in
+            delegate?.quickSearchController = nil
+        })
+        delegate.quickSearchController = search
+        search.togglePin()
+        delegate.toggleQuickSearchFromShortcut()
+        waitUntil(timeout: 1) { presentations == 2 }
+        precondition(delegate.quickSearchController === search, "固定搜索窗在后台时应先唤回")
+        search.togglePin()
+        delegate.toggleQuickSearchFromShortcut()
+        precondition(delegate.quickSearchController == nil, "再次按快捷键应关闭搜索")
+
+        let snapshot = SnapshotCaptureController.shared
+        var captures: [(CGImage?) -> Void] = []
+        precondition(!snapshot.cancelIfActive())
+        snapshot.beginCapture { _, reply in captures.append(reply) }
+        precondition(snapshot.cancelIfActive(), "抓图尚未返回时应允许取消")
+        snapshot.beginCapture { _, reply in captures.append(reply) }
+        precondition(captures.count == 2)
+        captures[0](nil)
+        precondition(snapshot.cancelIfActive(), "旧抓图回调不能清除新请求")
+        captures[1](nil)
+        precondition(!snapshot.cancelIfActive(), "取消后应回到空闲状态")
+        print("✓ 同键开关：搜索取消与固定窗唤回、快照取消与迟到回调")
     }
 
     private static func waitUntil(timeout: TimeInterval, condition: () -> Bool) {

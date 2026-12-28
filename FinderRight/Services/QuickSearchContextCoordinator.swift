@@ -7,6 +7,7 @@ import FinderRightKit
 final class QuickSearchContextCoordinator {
 
     private let coordinator: QuickSearchLaunchCoordinator
+    private var pendingShortcutRound: UInt64?
     private let workQueue: DispatchQueue
     private let serviceTimeout: TimeInterval
     private let now: () -> Date
@@ -67,9 +68,17 @@ final class QuickSearchContextCoordinator {
     /// 访达在前台且已有 AX 权限时，若无未结清的旧在途服务，则在浮窗抢焦前尝试点访达「服务」菜单获取完整选区；
     /// 若已有旧在途服务、服务不可用、按下失败或限时内无回调，则安全回退到访达最前窗口的 AXDocument 或无目标。
     func invokeFromShortcut() {
+        // 连按时选区可能还在读取。使旧轮次失效，同时吸收已发出的迟到服务回调。
+        if pendingShortcutRound == coordinator.currentRound {
+            pendingShortcutRound = nil
+            _ = coordinator.beginLaunch(wantsService: false, now: now())
+            return
+        }
         let finderFront = isFinderFrontmost()
         let axTrusted = isAccessibilityTrusted()
-        switch coordinator.beginLaunch(wantsService: finderFront && axTrusted, now: now()) {
+        let launch = coordinator.beginLaunch(wantsService: finderFront && axTrusted, now: now())
+        pendingShortcutRound = launch.round
+        switch launch {
         case .waitForService(let round):
             workQueue.async { [weak self] in
                 guard let self else { return }
@@ -202,6 +211,7 @@ final class QuickSearchContextCoordinator {
     private func dispatchPresent(round: UInt64, context: QuickSearchActionContext) {
         DispatchQueue.main.async { [weak self] in
             guard let self, self.coordinator.currentRound == round else { return }
+            self.pendingShortcutRound = nil
             self.onPresent(round, context)
         }
     }
