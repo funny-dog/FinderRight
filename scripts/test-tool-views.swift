@@ -12,13 +12,16 @@ struct FSEventChange {
 
 final class SubtreeWatcher {
     static var latest: SubtreeWatcher?
+    let fileEvents: Bool
     private let queue: DispatchQueue
     private let onChanges: ([FSEventChange]) -> Void
     private(set) var watchedDirectories: Set<String> = []
     private(set) var stopCount = 0
 
-    init(queue: DispatchQueue, latency: CFTimeInterval = 0.5, onChanges: @escaping ([FSEventChange]) -> Void) {
+    init(queue: DispatchQueue, latency: CFTimeInterval = 0.5, fileEvents: Bool = false,
+         onChanges: @escaping ([FSEventChange]) -> Void) {
         self.queue = queue
+        self.fileEvents = fileEvents
         self.onChanges = onChanges
         Self.latest = self
     }
@@ -33,10 +36,8 @@ final class SubtreeWatcher {
     }
 
     func simulateChange(path: String) {
-        let change = FSEventChange(path: path, includesDescendants: true, requiresFullReset: false)
-        queue.async { [weak self] in
-            self?.onChanges([change])
-        }
+        let change = FSEventChange(path: path, includesDescendants: false, requiresFullReset: false)
+        queue.sync { onChanges([change]) }
     }
 }
 
@@ -184,13 +185,23 @@ struct ToolViewChecks {
         precondition(!model.canGoBack && model.targetURL == dir, "返回上一级后应回到根目录")
         precondition(model.breakdown?.items.count == 2, "回到根目录应恢复 2 个子项")
 
-        SubtreeWatcher.latest?.simulateChange(path: dir.path)
+        guard let oldWatcher = SubtreeWatcher.latest, oldWatcher.fileEvents else {
+            preconditionFailure("磁盘详情必须监听到文件名，避免隐藏文件写入被合并为父目录变化")
+        }
+        oldWatcher.simulateChange(path: dir.appendingPathComponent("big.bin").path)
         waitUntil(timeout: 2) { model.hasExternalChanges }
         precondition(model.hasExternalChanges, "外部变更回调应标脏状态")
 
         model.refresh()
         waitUntil(timeout: 5) { !model.isLoading }
         precondition(!model.hasExternalChanges, "刷新后应清除外部变更标记")
+        oldWatcher.simulateChange(path: dir.appendingPathComponent("big.bin").path)
+        SubtreeWatcher.latest?.simulateChange(path: sub.appendingPathComponent(".DS_Store").path)
+        SubtreeWatcher.latest?.simulateChange(path: dir.appendingPathComponent(".temporary").path)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        precondition(!model.hasExternalChanges, "刷新后旧监听回调、访达及隐藏文件写入不应重新提示")
+        SubtreeWatcher.latest?.simulateChange(path: sub.appendingPathComponent("small.bin").path)
+        waitUntil(timeout: 2) { model.hasExternalChanges }
 
         // 噪声路径过滤：浏览主目录时忽略 ~/Library 与子路径隐藏目录；主动进入这些目录时照常响应
         let fakeHome = root.appendingPathComponent("fake-home", isDirectory: true)
@@ -233,6 +244,25 @@ struct ToolViewChecks {
             watching: fakeHidden,
             homePath: fakeHome.path
         ), "主动进入隐藏目录时仍应忽略其更深层的隐藏子项")
+
+        // 后台连接反复创建 SQLite 辅助文件，不应在浏览项目上级目录时持续要求刷新。
+        let database = sub.appendingPathComponent("notes.sqlite3")
+        let shm = sub.appendingPathComponent("notes.sqlite3-shm")
+        let wal = sub.appendingPathComponent("notes.sqlite3-wal")
+        try Data().write(to: database)
+        try Data(repeating: 1, count: 32 * 1024).write(to: shm)
+        try Data().write(to: wal)
+        let background = [change(shm.path), change(wal.path)]
+        precondition(!DiskUsageModel.hasRelevantExternalChange(background, watching: dir))
+        precondition(DiskUsageModel.hasRelevantExternalChange(background, watching: sub))
+        precondition(DiskUsageModel.hasRelevantExternalChange(background + [change(database.path)], watching: dir))
+        try Data(repeating: 1, count: 4096).write(to: wal)
+        precondition(DiskUsageModel.hasRelevantExternalChange([change(wal.path)], watching: dir))
+        try FileManager.default.removeItem(at: wal)
+        precondition(!DiskUsageModel.hasRelevantExternalChange([change(wal.path)], watching: dir))
+        precondition(DiskUsageModel.hasRelevantExternalChange(
+            [change(sub.appendingPathComponent("unrelated.db-wal").path)], watching: dir
+        ))
 
         let pb = NSPasteboard.withUniqueName()
         defer { pb.releaseGlobally() }
@@ -309,9 +339,8 @@ struct ToolViewChecks {
         precondition(streamModel.breakdown == nil, "未完成前不应产出终态 breakdown")
         precondition(FinderRightService.recordedBreakdowns == 0, "中间态绝不能写入缓存")
 
-        // 扫描进行中触发外部变更事件：不得标脏，扫完后不应立刻亮黄标
-        SubtreeWatcher.latest?.simulateChange(path: streamDir.path)
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        // 仅扫描成功后启动监听，扫描期间不应收到当前目录事件。
+        precondition(SubtreeWatcher.latest?.watchedDirectories.isEmpty != false, "扫描期间不应监听目录")
         precondition(!streamModel.hasExternalChanges, "扫描期间不应提前标脏")
 
         releaseSlow.signal()

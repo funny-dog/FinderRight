@@ -66,17 +66,17 @@ final class DiskUsageModel: ObservableObject {
         navigate(to: previous)
     }
 
-    private func ensureWatcher() {
-        guard watcher == nil else { return }
-        watcher = SubtreeWatcher(queue: watcherQueue, latency: 0.5) { [weak self] changes in
+    private func watchChanges(at url: URL, revision: Int) {
+        // 每轮扫描独立接收事件，刷新或切换目录前排队的回调不能标记新结果。
+        watcher = SubtreeWatcher(queue: watcherQueue, fileEvents: true) { [weak self] changes in
+            guard Self.hasRelevantExternalChange(changes, watching: url) else { return }
             DispatchQueue.main.async {
-                guard let self, let targetURL = self.targetURL, !self.isLoading else { return }
-                guard Self.hasRelevantExternalChange(changes, watching: targetURL) else { return }
-                if !self.hasExternalChanges {
-                    self.hasExternalChanges = true
-                }
+                guard let self, self.scanRevision == revision, !self.hasExternalChanges else { return }
+                self.hasExternalChanges = true
+                self.watcher?.stop()
             }
         }
+        watcher?.watch([DiskUsage.canonicalPath(for: url)])
     }
 
     /// 过滤后台常驻写入噪声：浏览主目录（或其上级）时忽略 `~/Library` 与子路径隐藏目录（`.*`），
@@ -130,10 +130,26 @@ final class DiskUsageModel: ObservableObject {
                 if relative.split(separator: "/").contains(where: { $0.hasPrefix(".") }) {
                     continue
                 }
+                // 上层目录只展示子目录合计。直接查看数据库所在目录时仍提示辅助文件的增删。
+                if relative.contains("/"), isSQLiteBackgroundWrite(eventPath) { continue }
             }
             return true
         }
         return false
+    }
+
+    /// SQLite 后台连接可能反复创建并移除空 WAL 和初始的 32 KiB 共享内存文件。
+    /// 仅在同名数据库存在时忽略这类事件，保留主库写入、非空 WAL 和共享内存增长提示。
+    private static func isSQLiteBackgroundWrite(_ path: String) -> Bool {
+        guard path.hasSuffix("-shm") || path.hasSuffix("-wal") else { return false }
+        let database = String(path.dropLast(4))
+        guard ["sqlite", "sqlite3", "db", "db3"].contains((database as NSString).pathExtension.lowercased()),
+              case .regularFile = DiskUsage.probe(atPath: database) else { return false }
+        switch DiskUsage.probe(atPath: path) {
+        case .regularFile(let bytes): return path.hasSuffix("-shm") ? bytes <= 32 * 1024 : bytes == 0
+        case .directory: return false
+        case nil: return true // 短命辅助文件可能在收到事件前就已消失。
+        }
     }
 
     private func navigate(to url: URL) {
@@ -144,7 +160,6 @@ final class DiskUsageModel: ObservableObject {
         volumeInfo = nil
         volumeUsageRatio = nil
         hasExternalChanges = false
-        ensureWatcher()
         refresh()
     }
 
@@ -206,8 +221,7 @@ final class DiskUsageModel: ObservableObject {
                 self.resetPartialState()
                 if let breakdown {
                     self.breakdown = breakdown
-                    self.ensureWatcher()
-                    self.watcher?.watch([DiskUsage.canonicalPath(for: url)])
+                    self.watchChanges(at: url, revision: revision)
                 } else {
                     self.error = NSLocalizedString("无法统计该目录的磁盘占用，请检查读取权限", comment: "")
                 }

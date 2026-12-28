@@ -1,5 +1,6 @@
 import Foundation
 import CoreServices
+import FinderRightKit
 
 /// 监视一组文件夹的直接子项增删改名（FSEvents，文件夹粒度），有变化时在指定队列上回调。
 ///
@@ -83,7 +84,7 @@ final class DirectoryWatcher {
     }
 }
 
-/// FSEvents 子树变更事件（目录粒度）。
+/// FSEvents 子树变更事件。
 struct FSEventChange {
     /// 发生变化的规范路径（去除结尾斜杠）
     let path: String
@@ -93,7 +94,7 @@ struct FSEventChange {
     let requiresFullReset: Bool
 }
 
-/// 递归监视一组目录树的文件系统事件（FSEvents，目录粒度）。
+/// 递归监视一组目录树的文件系统事件。缓存按目录失效，详情窗可按文件监听内容变化。
 ///
 /// 与只关注直接子项的 `DirectoryWatcher` 不同，这里接收整个子树的变化并回传路径与标志，
 /// 供磁盘占用缓存被动失效与详情弹窗变更提示复用。
@@ -106,6 +107,8 @@ final class SubtreeWatcher {
 
     private let queue: DispatchQueue
     private let latency: CFTimeInterval
+    private let fileEvents: Bool
+    private var watchStartedAt = Date.distantPast
     private let onChanges: ([FSEventChange]) -> Void
     private let lock = NSLock()
     private var stream: FSEventStreamRef?
@@ -114,10 +117,12 @@ final class SubtreeWatcher {
     init(
         queue: DispatchQueue,
         latency: CFTimeInterval = 0.5,
+        fileEvents: Bool = false,
         onChanges: @escaping ([FSEventChange]) -> Void
     ) {
         self.queue = queue
         self.latency = latency
+        self.fileEvents = fileEvents
         self.onChanges = onChanges
     }
 
@@ -184,7 +189,8 @@ final class SubtreeWatcher {
             let eventFlags = Array(UnsafeBufferPointer(start: flags, count: count))
             watcher.handle(paths: eventPaths, flags: eventFlags)
         }
-        let flags = FSEventStreamCreateFlags(kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagWatchRoot)
+        var flags = FSEventStreamCreateFlags(kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagWatchRoot)
+        if fileEvents { flags |= FSEventStreamCreateFlags(kFSEventStreamCreateFlagFileEvents) }
         guard let created = FSEventStreamCreate(
             nil,
             callback,
@@ -202,6 +208,7 @@ final class SubtreeWatcher {
         stream = created
         lock.unlock()
         FSEventStreamSetDispatchQueue(created, queue)
+        watchStartedAt = Date()
         FSEventStreamStart(created)
     }
 
@@ -240,6 +247,9 @@ final class SubtreeWatcher {
             if flag & ignoreMask != 0, flag & ~ignoreMask == 0 { continue }
             let fullReset = (flag & fullResetMask) != 0
             let includesDescendants = (flag & subtreeMask) != 0
+            if fileEvents && !fullReset && !includesDescendants {
+                guard isContentChange(path: rawPath, flags: flag) else { continue }
+            }
             let normalized = DirectoryWatcher.canonical(rawPath)
             changes.append(FSEventChange(
                 path: normalized,
@@ -252,5 +262,28 @@ final class SubtreeWatcher {
         queue.async { [weak self] in
             self?.onChanges(changes)
         }
+    }
+
+    private func isContentChange(path: String, flags: FSEventStreamEventFlags) -> Bool {
+        let structural = FSEventStreamEventFlags(kFSEventStreamEventFlagItemRemoved
+            | kFSEventStreamEventFlagItemRenamed | kFSEventStreamEventFlagItemCloned)
+        if flags & structural != 0 { return true }
+        let created = flags & FSEventStreamEventFlags(kFSEventStreamEventFlagItemCreated) != 0
+        // 子项有自己的事件，不因父目录的连带修改提示刷新。
+        if flags & FSEventStreamEventFlags(kFSEventStreamEventFlagItemIsDir) != 0 { return created }
+        guard created || flags & FSEventStreamEventFlags(kFSEventStreamEventFlagItemModified) != 0 else {
+            return false
+        }
+
+        // 权限、标签等事件可能带着监听前的创建或写入标志。只对这种混合事件核对时间，
+        // 无法确认时保留提示，避免漏掉真实写入。
+        let metadata = FSEventStreamEventFlags(kFSEventStreamEventFlagItemChangeOwner
+            | kFSEventStreamEventFlagItemFinderInfoMod | kFSEventStreamEventFlagItemXattrMod
+            | kFSEventStreamEventFlagItemInodeMetaMod)
+        guard flags & metadata != 0,
+              let values = try? URL(fileURLWithPath: path, isDirectory: false)
+                .resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey]),
+              let birth = values.creationDate, let modified = values.contentModificationDate else { return true }
+        return birth >= watchStartedAt || modified >= watchStartedAt
     }
 }
