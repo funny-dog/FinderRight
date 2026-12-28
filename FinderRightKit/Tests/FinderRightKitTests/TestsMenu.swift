@@ -100,6 +100,83 @@ enum MenuTests {
             try assertEqual(MenuPreviewScene.text.nodes(enabled: [], order: order, hasPrinter: true), [])
         }
 
+        runTest("菜单设置：空白处菜单默认关闭，保存后不改动单项开关和排序") {
+            let dir = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let url = dir.appendingPathComponent("settings.plist")
+            let config = SharedConfig(fileURL: url)
+            config.setActionEnabled(MenuFeatureCatalog.goToDirectory, enabled: false)
+            config.menuOrder = [MenuFeatureCatalog.toggleHidden, MenuFeatureCatalog.newFile]
+            let reader = SharedConfig(fileURL: url)
+            try assertTrue(!reader.showBackgroundActionsOnSelection)
+            config.showBackgroundActionsOnSelection = true
+            reader.reload()
+            try assertTrue(reader.showBackgroundActionsOnSelection)
+            try assertTrue(!reader.isActionEnabled(MenuFeatureCatalog.goToDirectory))
+            try assertEqual(reader.menuOrder, config.menuOrder)
+            config.showBackgroundActionsOnSelection = false
+            reader.reload()
+            try assertTrue(!reader.showBackgroundActionsOnSelection)
+        }
+
+        runTest("菜单设置：选中时仅补充已开启的空白处操作，预览保留排序和原有动作") {
+            typealias C = MenuFeatureCatalog
+            let order = [C.toggleHidden, C.copyPath, C.newFile, C.goToDirectory]
+            for scene in MenuPreviewScene.allCases {
+                let before = scene.nodes(enabled: Set(order), order: order, hasPrinter: false)
+                let after = scene.nodes(enabled: Set(order), order: order, hasPrinter: false,
+                                        showBackgroundActionsOnSelection: true)
+                if scene == .empty {
+                    try assertEqual(before, after)
+                    try assertEqual(after.map(\.id), [C.toggleHidden, C.newFile, C.goToDirectory])
+                } else {
+                    try assertEqual(before.map(\.id), [C.copyPath])
+                    try assertEqual(after.map(\.id), order)
+                }
+                guard let item = after.first(where: { $0.id == C.newFile }),
+                      case .submenu(let children) = item.kind else { throw TestFailure(message: "缺少新建文件菜单") }
+                try assertEqual(children.map(\.id), ["newFile.txt", "newFile.clipboard"])
+                let title = item.localizedTitle { $0 }
+                try assertEqual(title, scene == .folder ? "在「下载」中新建文件" : "新建文件")
+            }
+            let disabled = MenuPreviewScene.folder.nodes(enabled: [C.newFile, C.copyPath], order: order,
+                                                         hasPrinter: false, showBackgroundActionsOnSelection: true)
+            try assertEqual(disabled.map(\.id), [C.copyPath, C.newFile])
+        }
+
+        runTest("菜单设置：右键文件夹、文件和同级多选均在所在目录新建，侧边栏和空白处取目标本身") {
+            let parent = URL(fileURLWithPath: "/Users/me/下载", isDirectory: true)
+            let folder = parent.appendingPathComponent("工作资料", isDirectory: true)
+            let file = parent.appendingPathComponent("报告.pdf", isDirectory: false)
+            let items = MenuTargetLocation.items
+            for selected in [[folder], [file], [folder, file]] {
+                try assertEqual(items.newFileDirectory(target: parent, selection: selected)?.path, parent.path)
+                try assertEqual(items.newFileDirectory(target: selected[0], selection: selected)?.path, parent.path)
+            }
+            try assertEqual(MenuTargetLocation.sidebar.newFileDirectory(target: folder, selection: [file]), folder)
+            try assertEqual(MenuTargetLocation.container.newFileDirectory(target: parent, selection: [folder]), parent)
+            try assertEqual(items.newFileDirectory(target: nil, selection: [folder]), nil)
+            try assertEqual(items.newFileDirectory(target: folder, selection: [file]), nil)
+            let nested = folder.appendingPathComponent("另一个.txt", isDirectory: false)
+            try assertEqual(items.newFileDirectory(target: parent, selection: [file, nested]), nil)
+        }
+
+        runTest("菜单设置：目录不明确时隐藏新建，长目录名只截断标题") {
+            typealias C = MenuFeatureCatalog
+            var input = MenuBuildInput(location: .items, selection: .singleFolder,
+                                       enabledFeatureIds: [C.newFile, C.goToDirectory, C.toggleHidden],
+                                       showBackgroundActionsOnSelection: true)
+            let ids = MenuTreeBuilder.buildMenuTree(input: input).map(\.id)
+            try assertEqual(Set(ids), [C.goToDirectory, C.toggleHidden])
+            let name = "项目 100% " + String(repeating: "资料", count: 15) + "终稿"
+            input.newFileDirectoryName = name
+            guard let item = MenuTreeBuilder.buildMenuTree(input: input).first(where: { $0.id == C.newFile })
+            else { throw TestFailure(message: "缺少新建文件") }
+            let title = item.localizedTitle { _ in "New File in “%@”" }
+            try assertTrue(title.hasPrefix("New File in “项目 100%") && title.contains("…") && title.hasSuffix("终稿”"))
+            try assertEqual(item.toolTip, name)
+        }
+
         // MARK: - 复制路径格式
 
         runTest("PathFormatter 各格式输出") {
@@ -1094,6 +1171,76 @@ enum MenuTests {
             } else {
                 throw TestFailure(message: "功能列表中未找到 copyFileName 或 copyFileContent")
             }
+        }
+
+        runTest("右键菜单快捷键：默认关闭，独立保存，不影响已有绑定") {
+            let dir = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let url = dir.appendingPathComponent("settings.plist")
+            let config = SharedConfig(fileURL: url)
+            try assertTrue(!config.showMenuShortcuts)
+            config.shortcuts = FinderKeyTakeover.defaultShortcuts
+            let reader = SharedConfig(fileURL: url)
+            try assertTrue(!reader.showMenuShortcuts)
+            config.showMenuShortcuts = true
+            reader.reload()
+            try assertTrue(reader.showMenuShortcuts)
+            config.showMenuShortcuts = false
+            reader.reload()
+            try assertTrue(!reader.showMenuShortcuts)
+            try assertEqual(reader.shortcuts, FinderKeyTakeover.defaultShortcuts)
+        }
+
+        runTest("右键菜单快捷键：按实际动作显示，改键和清除后同步") {
+            let nodes = MenuPreviewScene.text.nodes(enabled: [MenuFeatureCatalog.copyPath], order: [], hasPrinter: false)
+            guard let node = nodes.first else { throw TestFailure(message: "缺少复制路径菜单") }
+            var shortcuts = FinderKeyTakeover.defaultShortcuts
+            let id = FinderKeyTakeover.copyPathActionId
+            try assertEqual(node.shortcut(in: shortcuts)?.displayString, "⌥⌘C")
+            shortcuts[id] = ActionShortcut(key: "\u{F700}", modifiers: Int(NSEvent.ModifierFlags.control.rawValue))
+            try assertEqual(node.shortcut(in: shortcuts)?.displayString, "⌃↑")
+            shortcuts[id] = nil
+            try assertNil(node.shortcut(in: shortcuts))
+
+            let empty = MenuPreviewScene.empty.nodes(enabled: [MenuFeatureCatalog.newFile], order: [], hasPrinter: false)
+            guard let parent = empty.first, case let .submenu(children) = parent.kind, let child = children.first else {
+                throw TestFailure(message: "缺少新建文件子菜单")
+            }
+            shortcuts["shortcut.newFile"] = ActionShortcut(key: "\u{F704}", modifiers: 0)
+            try assertEqual(parent.shortcut(in: shortcuts)?.displayString, "F1")
+            try assertNil(child.shortcut(in: shortcuts))
+        }
+
+        runTest("右键菜单快捷键：不同标题和按键宽度共用右边界，无绑定时保留原文") {
+            let keys = FinderKeyTakeover.defaultShortcuts
+            let rows: [(title: String, shortcut: ActionShortcut?)] = [
+                ("剪切", keys[FinderKeyTakeover.cutActionId]),
+                ("复制路径", keys[FinderKeyTakeover.copyPathActionId]),
+                ("Open in Terminal", ActionShortcut(key: "\u{F704}", modifiers: 0)),
+                ("复制文件内容", nil)
+            ]
+            let titles = MenuShortcutLayout.titles(for: rows)
+            let font = NSFont.menuFont(ofSize: 0)
+            let widths = titles.prefix(3).map { ($0 as NSString).size(withAttributes: [.font: font]).width }
+            try assertTrue(titles[0].hasPrefix("剪切") && titles[0].hasSuffix("⌘X"))
+            try assertTrue(titles[1].hasSuffix("⌥⌘C") && titles[2].hasSuffix("F1"))
+            try assertTrue(widths.max()! - widths.min()! < 1, "末端偏差应小于 1 pt，实际宽度 \(widths)")
+            try assertEqual(titles[3], rows[3].title)
+        }
+
+        runTest("右键菜单快捷键：利用原有宽度，短菜单只增加按键和必要间距") {
+            let cut = ("剪切", FinderKeyTakeover.defaultShortcuts[FinderKeyTakeover.cutActionId])
+            let longTitle = "复制项目相对路径"
+            let font = NSFont.menuFont(ofSize: 0)
+            func width(_ text: String) -> CGFloat {
+                (text as NSString).size(withAttributes: [.font: font]).width
+            }
+            let titles = MenuShortcutLayout.titles(for: [cut, (longTitle, nil)])
+            try assertEqual(titles[1], longTitle)
+            let slack = width(longTitle) - width(titles[0])
+            try assertTrue(slack >= 0 && slack < 1, "原有宽度足够时，快捷键应对齐且不撑宽菜单")
+            let short = MenuShortcutLayout.titles(for: [cut])[0]
+            try assertTrue(width(short) <= width("剪切⌘X") + font.pointSize * 0.55, "短菜单不应预留固定列宽")
         }
 
         runTest("打开路径全局快捷键：升级默认关闭、独立持久化且不改已有组合") {

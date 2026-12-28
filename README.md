@@ -160,7 +160,7 @@ killall Finder
 <details>
 <summary>完整功能说明</summary>
 
-- 📄 **新建文件** —— 一键创建常用文本、空白 Office 文档、自定义模板，或直接从剪贴板新建文本与图片。
+- 📄 **新建文件** —— 一键创建常用文本、空白 Office 文档、自定义模板，或直接从剪贴板新建文本与图片。找不到空白处时，可在「设置 → 右键菜单」开启「选中项目时也显示部分空白处菜单」（默认关闭），右键选中项即可在同级新建、快速搜索或切换隐藏文件显示。
 - ✂️ **剪切 / 粘贴** —— 补齐 Finder 缺失的 ⌘X / ⌘V 剪切功能，粘贴时才移动文件，并支持查看和移除待剪切项。
 - 💻 **打开终端 / 编辑器** —— 在当前目录快速打开自定义终端或代码编辑器。
 - 📋 **复制路径 / 文件名 / 文件内容** —— 支持多种路径格式与可选扩展名，也能直接复制文件内容。
@@ -174,7 +174,7 @@ killall Finder
 - ✏️ **批量重命名** —— 多选后按查找替换、前后缀、序号、日期或大小写批量改名，预览提供字符级增删差异高亮并可展开核对完整长文件名，确认后执行并支持撤销。
 - 📦 **压缩 / 解压** —— 快速打包含 UTF-8 文件名的 ZIP 压缩包，或直接解压常见归档文件（耗时解压支持进度查看与中途取消并自动清理临时目录）。
 - 👀 **扩展空格预览** —— 按空格浏览文件夹、压缩包、源码、配置文件和 Markdown。文档底栏按类型显示行数、字数或表格行列数。授予辅助功能权限后，系统预览旁还可显示文件大小、修改时间、图片尺寸或视频时长。可在「设置 → 扩展功能 → 快速查看」关闭悬浮信息条。
-- 👁 **切换隐藏文件** —— 一键显示或隐藏隐藏文件，即时生效无需重启 Finder。
+- 👁 **切换隐藏文件显示** —— 一键显示或隐藏隐藏文件，即时生效无需重启 Finder。
 - 🙈 **隐藏与取消隐藏选中项** —— 默认关闭，在「设置 → 右键菜单 → 文件操作」开启；隐藏仅设置标记（不加密、不限制访问，文件夹不递归子项，排除点号名、符号链接、卷根和多硬链接），可在「设置 → 扩展功能 → 访达增强 → 管理已隐藏文件」找回，或按 ⇧⌘. 显示后右键取消隐藏。
 - ↩️ **撤销** —— 按 ⌘Z 即可撤销上一次移动、剪切、新建或压缩等操作。
 - 📋 **轻量剪贴板** —— 在本地记录近期复制的文本、图片与文件（最多 100 条），支持快捷键唤起、键盘上下选择、单条删除、分栏预览、展开后搜索过滤和拖放使用。
@@ -182,7 +182,7 @@ killall Finder
 - 🕘 **操作历史** —— 按日期记录每次操作的结果与失败原因，支持搜索、筛选和在访达中定位。
 - ☁️ **云盘里也能用** —— 在 iCloud、Google Drive 等云盘目录中通过右键「服务」菜单使用各项操作。
 - 🪟 **简洁模式** —— 点击设置窗口右上角即可收拢为可拖动的紧凑小窗并记住状态，随时还原完整视图。
-- 🧩 **右键菜单管理** —— 按分组搜索菜单项、拖动排序、预览不同场景。在「打开方式」中设置终端和编辑器。搜索索引、剪贴板、截图和快速查看在「设置 → 扩展功能」中管理。
+- 🧩 **右键菜单管理** —— 按分组搜索菜单项、拖动排序、预览不同场景。可在「设置 → 右键菜单」中开启快捷键显示，默认关闭。在「打开方式」中设置终端和编辑器。搜索索引、剪贴板、截图和快速查看在「设置 → 扩展功能」中管理。
 - ⌨️ **自定义快捷键**，🌗 **中英双语**，🔄 **应用内自动更新**
 
 </details>
@@ -412,7 +412,7 @@ killall Finder
 <details>
 <summary>Full feature details</summary>
 
-- 📄 **New File** — Create common text files, blank Office documents, custom templates, or new text and image files straight from the clipboard.
+- 📄 **New File** — Create common text files, blank Office documents, custom templates, or new text and image files straight from the clipboard. In Settings → Context Menu, enable “Show Some Background Actions When Items Are Selected” (off by default) to create files alongside selected items, open Quick Search or toggle hidden files.
 - ✂️ **Cut / Paste** — Bring ⌘X / ⌘V cut-and-paste to Finder, moving files only on paste with a queue viewer to inspect or remove items.
 - 💻 **Open in Terminal / Editor** — Open the current location directly in your preferred terminal or code editor.
 - 📋 **Copy Path / File Name / File Content** — Copy paths in multiple formats, file names with or without extensions, or file contents directly.
@@ -434,7 +434,7 @@ killall Finder
 - 🕘 **Operation History** — Review past action results and errors by date, with search, filtering, and Finder reveal.
 - ☁️ **Works in Cloud Folders** — Access FinderRight actions inside iCloud Drive, Google Drive, and other cloud folders via right-click → Services.
 - 🪟 **Compact Mode** — Collapse Settings into a small draggable window that remembers your choice.
-- 🧩 **Context menu settings** — Search grouped items, drag to reorder and preview different selections. Configure terminals and editors under Open With. Manage indexing, clipboard, screenshots and Quick Look in Settings → Extras.
+- 🧩 **Context menu settings** — Search grouped items, drag to reorder and preview different selections. To show shortcuts next to menu items, turn on the option in Settings → Context Menu (off by default). Configure terminals and editors under Open With. Manage indexing, clipboard, screenshots and Quick Look in Settings → Extras.
 - ⌨️ **Custom shortcuts**, 🌗 **English & Chinese**, 🔄 **in-app auto-update**
 
 </details>

@@ -83,7 +83,35 @@ extension SharedConfig {
         enabledActions = current
     }
 
-    // MARK: - Menu Icon Style
+    // MARK: - Menu Appearance
+
+    public var showBackgroundActionsOnSelection: Bool {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return store[Keys.showBackgroundActionsOnSelection] as? Bool ?? false
+        }
+        set {
+            lock.lock()
+            defer { lock.unlock() }
+            store[Keys.showBackgroundActionsOnSelection] = newValue
+            save()
+        }
+    }
+
+    public var showMenuShortcuts: Bool {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return store[Keys.showMenuShortcuts] as? Bool ?? false
+        }
+        set {
+            lock.lock()
+            defer { lock.unlock() }
+            store[Keys.showMenuShortcuts] = newValue
+            save()
+        }
+    }
 
     /// 右键菜单图标风格（默认彩色线条）
     public var menuIconStyle: MenuIconStyle {

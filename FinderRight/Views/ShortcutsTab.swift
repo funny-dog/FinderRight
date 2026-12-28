@@ -456,7 +456,7 @@ struct ShortcutCell: View {
                         Text("按下快捷键…")
                             .foregroundColor(FRTheme.accentText)
                     } else if let s = shortcut {
-                        Text(displayString(s))
+                        Text(s.displayString)
                             .fontWeight(.semibold)
                             .foregroundColor(FRTheme.text)
                     } else {
@@ -495,17 +495,6 @@ struct ShortcutCell: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
         .frame(minHeight: 42)
-    }
-
-    private func displayString(_ s: ActionShortcut) -> String {
-        let flags = NSEvent.ModifierFlags(rawValue: UInt(s.modifiers))
-        var r = ""
-        if flags.contains(.control) { r += "⌃" }
-        if flags.contains(.option)  { r += "⌥" }
-        if flags.contains(.shift)   { r += "⇧" }
-        if flags.contains(.command) { r += "⌘" }
-        r += FinderKeyTakeover.displayKeyName(for: s.key)
-        return r
     }
 }
 

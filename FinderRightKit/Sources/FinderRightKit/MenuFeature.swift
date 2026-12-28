@@ -234,7 +234,7 @@ public enum MenuFeatureCatalog {
                     serviceDeclaration: ServiceMenuDeclaration(message: "compressZip", menuItemTitle: "FinderRight: Compress to ZIP")),
         MenuFeature(id: decompress,   nameKey: "解压到当前目录", descriptionKey: "解压到当前目录，支持加密 ZIP",         systemImage: "shippingbox.and.arrow.backward", tint: .brown,
                     serviceDeclaration: ServiceMenuDeclaration(message: "decompress", menuItemTitle: "FinderRight: Extract Here")),
-        MenuFeature(id: toggleHidden, nameKey: "切换隐藏文件",   descriptionKey: "显示或隐藏隐藏文件",       systemImage: "eye", tint: .pink,
+        MenuFeature(id: toggleHidden, nameKey: "切换隐藏文件显示", descriptionKey: "显示或隐藏隐藏文件",       systemImage: "eye", tint: .pink,
                     serviceDeclaration: nil),
         MenuFeature(id: copyFileHash, nameKey: "复制哈希",       descriptionKey: "计算并复制文件哈希值", systemImage: "number", tint: .teal,
                     serviceDeclaration: ServiceMenuDeclaration(message: "copyFileHash", menuItemTitle: "FinderRight: Copy SHA-256")),

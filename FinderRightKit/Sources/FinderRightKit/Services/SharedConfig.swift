@@ -50,6 +50,8 @@ public final class SharedConfig {
         static let developerMenuOrder = "developerMenuOrder"
         static let developerCommands = "developerCommands"
         static let menuIconStyle = "menuIconStyle"
+        static let showMenuShortcuts = "showMenuShortcuts"
+        static let showBackgroundActionsOnSelection = "showBackgroundActionsOnSelection"
         static let preferredTerminal = "preferredTerminal"
         static let selectedTerminals = "selectedTerminals"
         static let terminalOrder = "terminalOrder"
@@ -483,5 +485,15 @@ public struct ActionShortcut: Codable, Equatable {
     public init(key: String, modifiers: Int) {
         self.key = key
         self.modifiers = modifiers
+    }
+
+    public var displayString: String {
+        let flags = ModifierBits(modifiers)
+        var result = ""
+        if flags.control { result += "⌃" }
+        if flags.option { result += "⌥" }
+        if flags.shift { result += "⇧" }
+        if flags.command { result += "⌘" }
+        return result + FinderKeyTakeover.displayKeyName(for: key)
     }
 }

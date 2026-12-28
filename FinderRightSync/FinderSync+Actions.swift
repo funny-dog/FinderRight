@@ -7,7 +7,7 @@ extension FinderSync {
     // MARK: - Actions
 
     @objc func newFileFromClipboard(_ sender: NSMenuItem) {
-        guard let directory = currentContext().directory else { return }
+        guard let directory = newFileDirectory else { return }
         IPCClient.shared.callAsync(action: "createFileFromClipboard", payload: ["directory": .string(directory.path)]) { r in
             logToFile("newFileFromClipboard ipc result: success=\(r.success)")
             if !r.success {
@@ -17,7 +17,7 @@ extension FinderSync {
     }
 
     @objc func newFile(_ sender: NSMenuItem) {
-        guard let dir = currentContext().directory else {
+        guard let dir = newFileDirectory else {
             logToFile("newFile: no directory"); return
         }
         let index = sender.tag
@@ -82,7 +82,7 @@ extension FinderSync {
     }
 
     @objc func showDiskUsageDetail(_ sender: NSMenuItem) {
-        let (directory, selected) = currentContext()
+        let (directory, selected, _) = currentContext()
         let location: MenuTargetLocation = selected.isEmpty ? .container : .items
         guard let url = DiskUsage.target(location: location, selected: selected, directory: directory) else { return }
         IPCClient.shared.callAsync(action: "showDiskUsageDetail", payload: ["path": .string(url.path)]) { response in

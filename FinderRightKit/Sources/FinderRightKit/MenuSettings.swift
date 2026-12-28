@@ -58,7 +58,8 @@ public enum MenuPreviewScene: String, CaseIterable {
     case multiple = "两个 ZIP 文件"
     case empty = "文件夹空白处"
 
-    public func nodes(enabled: Set<String>, order: [String], hasPrinter: Bool) -> [MenuDataNode] {
+    public func nodes(enabled: Set<String>, order: [String], hasPrinter: Bool,
+                      showBackgroundActionsOnSelection: Bool = false) -> [MenuDataNode] {
         let selection: SelectionKind
         switch self {
         case .text: selection = .singleFile(isTextEligible: true, isArchive: false)
@@ -73,6 +74,8 @@ public enum MenuPreviewScene: String, CaseIterable {
             enabledFeatureIds: enabled.intersection(MenuFeatureCatalog.regular.map(\.id)),
             menuOrder: order,
             newFileTemplates: [MenuTemplateData(id: "txt", displayName: "TXT", systemImage: nil, tint: .blue, tag: 0)],
+            showBackgroundActionsOnSelection: showBackgroundActionsOnSelection,
+            newFileDirectoryName: NSLocalizedString("下载", comment: "示例目录"),
             terminals: [MenuTerminalData(bundleIdentifier: "com.apple.Terminal", name: "Terminal", icon: nil, tag: 0)],
             editors: [MenuEditorData(bundleIdentifier: "com.apple.TextEdit", name: "TextEdit", icon: nil, tag: 0)],
             favoriteDirectories: [MenuFavoriteData(path: "/tmp", displayName: "tmp", isUnavailable: false,

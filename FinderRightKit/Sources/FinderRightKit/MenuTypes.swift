@@ -6,6 +6,19 @@ public enum MenuTargetLocation: Equatable {
     case container // 窗口空白处（contextualMenuForContainer）
     case sidebar   // 侧边栏（contextualMenuForSidebar）
     case items     // 选中项上（contextualMenuForItems）
+
+    /// 右键选中项时只在同级新建。访达目标可以是所在目录或被点击的项目。
+    public func newFileDirectory(target: URL?, selection: [URL]) -> URL? {
+        guard let target, target.isFileURL else { return nil }
+        guard self == .items, let first = selection.first else { return target }
+        let parent = first.deletingLastPathComponent().standardizedFileURL
+        let targetPath = target.standardizedFileURL.path
+        guard parent.path != first.path,
+              targetPath == parent.path || selection.contains(where: { $0.standardizedFileURL.path == targetPath }),
+              selection.allSatisfy({ $0.isFileURL && $0.deletingLastPathComponent().standardizedFileURL.path == parent.path })
+        else { return nil }
+        return parent
+    }
 }
 
 /// 选中项的纯数据类型判定
@@ -196,6 +209,8 @@ public struct MenuBuildInput: Equatable {
     public var undoTitle: String?
     public var newFileTemplates: [MenuTemplateData]
     public var newFileFromClipboard: Bool
+    public var showBackgroundActionsOnSelection: Bool
+    public var newFileDirectoryName: String?
     public var terminals: [MenuTerminalData]
     public var editors: [MenuEditorData]
     public var favoriteDirectories: [MenuFavoriteData]
@@ -231,6 +246,8 @@ public struct MenuBuildInput: Equatable {
         undoTitle: String? = nil,
         newFileTemplates: [MenuTemplateData] = [],
         newFileFromClipboard: Bool = true,
+        showBackgroundActionsOnSelection: Bool = false,
+        newFileDirectoryName: String? = nil,
         terminals: [MenuTerminalData] = [],
         editors: [MenuEditorData] = [],
         favoriteDirectories: [MenuFavoriteData] = [],
@@ -256,6 +273,8 @@ public struct MenuBuildInput: Equatable {
         self.undoTitle = undoTitle
         self.newFileTemplates = newFileTemplates
         self.newFileFromClipboard = newFileFromClipboard
+        self.showBackgroundActionsOnSelection = showBackgroundActionsOnSelection
+        self.newFileDirectoryName = newFileDirectoryName
         self.terminals = terminals
         self.editors = editors
         self.favoriteDirectories = favoriteDirectories
@@ -285,6 +304,7 @@ public struct MenuDataNode: Equatable {
         case key(String)
         case dynamic(String)
         case formatted(key: String, count: Int)
+        case newFileInDirectory(String)
         case unavailableDirectory(String)
     }
 
@@ -299,12 +319,29 @@ public struct MenuDataNode: Equatable {
     public let toolTip: String?
     public let kind: Kind
 
+    public func shortcut(in shortcuts: [String: ActionShortcut]) -> ActionShortcut? {
+        guard let shortcutId, let shortcut = shortcuts[shortcutId], !shortcut.key.isEmpty else { return nil }
+        return shortcut
+    }
+
     public var titleKey: String {
         switch title {
         case .key(let k): return k
         case .dynamic(let d): return d
         case .formatted(let key, _): return key
+        case .newFileInDirectory: return "在「%@」中新建文件"
         case .unavailableDirectory(let name): return name
+        }
+    }
+
+    public func localizedTitle(_ localize: (String) -> String) -> String {
+        switch title {
+        case .key(let key): return localize(key)
+        case .dynamic(let title): return title
+        case .unavailableDirectory(let name): return name + " — " + localize("目录不可用")
+        case .formatted(let key, let count): return String(format: localize(key), count)
+        case .newFileInDirectory(let name):
+            return String(format: localize(titleKey), OperationRecord.truncatedSubject(name, maxWidth: 24))
         }
     }
 

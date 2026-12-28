@@ -30,6 +30,7 @@ class FinderSync: FIFinderSync {
     private var didDeferredSetup = false
     /// 当前构建的新建文件菜单项缓存，供 newFile(_ sender:) 按 tag 索引
     var activeNewFileTemplates: [NewFileTemplateItem] = []
+    var newFileDirectory: URL?
     var directoryTreeTarget: URL?
     var permissionsTarget: URL?
     var activeDeveloperCommands: [DeveloperCommand] = []
@@ -196,11 +197,11 @@ class FinderSync: FIFinderSync {
 
     // MARK: - 上下文
 
-    func currentContext() -> (directory: URL?, selectedItems: [URL]) {
+    func currentContext() -> (directory: URL?, selectedItems: [URL], target: URL?) {
         let selected = FIFinderSyncController.default().selectedItemURLs() ?? []
         let target = FIFinderSyncController.default().targetedURL()
         let dir = target ?? selected.first?.deletingLastPathComponent()
-        return (dir, selected)
+        return (dir, selected, target)
     }
 
     func resolveWorkingDirectory() -> URL? {
@@ -217,7 +218,7 @@ class FinderSync: FIFinderSync {
     func resolveMenuTargetURLs() -> [URL] {
         if !commandSelection.isEmpty { return commandSelection }
         if let dir = commandDirectory { return [dir] }
-        let (directory, selected) = currentContext()
+        let (directory, selected, _) = currentContext()
         return selected.isEmpty ? [directory].compactMap { $0 } : selected
     }
 
@@ -358,7 +359,7 @@ class FinderSync: FIFinderSync {
         // 读取主 App 设置界面最新写入的功能开关 / 终端 / 编辑器偏好
         SharedConfig.shared.reload()
 
-        let (directory, selected) = currentContext()
+        let (directory, selected, target) = currentContext()
         let hasSelection = !selected.isEmpty
         let exts = selected.prefix(10).map { $0.pathExtension.lowercased() }.joined(separator: ",")
             + (selected.count > 10 ? "..." : "")
@@ -454,6 +455,18 @@ class FinderSync: FIFinderSync {
             targetDirectory: directory?.path
         )
 
+        // 菜单标题、模板和剪贴板新建共用同一个目录，执行时不再跟随选区变化。
+        var enabledFeatureIds = Set(MenuFeatureCatalog.all.map(\.id).filter { SharedConfig.shared.isActionEnabled($0) })
+        let showBackgroundActions = menuKind == .contextualMenuForItems && SharedConfig.shared.showBackgroundActionsOnSelection
+        let needsDirectory = enabledFeatureIds.contains(MenuFeatureCatalog.newFile)
+            && (isContainerContext || selected.isEmpty || showBackgroundActions)
+        newFileDirectory = needsDirectory ? location.newFileDirectory(target: target, selection: selected) : nil
+        if newFileDirectory == nil { enabledFeatureIds.remove(MenuFeatureCatalog.newFile) }
+        let newFileDirectoryName = newFileDirectory.map { url in
+            showBackgroundActions && selectionKind == .singleFolder
+                ? FileManager.default.displayName(atPath: url.path) : url.lastPathComponent
+        }
+
         // 新建文件模板缓存与纯数据
         let customTemplates = SharedConfig.shared.customFileTemplates
         let order = SharedConfig.shared.newFileOrder
@@ -537,7 +550,7 @@ class FinderSync: FIFinderSync {
         let input = MenuBuildInput(
             location: location,
             selection: selectionKind,
-            enabledFeatureIds: Set(MenuFeatureCatalog.all.map(\.id).filter { SharedConfig.shared.isActionEnabled($0) }),
+            enabledFeatureIds: enabledFeatureIds,
             menuOrder: SharedConfig.shared.menuOrder,
             developerMenuOrder: SharedConfig.shared.developerMenuOrder,
             developerCommands: activeDeveloperCommands,
@@ -545,6 +558,8 @@ class FinderSync: FIFinderSync {
             undoTitle: undoTitle,
             newFileTemplates: templateData,
             newFileFromClipboard: SharedConfig.shared.newFileFromClipboard,
+            showBackgroundActionsOnSelection: showBackgroundActions,
+            newFileDirectoryName: newFileDirectoryName,
             terminals: terminalData,
             editors: editorData,
             favoriteDirectories: favoriteData,
@@ -561,7 +576,10 @@ class FinderSync: FIFinderSync {
         )
 
         let nodes = MenuTreeBuilder.buildMenuTree(input: input)
-        let menu = renderMenu(nodes: nodes, editors: editors, style: style)
+        let showShortcuts = menuKind != .toolbarItemMenu && SharedConfig.shared.showMenuShortcuts
+        let menu = renderMenu(nodes: nodes, editors: editors, style: style,
+                              shortcuts: SharedConfig.shared.shortcuts, showShortcuts: showShortcuts,
+                              usesNativeShortcuts: menuKind == .toolbarItemMenu)
 
         // 冷启动打点：仅首次菜单记录 init→首菜单间隔与菜单构建耗时，之后执行延后初始化
         if !didDeferredSetup {
@@ -694,15 +712,21 @@ class FinderSync: FIFinderSync {
     }
 
     /// 将 Kit 纯数据树渲染为 NSMenu
-    func renderMenu(title: String = "FinderRight", nodes: [MenuDataNode], editors: [KnownEditor] = [], style: MenuIconStyle) -> NSMenu {
-        let menu = NSMenu(title: L(title))
+    func renderMenu(title: String = "FinderRight", nodes: [MenuDataNode], editors: [KnownEditor] = [],
+                    style: MenuIconStyle, shortcuts: [String: ActionShortcut], showShortcuts: Bool,
+                    usesNativeShortcuts: Bool = false) -> NSMenu {
+        let menu = NSMenu(title: title)
         menu.autoenablesItems = false
-        for node in nodes {
+        let rows = nodes.map { (title: $0.localizedTitle(L), shortcut: $0.shortcut(in: shortcuts)) }
+        let titles = showShortcuts ? MenuShortcutLayout.titles(for: rows) : rows.map(\.title)
+        for (index, node) in nodes.enumerated() {
+            let itemShortcut = usesNativeShortcuts ? rows[index].shortcut : nil
             switch node.kind {
             case .separator:
                 menu.addItem(.separator())
             case .action(let actionId, let tag):
-                let item = makeItem(from: node, action: selector(for: actionId), tag: tag, style: style)
+                let item = makeItem(from: node, action: selector(for: actionId), tag: tag, style: style,
+                                    title: titles[index], shortcut: itemShortcut)
                 if case .action(let actionId, let index) = node.kind,
                    actionId == "openEditor", editors.indices.contains(index), style != .none {
                     item.image = editorMenuIcon(for: editors[index].id)
@@ -715,8 +739,11 @@ class FinderSync: FIFinderSync {
                 }
                 menu.addItem(item)
             case .submenu(let children):
-                let item = makeItem(from: node, action: nil, tag: 0, style: style)
-                let subMenu = renderMenu(title: node.titleKey, nodes: children, editors: editors, style: style)
+                let item = makeItem(from: node, action: nil, tag: 0, style: style,
+                                    title: titles[index], shortcut: itemShortcut)
+                let subMenu = renderMenu(title: rows[index].title, nodes: children, editors: editors, style: style,
+                                         shortcuts: shortcuts, showShortcuts: showShortcuts,
+                                         usesNativeShortcuts: usesNativeShortcuts)
                 item.setSubmenuOrSingleAction(subMenu)
                 menu.addItem(item)
             }
@@ -729,27 +756,18 @@ class FinderSync: FIFinderSync {
         from node: MenuDataNode,
         action: Selector?,
         tag: Int,
-        style: MenuIconStyle
+        style: MenuIconStyle,
+        title: String,
+        shortcut: ActionShortcut?
     ) -> NSMenuItem {
-        let title: String
-        switch node.title {
-        case .key(let k):
-            title = L(k)
-        case .dynamic(let d):
-            title = d
-        case .unavailableDirectory(let name):
-            title = name + " — " + L("目录不可用")
-        case .formatted(let key, let count):
-            title = String(format: L(key), count)
-        }
-
-        let sc = node.shortcutId.flatMap { SharedConfig.shared.shortcut(forActionId: $0) }
-        let key = sc?.key ?? ""
+        let key = shortcut?.key ?? ""
         let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
         item.target = self
         item.tag = tag
-        if let sc, !key.isEmpty {
-            item.keyEquivalentModifierMask = NSEvent.ModifierFlags(rawValue: UInt(sc.modifiers))
+        if let shortcut, !key.isEmpty {
+            item.keyEquivalentModifierMask = NSEvent.ModifierFlags(rawValue: UInt(shortcut.modifiers))
+        } else {
+            item.keyEquivalentModifierMask = []
         }
 
         item.isEnabled = node.isEnabled

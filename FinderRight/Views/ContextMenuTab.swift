@@ -4,6 +4,8 @@ import FinderRightKit
 
 struct ContextMenuTab: View {
     @Binding var iconStyle: MenuIconStyle
+    @FRState private var showShortcuts = SharedConfig.shared.showMenuShortcuts
+    @FRState private var showBackgroundActions = SharedConfig.shared.showBackgroundActionsOnSelection
     @ObservedObject private var printerService = PrinterService.shared
     @FRState private var copyPathFormat: CopyPathFormat = SharedConfig.shared.copyPathFormat
     @FRState private var copyFileNameFormat: CopyFileNameFormat = SharedConfig.shared.copyFileNameFormat
@@ -49,6 +51,8 @@ struct ContextMenuTab: View {
         .padding(.top, 24)
         .frame(maxWidth: FRPageLayout.maxWidth, alignment: .leading)
         .onChange(of: printMode) { SharedConfig.shared.printMode = $0 }
+        .onChange(of: showShortcuts) { SharedConfig.shared.showMenuShortcuts = $0 }
+        .onChange(of: showBackgroundActions) { SharedConfig.shared.showBackgroundActionsOnSelection = $0 }
         .onChange(of: copyPathFormat) { SharedConfig.shared.copyPathFormat = $0 }
         .onChange(of: copyFileNameFormat) { SharedConfig.shared.copyFileNameFormat = $0 }
         .onChange(of: contentLimit) { SharedConfig.shared.copyFileContentMaxSizeKB = $0.rawValue }
@@ -143,7 +147,6 @@ struct ContextMenuTab: View {
             }
         }
         if !searching {
-            FRCard { MenuIconStyleRow(style: $iconStyle) }
             Button("管理开发者工具…") { SettingsNavigation.shared.selectedTab = .developer }
                 .buttonStyle(.frLink)
         }
@@ -386,10 +389,24 @@ struct ContextMenuTab: View {
         return true
     }
 
-    // MARK: 场景预览
+    // MARK: 菜单外观与场景预览
+
+    @ViewBuilder private var appearanceRows: some View {
+        MenuIconStyleRow(style: $iconStyle)
+        FRDivider()
+        FRRow(title: Text("在右键菜单中显示快捷键")) {
+            FRSwitch(label: "在右键菜单中显示快捷键", isOn: $showShortcuts)
+        }
+        FRDivider()
+        FRRow(title: Text("选中项目时也显示部分空白处菜单")) {
+            FRSwitch(label: "选中项目时也显示部分空白处菜单", isOn: $showBackgroundActions)
+        }
+    }
 
     @ViewBuilder private var preview: some View {
-        let nodes = scene.nodes(enabled: enabled, order: order, hasPrinter: printerService.hasAvailablePrinters)
+        let nodes = scene.nodes(enabled: enabled, order: order, hasPrinter: printerService.hasAvailablePrinters,
+                                showBackgroundActionsOnSelection: showBackgroundActions)
+        let shortcuts = showShortcuts ? SharedConfig.shared.shortcuts : [:]
         FRCard {
             FRRow(title: Text("示例场景")) {
                 FRPicker(label: "示例场景", titleKey: scene.rawValue, selection: $scene) {
@@ -399,7 +416,7 @@ struct ContextMenuTab: View {
                 }
             }
             FRDivider()
-            MenuIconStyleRow(style: $iconStyle)
+            appearanceRows
         }
         FRCard {
             VStack(alignment: .leading, spacing: 0) {
@@ -411,11 +428,19 @@ struct ContextMenuTab: View {
                         if let feature = MenuFeatureCatalog.feature(forId: node.id) {
                             MenuFeatureIcon(feature: feature, style: iconStyle)
                         }
-                        Text(LocalizedStringKey(node.titleKey))
+                        Text(verbatim: node.localizedTitle { NSLocalizedString($0, comment: "菜单预览") })
                         Spacer()
+                        if let shortcut = node.shortcut(in: shortcuts) {
+                            Text(verbatim: shortcut.displayString)
+                                .foregroundColor(FRTheme.mute)
+                                .fixedSize()
+                        }
                         if case let .submenu(children) = node.kind, children.count > 1 {
                             Image(systemName: "chevron.right")
                                 .font(.system(size: 10, weight: .semibold))
+                                .frame(width: 8)
+                        } else if showShortcuts {
+                            Color.clear.frame(width: 8, height: 1)
                         }
                     }
                     .frame(minHeight: 26)

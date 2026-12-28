@@ -62,6 +62,7 @@ public enum MenuTreeBuilder {
             }
         }
 
+        let showBackgroundActions = isContainerLike || (hasExplicitSelection && input.showBackgroundActionsOnSelection)
         let hasCut = input.cutState.count > 0
 
         func makeCutQueueSubmenu() -> MenuDataNode {
@@ -122,7 +123,7 @@ public enum MenuTreeBuilder {
                     ))
                 }
             case MenuFeatureCatalog.newFile:
-                if isContainerLike {
+                if showBackgroundActions && (isContainerLike || input.newFileDirectoryName != nil) {
                     var children = input.newFileTemplates.map { t in
                         MenuDataNode(
                             id: "newFile.\(t.id)",
@@ -136,13 +137,15 @@ public enum MenuTreeBuilder {
                         children.append(.action(id: "newFile.clipboard", titleKey: "从剪贴板新建…",
                                                 systemImage: "doc.on.clipboard", actionId: "newFileFromClipboard"))
                     }
-                    items.append(.submenu(
+                    let folderName = hasExplicitSelection && input.selection == .singleFolder ? input.newFileDirectoryName : nil
+                    items.append(MenuDataNode(
                         id: MenuFeatureCatalog.newFile,
-                        titleKey: "新建文件",
+                        title: folderName.map(MenuDataNode.Title.newFileInDirectory) ?? .key(feature.nameKey),
                         systemImage: "doc.badge.plus",
                         tint: .blue,
                         shortcutId: "shortcut.newFile",
-                        children: children
+                        toolTip: folderName,
+                        kind: .submenu(children: children)
                     ))
                 }
             case MenuFeatureCatalog.copyPath:
@@ -273,7 +276,7 @@ public enum MenuTreeBuilder {
                     ))
                 }
             case MenuFeatureCatalog.goToDirectory:
-                if isContainerLike {
+                if showBackgroundActions {
                     items.append(.action(
                         id: MenuFeatureCatalog.goToDirectory,
                         titleKey: "快速搜索…",
@@ -545,10 +548,10 @@ public enum MenuTreeBuilder {
                     ))
                 }
             case MenuFeatureCatalog.toggleHidden:
-                if isContainerLike {
+                if showBackgroundActions {
                     items.append(.action(
                         id: MenuFeatureCatalog.toggleHidden,
-                        titleKey: "切换隐藏文件",
+                        titleKey: feature.nameKey,
                         systemImage: "eye",
                         tint: .pink,
                         actionId: "toggleHiddenFiles",

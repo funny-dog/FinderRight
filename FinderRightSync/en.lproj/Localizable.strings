@@ -10,6 +10,7 @@
 
 /* Menu item titles */
 "新建文件" = "New File";
+"在「%@」中新建文件" = "New File in “%@”";
 "复制路径" = "Copy Path";
 "已复制到剪贴板" = "Copied to clipboard";
 "复制文件名" = "Copy File Name";
@@ -26,7 +27,7 @@
 "取消剪切" = "Cancel Cut";
 "压缩为 ZIP" = "Compress to ZIP";
 "解压到当前目录" = "Extract Here";
-"切换隐藏文件" = "Toggle Hidden Files";
+"切换隐藏文件显示" = "Toggle Hidden Files";
 "占用：%@" = "Size: %@";
 "占用：正在计算…" = "Size: Calculating…";
 "目录较大，点击打开占用详情，或稍后再次右键" = "This folder is large. Click to open Disk Usage details, or right-click again shortly.";

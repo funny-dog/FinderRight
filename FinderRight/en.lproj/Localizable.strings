@@ -40,6 +40,7 @@
 
 /* Feature list — names & descriptions */
 "新建文件" = "New File";
+"在「%@」中新建文件" = "New File in “%@”";
 "在当前目录新建文件" = "Create a new file in the current folder";
 "新建文件夹" = "New Folder";
 "在当前目录新建文件夹" = "Create a new folder in the current folder";
@@ -118,6 +119,8 @@
 "跟随系统" = "System";
 "切换语言后将自动重启应用" = "App restarts automatically on language change";
 "右键菜单图标" = "Right-Click Menu Icons";
+"在右键菜单中显示快捷键" = "Show Shortcuts in the Right-Click Menu";
+"选中项目时也显示部分空白处菜单" = "Show Some Background Actions When Items Are Selected";
 "单色线条" = "Mono Symbols";
 "彩色线条" = "Color Symbols";
 "彩色方块" = "Color Tiles";
@@ -158,6 +161,7 @@
 "压缩为 ZIP" = "Compress to ZIP";
 "解压到当前目录" = "Extract Here";
 "切换隐藏文件" = "Toggle Hidden Files";
+"切换隐藏文件显示" = "Toggle Hidden Files";
 "访达快捷键" = "Finder Shortcuts";
 "快捷键需要「辅助功能」权限" = "Shortcuts need Accessibility permission";
 "授权后立即生效且支持剪切/粘贴；未授权需重启访达。" = "Applies immediately with Cut/Paste when granted; otherwise relaunch Finder.";
