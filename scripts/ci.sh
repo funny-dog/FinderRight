@@ -7,10 +7,12 @@ cd "$PROJECT_DIR"
 
 # 由 SwiftPM 给出实际产物目录：不同版本的工具链布局不同（.build/out/Products/Release 或 .build/release）
 KIT_BUILD_DIR="$(swift build -c release --disable-sandbox --package-path FinderRightKit --show-bin-path)"
-export KIT_BUILD_DIR PROJECT_DIR
+EXTENSION_KIT_DIR="$PROJECT_DIR/build/extension-kit"
+export KIT_BUILD_DIR EXTENSION_KIT_DIR PROJECT_DIR
 
 echo "=== [CI] 1. 编译 FinderRightKit (Release) ==="
 swift build -c release --disable-sandbox --package-path FinderRightKit
+python3 scripts/build-extension-kit.py "$EXTENSION_KIT_DIR"
 
 echo "=== [CI] 2. 并发运行单元测试、静态检查、扩展校验与回归脚本 ==="
 python3 - <<'PY'
@@ -22,6 +24,7 @@ import sys
 import time
 
 kit = os.environ["KIT_BUILD_DIR"]
+extension_kit = os.environ["EXTENSION_KIT_DIR"]
 root = Path(os.environ["PROJECT_DIR"])
 app_test_sources = " ".join(
     str(p) for p in sorted(Path("FinderRight").glob("*.swift")) if p.name != "FinderRightApp.swift"
@@ -68,7 +71,7 @@ if grep -rnE '@(State|Bindable)\\b' --include=*.swift FinderRight FinderRightSyn
 fi"""),
     build_and_run("预编译全局快捷键集成测试", f'swiftc -parse-as-library -target arm64-apple-macos13.0 -I "{kit}" -I "{kit}/Modules" -L "{kit}" -lFinderRightKit {app_test_sources} FinderRight/Services/*.swift FinderRight/Views/*.swift FinderRight/Views/Components/*.swift scripts/test-global-directory-shortcut.swift -o "{kit}/test-global-directory-shortcut"'),
     build_and_run("预编译预览开关集成测试", f'swiftc -parse-as-library -target arm64-apple-macos13.0 -I "{kit}" -I "{kit}/Modules" -L "{kit}" -lFinderRightKit FinderRight/Services/PreviewExtensionManager.swift scripts/test-preview-settings.swift -o "{kit}/test-preview-settings"'),
-    build_and_run("FinderSync 挂载卷与类型检查", f'swiftc -parse-as-library -target arm64-apple-macos13.0 -I "{kit}" -I "{kit}/Modules" -L "{kit}" -lFinderRightKit -framework FinderSync -framework AppKit FinderRightSync/*.swift scripts/test-monitored-volumes.swift -o "{kit}/test-monitored-volumes" && "{kit}/test-monitored-volumes" && swiftc -typecheck -parse-as-library -target arm64-apple-macos13.0 -I "{kit}" -I "{kit}/Modules" -framework FinderSync -framework AppKit FinderRightSync/*.swift'),
+    build_and_run("FinderSync 挂载卷与类型检查", f'swiftc -parse-as-library -target arm64-apple-macos13.0 -I "{extension_kit}" -L "{extension_kit}" -lFinderRightKit -framework FinderSync -framework AppKit FinderRightSync/*.swift scripts/test-monitored-volumes.swift -o "{kit}/test-monitored-volumes" && "{kit}/test-monitored-volumes" && swiftc -typecheck -parse-as-library -target arm64-apple-macos13.0 -I "{extension_kit}" -framework FinderSync -framework AppKit FinderRightSync/*.swift'),
     build_and_run("单选菜单检查", f'swiftc -parse-as-library -target arm64-apple-macos13.0 FinderRightSync/SingleOptionMenu.swift scripts/test-single-option-menu.swift -o "{kit}/test-single-option-menu" && "{kit}/test-single-option-menu"'),
     build_and_run("菜单图标渲染检查", f'swiftc -parse-as-library -target arm64-apple-macos13.0 -I "{kit}" -I "{kit}/Modules" -L "{kit}" -lFinderRightKit FinderRightSync/MenuIconRenderer.swift scripts/test-menu-icons.swift -o "{kit}/test-menu-icons" && "{kit}/test-menu-icons"'),
     build_and_run("代码高亮检查", f'swiftc -parse-as-library -target arm64-apple-macos13.0 -I "{kit}" -I "{kit}/Modules" -L "{kit}" -lFinderRightKit scripts/test-syntax-highlight.swift -o "{kit}/test-syntax-highlight" && "{kit}/test-syntax-highlight"'),
@@ -77,8 +80,8 @@ for check in documents archives zip request; do
   swiftc -parse-as-library -target arm64-apple-macos13.0 -I "{kit}" -I "{kit}/Modules" -L "{kit}" -lFinderRightKit "scripts/test-preview-$check.swift" -o "{kit}/test-preview-$check"
   "{kit}/test-preview-$check"
 done"""),
-    build_and_run("QuickLook 扩展集成检查", f'swiftc -parse-as-library -module-name FinderRightPreview -target arm64-apple-macos13.0 -I "{kit}" -I "{kit}/Modules" -L "{kit}" -lFinderRightKit -framework QuickLookUI -framework AppKit FinderRightPreview/*.swift scripts/test-preview.swift -o "{kit}/test-preview" && "{kit}/test-preview"'),
-    build_and_run("Markdown 扩展集成检查", f'swiftc -parse-as-library -module-name FinderRightMarkdown -target arm64-apple-macos13.0 -I "{kit}" -I "{kit}/Modules" -L "{kit}" -lFinderRightKit -framework QuickLookUI -framework AppKit FinderRightMarkdown/*.swift FinderRightPreview/DocumentPreviewView.swift scripts/test-markdown-preview.swift -o "{kit}/test-markdown-preview" && "{kit}/test-markdown-preview"'),
+    build_and_run("QuickLook 扩展集成检查", f'swiftc -parse-as-library -module-name FinderRightPreview -target arm64-apple-macos13.0 -I "{extension_kit}" -L "{extension_kit}" -lFinderRightKit -framework QuickLookUI -framework AppKit FinderRightPreview/*.swift scripts/test-preview.swift -o "{kit}/test-preview" && "{kit}/test-preview"'),
+    build_and_run("Markdown 扩展集成检查", f'swiftc -parse-as-library -module-name FinderRightMarkdown -target arm64-apple-macos13.0 -I "{extension_kit}" -L "{extension_kit}" -lFinderRightKit -framework QuickLookUI -framework AppKit FinderRightMarkdown/*.swift FinderRightPreview/DocumentPreviewView.swift scripts/test-markdown-preview.swift -o "{kit}/test-markdown-preview" && "{kit}/test-markdown-preview"'),
     build_and_run("官网资产、镜像同步与发布脚本回归", """set -euo pipefail
 python3 website/check.py
 if command -v node >/dev/null 2>&1; then

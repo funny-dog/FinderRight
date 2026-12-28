@@ -20,6 +20,8 @@ KIT_BUILD_DIR="$(swift build -c release --disable-sandbox --package-path FinderR
 
 echo "=== 1. 编译 FinderRightKit (Release) ==="
 swift build -c release --disable-sandbox --package-path FinderRightKit
+EXTENSION_KIT_DIR="$PROJECT_DIR/build/extension-kit"
+python3 scripts/build-extension-kit.py "$EXTENSION_KIT_DIR"
 
 # 复用唯一 staging App，逐个覆盖编译产物；避免对已有 bundle 做批量删除。
 # 资源是否存在由下方硬校验确认，不依赖历史产物。
@@ -50,8 +52,7 @@ pid_app=$!
 (
   swiftc -O -parse-as-library \
     -target arm64-apple-macos13.0 \
-    -I "$KIT_BUILD_DIR" -I "$KIT_BUILD_DIR/Modules" \
-    -L "$KIT_BUILD_DIR" -lFinderRightKit \
+    -I "$EXTENSION_KIT_DIR" -L "$EXTENSION_KIT_DIR" -lFinderRightKit \
     -framework FinderSync -framework AppKit \
     -Xlinker -e -Xlinker _NSExtensionMain \
     FinderRightSync/*.swift \
@@ -63,8 +64,7 @@ pid_sync=$!
   swiftc -O -parse-as-library \
     -module-name FinderRightPreview \
     -target arm64-apple-macos13.0 \
-    -I "$KIT_BUILD_DIR" -I "$KIT_BUILD_DIR/Modules" \
-    -L "$KIT_BUILD_DIR" -lFinderRightKit \
+    -I "$EXTENSION_KIT_DIR" -L "$EXTENSION_KIT_DIR" -lFinderRightKit \
     -framework QuickLookUI -framework AppKit \
     -Xlinker -e -Xlinker _NSExtensionMain \
     FinderRightPreview/*.swift \
@@ -76,8 +76,7 @@ pid_preview=$!
   swiftc -O -parse-as-library \
     -module-name FinderRightMarkdown \
     -target arm64-apple-macos13.0 \
-    -I "$KIT_BUILD_DIR" -I "$KIT_BUILD_DIR/Modules" \
-    -L "$KIT_BUILD_DIR" -lFinderRightKit \
+    -I "$EXTENSION_KIT_DIR" -L "$EXTENSION_KIT_DIR" -lFinderRightKit \
     -framework QuickLookUI -framework AppKit \
     -Xlinker -e -Xlinker _NSExtensionMain \
     FinderRightMarkdown/*.swift FinderRightPreview/DocumentPreviewView.swift \
@@ -399,6 +398,19 @@ else
 fi
 
 echo "=== 构建完成！==="
+python3 - "$ZIP_PATH" "$DMG_PATH" <<'PY'
+from pathlib import Path
+import sys
+import zipfile
+
+zip_path, dmg_path = map(Path, sys.argv[1:])
+with zipfile.ZipFile(zip_path) as package:
+    for entry in package.infolist():
+        if "/Contents/MacOS/" in entry.filename and not entry.is_dir():
+            print(f"  {Path(entry.filename).name}  {entry.file_size / 1e6:.2f} MB")
+    total = sum(entry.file_size for entry in package.infolist())
+print(f"App {total / 1e6:.2f} MB · ZIP {zip_path.stat().st_size / 1e6:.2f} MB · DMG {dmg_path.stat().st_size / 1e6:.2f} MB")
+PY
 echo "DMG 产物: $DMG_PATH"
 echo "ZIP 产物: $ZIP_PATH"
 echo "SHA256:  $ZIP_SHA_PATH"
