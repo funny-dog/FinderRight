@@ -27,7 +27,7 @@ class FinderSync: FIFinderSync {
 
     /// 冷启动打点：init 入口时间（进程被拉起后尽早记录）
     private static var initStartUptime: TimeInterval = 0
-    private var didDeferredSetup = false
+    private var didScheduleSymbolPreload = false
     /// 当前构建的新建文件菜单项缓存，供 newFile(_ sender:) 按 tag 索引
     var activeNewFileTemplates: [NewFileTemplateItem] = []
     var newFileDirectory: URL?
@@ -42,9 +42,11 @@ class FinderSync: FIFinderSync {
         Self.initStartUptime = ProcessInfo.processInfo.systemUptime
         super.init()
 
-        // init 路径刻意保持极简：只有 directoryURLs 注册是扩展工作的前提。
-        // 符号预热等全部延后到首次 menu(for:) 之后（见 deferredSetupIfNeeded），
-        // 让系统回收扩展后的首次右键等待时间降到最低。
+        // 新卷可能是用户首次右键的位置，必须在枚举现有卷之前开始监听。
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
+            center.addObserver(self, selector: #selector(volumesChanged(_:)), name: name, object: nil)
+        }
         let dirs = Self.buildMonitoredDirectories()
         FIFinderSyncController.default().directoryURLs = dirs
 
@@ -102,49 +104,34 @@ class FinderSync: FIFinderSync {
         }
     }
 
-    /// 首次菜单回调返回后执行一次，避免预热和卷枚举阻塞菜单交付。
-    private func deferredSetupIfNeeded() {
-        guard !didDeferredSetup else { return }
-        didDeferredSetup = true
-
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            // SF Symbols 预热（getSymbolImage 本身带懒缓存兜底，这里只是提前摊销）
-            Self.preloadSymbols()
-
-            // 卷挂载监听延后注册，并补并一次 init 之后、监听注册之前挂载的卷（集合未变化时不会重设）。
-            // 只监听挂载、不监听卸载（见 volumeDidMount）。
-            NSWorkspace.shared.notificationCenter.addObserver(
-                self, selector: #selector(volumeDidMount(_:)),
-                name: NSWorkspace.didMountNotification, object: nil)
-            self.mergeMountedVolumes()
-            logToFile("deferredSetup done")
-        }
-    }
-
-    /// 新卷挂载：把新卷并入监控集合。
-    ///
-    /// 重新设置 directoryURLs 等于重新注册，会让本扩展排到重叠扩展之后、可能丢失角标归属，
-    /// 所以：只并入、不剔除（卸载卷的残留路径无害，不为它重设）；集合未变化时不重设；
-    /// 重设后开启新的探测轮次，由归属探测 / 剪切兜底按需重新抢回。
-    @objc func volumeDidMount(_ n: Notification) {
-        mergeMountedVolumes()
-    }
-
-    private func mergeMountedVolumes() {
-        let current = FIFinderSyncController.default().directoryURLs ?? []
-        let merged = current.union(Self.buildMonitoredDirectories())
-        guard merged != current else { return }
-        FIFinderSyncController.default().directoryURLs = merged
+    @objc private func volumesChanged(_ notification: Notification) {
+        let controller = FIFinderSyncController.default()
+        let current = controller.directoryURLs ?? []
+        let updated = Self.monitoredDirectories(after: notification, current: current,
+                                               scan: Self.buildMonitoredDirectories)
+        // 重新注册可能改变角标归属，忽略不影响监控范围的通知。
+        guard updated != current else { return }
+        controller.directoryURLs = updated
         withBadgeProbe { $0.beginNewRegistrationEpoch() }
-        logToFile("mergeMountedVolumes: directoryURLs 重新注册 count=\(merged.count)，开启新一轮角标归属探测")
+        logToFile("volumesChanged: \(notification.name.rawValue) directoryURLs \(current.count) → \(updated.count)")
+    }
+
+    static func monitoredDirectories(after notification: Notification, current: Set<URL>,
+                                     scan: () -> Set<URL>) -> Set<URL> {
+        // 卸载后旧 URL 已失效，即使同一路径很快又挂载，也要先撤销旧注册。
+        // 通知中的 URL 和监控 URL 可能只有目录尾斜杠不同，按路径匹配。
+        if notification.name == NSWorkspace.didUnmountNotification,
+           let volume = notification.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL {
+            return current.filter { $0.path != volume.path }
+        }
+        return scan()
     }
 
     /// 构建需要监控的目录集合：用户主目录 + 桌面/下载/文稿 + 已挂载卷。
     ///
     /// ⚠️ 外接卷必须逐个注册：2026-10-02 实测只注册 `/Volumes` 时，Finder 对 `/Volumes/E`
     /// 等卷内目录**不会**回调 beginObserving / menu(for:)（目录匹配按卷进行，不跨卷继承）。
-    /// 这也是挂载新卷时不得不重新设置 directoryURLs 的原因（见 volumeDidMount）。
+    /// 这也是挂载新卷时不得不重新设置 directoryURLs 的原因（见 volumesChanged）。
     ///
     /// FIFinderSync 只有当 Finder 当前目录在 directoryURLs 集合内（或其子目录内）时，
     /// 才会触发右键菜单与 requestBadgeIdentifier 回调。
@@ -582,12 +569,13 @@ class FinderSync: FIFinderSync {
                               usesNativeShortcuts: menuKind == .toolbarItemMenu)
 
         // 冷启动打点：仅首次菜单记录 init→首菜单间隔与菜单构建耗时，之后执行延后初始化
-        if !didDeferredSetup {
+        if !didScheduleSymbolPreload {
+            didScheduleSymbolPreload = true
             let sinceInitMs = (menuStart - Self.initStartUptime) * 1000
             let buildMs = (ProcessInfo.processInfo.systemUptime - menuStart) * 1000
             logToFile("coldStart: initToFirstMenu=\(String(format: "%.1f", sinceInitMs))ms firstMenuBuild=\(String(format: "%.1f", buildMs))ms")
+            DispatchQueue.main.async { Self.preloadSymbols() }
         }
-        deferredSetupIfNeeded()
         return menu
     }
 
