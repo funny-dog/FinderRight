@@ -482,6 +482,11 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
         container.addSubview(hosting)
     }
 
+    func refreshIndexedResults() {
+        guard viewModel.layer == .search, QuickSearchEngine.mode(for: viewModel.query) == .files else { return }
+        runSearch(for: viewModel.query, immediate: true, isIndexRefresh: true)
+    }
+
     private func bindIndexUpdates() {
         indexService.$isEnabled
             .removeDuplicates()
@@ -491,10 +496,7 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
                 guard let self else { return }
                 self.viewModel.isIndexEnabled = enabled
                 self.updatePanelHeight(anchorTop: true)
-                // 动作层与选项层不受文件索引变化冲刷
-                if self.viewModel.layer == .search && QuickSearchEngine.mode(for: self.viewModel.query) == .files {
-                    self.runSearch(for: self.viewModel.query, immediate: true, isIndexRefresh: true)
-                }
+                self.refreshIndexedResults()
             }
             .store(in: &cancellables)
 
@@ -515,16 +517,7 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
         indexService.$indexRevision
             .dropFirst()
             .debounce(for: .milliseconds(250), scheduler: DispatchQueue.main)
-            .sink { [weak self] _ in
-                guard let self,
-                      self.viewModel.layer == .search,
-                      QuickSearchEngine.mode(for: self.viewModel.query) == .files else { return }
-                if self.isDraggingResult {
-                    self.needsIndexRefreshAfterDrag = true
-                    return
-                }
-                self.runSearch(for: self.viewModel.query, immediate: true, isIndexRefresh: true)
-            }
+            .sink { [weak self] _ in self?.refreshIndexedResults() }
             .store(in: &cancellables)
 
         indexService.$indexConfig
@@ -1885,7 +1878,6 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
             deferSearchDuringDrag(isIndexRefresh: isIndexRefresh)
             return currentQueryGeneration()
         }
-        pendingSubmit = nil
         lastScheduledSearchWasIndexRefresh = isIndexRefresh
         generationLock.lock()
         latestQueryGeneration &+= 1
@@ -1893,6 +1885,9 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
         pendingSearchWork?.cancel()
         pendingSearchWork = nil
         generationLock.unlock()
+
+        // 索引刷新仍在查同一个词，回车跟随新结果；改词等主动操作则取消待执行动作。
+        pendingSubmit = isIndexRefresh ? pendingSubmit.map { (gen, $0.action) } : nil
 
         let favorites = cachedFavorites
         let pinnedPaths = cachedPinnedPaths

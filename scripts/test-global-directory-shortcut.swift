@@ -28,6 +28,11 @@ struct GlobalDirectoryShortcutTests {
         precondition(!ServiceShortcutSync.defaultShowsServicesMenu, "在服务中显示 FinderRight 应默认关闭")
         let application = DialogTestApplication.shared as! DialogTestApplication
         application.setActivationPolicy(.prohibited)
+        if CommandLine.arguments.contains("--quick-search-refresh") || CommandLine.arguments.count == 1 {
+            try testSubmitDuringIndexRefresh()
+            try testStandardAppRefresh()
+            if CommandLine.arguments.contains("--quick-search-refresh") { return }
+        }
         testShortcutToggle()
         if CommandLine.arguments.contains("--shortcut-toggle") { return }
         testQuickSearchComposition()
@@ -531,6 +536,38 @@ struct GlobalDirectoryShortcutTests {
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
         }
         precondition(condition(), "异步状态未在超时时间内完成")
+    }
+
+    private static func testSubmitDuringIndexRefresh() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let config = SharedConfig(fileURL: root.appendingPathComponent("settings.plist"))
+        let files = ["alpha.txt", "beta.txt"].map { root.appendingPathComponent($0) }
+        for file in files { try Data().write(to: file) }
+        config.quickSearchPinnedPaths = files.map(\.path)
+        let service = FileSearchIndexService(config: config, homePath: root.path)
+        let search = QuickSearchController(initialPath: "alpha", indexService: service, config: config)
+        defer { search.close(restoreFocus: false) }
+        var actions: [String] = []
+        search.actionInterceptorForTesting = { item, _ in actions.append(item.name) }
+        waitUntil(timeout: 3) { search.searchItemsForTesting.first?.name == "alpha.txt" }
+
+        // 在主队列接收结果前插入连续刷新，避免依赖查询速度或定时器。
+        search.updateQueryForTesting("beta")
+        search.submitCurrentLayerForTesting()
+        search.refreshIndexedResults()
+        search.refreshIndexedResults()
+        waitUntil(timeout: 3) { search.searchItemsForTesting.first?.name == "beta.txt" }
+        precondition(actions == ["beta.txt"], "同一查询的回车应跟随最新结果，只执行一次")
+
+        search.updateQueryForTesting("beta")
+        search.submitCurrentLayerForTesting()
+        search.refreshIndexedResults()
+        search.updateQueryForTesting("alpha", immediate: true)
+        waitUntil(timeout: 3) { search.searchItemsForTesting.first?.name == "alpha.txt" }
+        precondition(actions == ["beta.txt"], "换词后必须丢弃上一次回车")
+        print("✓ 快速搜索：索引刷新保留回车，改词取消待执行动作")
     }
 
     private static func testFileSearchIndexAndQuickSearch(root: URL) throws {
@@ -2184,6 +2221,45 @@ struct GlobalDirectoryShortcutTests {
         try testIndexQueueOrderingAndShutdown()
 
         print("✓ 快速搜索自定义范围/排除/外置卷、Quick Look 预览交互与原生文件拖放集成测试全部通过")
+    }
+
+    private static func testStandardAppRefresh() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("fr-app-refresh-\(UUID().uuidString)", isDirectory: true)
+        let home = root.appendingPathComponent("Home", isDirectory: true)
+        let apps = home.appendingPathComponent("Applications", isDirectory: true)
+        let app = apps.appendingPathComponent("Example.app", isDirectory: true)
+        try fm.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let config = SharedConfig(fileURL: root.appendingPathComponent("settings.plist"))
+        config.fileSearchIndexEnabled = false
+        config.fileSearchIndexConfig = FileSearchIndexConfiguration(
+            customRoots: nil, excludeRules: [FileSearchExcludeRule(kind: .path, value: apps.path)!]
+        )
+        let service = FileSearchIndexService(
+            config: config, snapshotURL: root.appendingPathComponent("index.bin"),
+            homePath: home.path, roots: [home.path]
+        )
+        service.start()
+        defer { service.prepareForTermination() }
+        waitUntil(timeout: 5) { service.indexRevision > 0 }
+
+        let initial = service.indexRevision
+        try fm.createDirectory(at: app, withIntermediateDirectories: true)
+        waitUntil(timeout: 5) { service.indexRevision > initial && service.standardApps.map(\.path) == [app.path] }
+        precondition(service.state == .disabled && service.search(query: "Example").isEmpty)
+
+        service.setEnabled(true)
+        waitUntil(timeout: 5) {
+            if case .ready = service.state { return true }
+            return false
+        }
+        precondition(service.search(query: "Example").isEmpty, "应用目录仍应在普通索引范围之外")
+        let beforeRemoval = service.indexRevision
+        try fm.removeItem(at: app)
+        waitUntil(timeout: 5) { service.indexRevision > beforeRemoval && service.standardApps.isEmpty }
+        print("✓ 关闭文件索引或排除应用目录时，安装和移除应用仍更新快速搜索")
     }
 
     /// 独立复现并验证第三轮 4 个 P0 索引一致性与并发 Bug：

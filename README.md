@@ -163,10 +163,10 @@ killall Finder
 - 📄 **新建文件** —— 一键创建常用文本、空白 Office 文档、自定义模板，或直接从剪贴板新建文本与图片。找不到空白处时，可在「设置 → 右键菜单」开启「选中项目时也显示部分空白处菜单」（默认关闭），右键选中项即可在同级新建、快速搜索或切换隐藏文件显示。
 - ✂️ **剪切 / 粘贴** —— 补齐 Finder 缺失的 ⌘X / ⌘V 剪切功能，粘贴时才移动文件，并支持查看和移除待剪切项。
 - 💻 **打开终端 / 编辑器** —— 在当前目录快速打开自定义终端或代码编辑器。
-- 📋 **复制路径 / 文件名 / 文件内容** —— 支持多种路径格式与可选扩展名，也能直接复制文件内容。
+- 📋 **复制路径 / 文件名 / 文件内容** —— 支持多种路径格式，文件名可带或不带扩展名。「复制文件内容」仅支持单个文本文件，大小上限默认为 1 MB。选中 PNG 等二进制文件时会隐藏此项。
 - 🔗 **复制适应性链接** —— 为选中的本地文件或文件夹创建适应性链接（默认快捷键 ⌃H），粘贴到 Obsidian、Apple 备忘录等笔记应用即可点击打开，文件移动或重命名后仍保持有效。
 - 💾 **查看磁盘占用** —— 在右键菜单顶部实时显示文件或文件夹大小，点击可查看子项占用排行，大目录扫描时逐批即时展示已统计项与扫描中目录，并支持逐级进入子目录查看。详情窗会过滤访达的 `.DS_Store` 写入和子目录中常见的 SQLite 临时文件活动，按 ⌘R 可重新统计。
-- 🔍 **快速搜索** —— 默认按 ⇧⌘G 替代系统「前往文件夹」。再按一次关闭，已固定的窗口在后台时会先回到前台。支持本机文件名实时搜索、分层排序（置顶 > 应用 > 可见文件 > 隐藏内容）、同层常用优先（置顶除外）、中文拼音与首字母检索、应用中文名与缩写直搜并回车启动、⌘D 或右键置顶、路径直达与 Tab 补全。首页先列出置顶项目，再保留最近使用的两项，剩余位置按使用频率和时间补足 8 项，下方显示常用目录。右键可置顶或从最近使用中移除。
+- 🔍 **快速搜索** —— 默认按 ⇧⌘G 替代系统「前往文件夹」。再按一次关闭，已固定的窗口在后台时会先回到前台。支持本机文件名实时搜索、分层排序（置顶 > 应用 > 可见文件 > 隐藏内容）、同层常用优先（置顶除外）、中文拼音与首字母检索、应用中文名与缩写直搜并回车启动、⌘D 或右键置顶、路径直达与 Tab 补全。关闭文件名索引后，仍可搜索标准应用目录中的应用。安装或移除应用后，列表也会更新。首页先列出置顶项目，再保留最近使用的两项，剩余位置按使用频率和时间补足 8 项，下方显示常用目录。右键可置顶或从最近使用中移除。
 - 📁 **移动到 / 复制到** —— 一键将选中项送到常用目录，支持按最近使用排序，耗时传输实时展示字节进度、支持中途取消并清理半成品，已完成项可按批撤销。
 - 🛠 **开发者工具** —— 集成复制哈希、符号链接、项目相对路径、目录树、文件比较、本地 Git 状态和自定义命令，可单独开关与排序。
 - 🖼️ **图片快速转换 / 缩放** —— 选中图片时可批量转换格式（PNG / JPEG / HEIC）或按常用尺寸等比缩放，并支持撤销。
@@ -415,10 +415,10 @@ killall Finder
 - 📄 **New File** — Create common text files, blank Office documents, custom templates, or new text and image files straight from the clipboard. In Settings → Context Menu, enable “Show Some Background Actions When Items Are Selected” (off by default) to create files alongside selected items, open Quick Search or toggle hidden files.
 - ✂️ **Cut / Paste** — Bring ⌘X / ⌘V cut-and-paste to Finder, moving files only on paste with a queue viewer to inspect or remove items.
 - 💻 **Open in Terminal / Editor** — Open the current location directly in your preferred terminal or code editor.
-- 📋 **Copy Path / File Name / File Content** — Copy paths in multiple formats, file names with or without extensions, or file contents directly.
+- 📋 **Copy Path / File Name / File Content** — Copy paths in multiple formats or file names with or without extensions. Copy File Content works with one text file at a time (default limit 1 MB) and is hidden for binary formats such as PNG.
 - 🔗 **Copy Adaptive Link** — Create resilient local file or folder links (default shortcut ⌃H) for Obsidian, Apple Notes, and other note apps that stay valid even after moving or renaming.
 - 💾 **Disk Usage** — View file or folder sizes right at the top of Finder’s right-click menu, with a drill-down breakdown that streams scanned items incrementally for large folders while showing pending subfolders. The refresh prompt filters out Finder’s `.DS_Store` writes and routine SQLite temporary file activity in subfolders. Press ⌘R to rescan.
-- 🔍 **Quick Search** — Replace Go to Folder (⇧⌘G by default) to search local files with tiered ranking (pinned > apps > visible files > hidden contents), a boost for recently and frequently opened or revealed items within each unpinned tier, Chinese pinyin and initials matching, localized app names and acronyms with Return-to-launch, ⌘D or right-click pinning, and path completion. Press the shortcut again to close Quick Search. If the window is pinned and in the background, the first press brings it forward. Quick Search shows pinned items first, then up to two recent items. Frequency and recency fill any remaining slots up to eight, followed by favorite folders. Right-click to pin or remove them from Recents.
+- 🔍 **Quick Search** — Replace Go to Folder (⇧⌘G by default) to search local files with tiered ranking (pinned > apps > visible files > hidden contents), a boost for recently and frequently opened or revealed items within each unpinned tier, Chinese pinyin and initials matching, localized app names and acronyms with Return-to-launch, ⌘D or right-click pinning, and path completion. Press the shortcut again to close Quick Search. If the window is pinned and in the background, the first press brings it forward. Even with filename indexing off, Quick Search finds apps in standard Applications folders and updates the list after you install or remove apps. Quick Search shows pinned items first, then up to two recent items. Frequency and recency fill any remaining slots up to eight, followed by favorite folders. Right-click to pin or remove them from Recents.
 - 📁 **Move To / Copy To** — Send selected items to favorite folders in one click with optional recent-first sorting, real-time byte progress, mid-transfer cancellation with automatic cleanup, and per-batch undo.
 - 🛠 **Developer Tools** — Copy hashes, create symlinks, copy relative paths or directory trees, compare files, manage local Git status, and run custom commands, each toggleable and reorderable.
 - 🖼️ **Image Convert / Scale** — Batch convert selected images (PNG / JPEG / HEIC) or resize them proportionally to preset dimensions, with undo support.

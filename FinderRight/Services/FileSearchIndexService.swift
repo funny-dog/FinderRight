@@ -180,6 +180,7 @@ final class FileSearchIndexService: ObservableObject {
 
     // 仅在 workQueue 读写的延迟调度状态
     private var pendingRebuildWork: DispatchWorkItem?
+    private var standardAppWatcher: SubtreeWatcher?
     private var unmountingVolumes: Set<String> = []
     private var unmountRecoveryWorks: [String: DispatchWorkItem] = [:]
 
@@ -293,9 +294,6 @@ final class FileSearchIndexService: ObservableObject {
         guard enabled else {
             stopAndClear(generation: generation, removeSnapshot: false)
             refreshRootStatuses()
-            workQueue.async { [weak self] in
-                self?.refreshStandardAppsOnWorkQueue(publishRevisionIfChanged: false)
-            }
             return
         }
         if alreadyRunning { return }
@@ -718,6 +716,7 @@ final class FileSearchIndexService: ObservableObject {
         removeVolumeObservers()
         stopEventStreamSync()
         workQueue.sync {
+            self.standardAppWatcher = nil
             // 退出可能早于排队的关闭任务，必须在这里落实用户的清理请求。
             if !enabled {
                 self.clearOnWorkQueue(generation: generation, removeSnapshot: true)
@@ -759,6 +758,28 @@ final class FileSearchIndexService: ObservableObject {
         workQueue.sync {
             self.refreshStandardAppsOnWorkQueue(publishRevisionIfChanged: false)
         }
+    }
+
+    /// 应用搜索独立于文件名索引。只补充监听索引未覆盖的标准目录，不扩大文件索引范围。
+    private func watchUnindexedStandardApps(coveredBy matcher: FileSearchIndexPolicy.PathMatcher?) {
+        guard eventStreamStarter == nil else { return }
+        let allowed = fixedRoots.map { FileSearchIndexPolicy.PathMatcher(roots: $0, home: homePath) }
+        let directories = FileSearchIndexPolicy.standardApplicationDirectories(home: homePath).filter { path in
+            if let allowed, allowed.matchRoot(forNormalizedPath: path) == nil { return false }
+            return matcher?.shouldProcessNormalizedEventPath(path) == nil
+        }
+        guard !directories.isEmpty else {
+            standardAppWatcher = nil
+            return
+        }
+        if standardAppWatcher == nil {
+            standardAppWatcher = SubtreeWatcher(queue: workQueue) { [weak self] changes in
+                // FSEvents 已合并同批目录变化，忽略应用包内部的文件写入。
+                guard changes.contains(where: { $0.requiresFullReset || !$0.path.lowercased().contains(".app/") }) else { return }
+                self?.refreshStandardAppsOnWorkQueue(publishRevisionIfChanged: true)
+            }
+        }
+        standardAppWatcher?.watch(Set(directories))
     }
 
     private func refreshStandardAppsOnWorkQueue(publishRevisionIfChanged: Bool) {
@@ -1241,6 +1262,7 @@ final class FileSearchIndexService: ObservableObject {
     }
 
     private func publishReadyState(index: FileSearchIndex, watching: Bool, generation: UInt64) {
+        watchUnindexedStandardApps(coveredBy: watching ? index.pathMatcher : nil)
         let count = index.activeCount
         let memBytes = index.estimatedMemoryBytes
         let diskBytes = Self.diskSnapshotSize(at: snapshotURL)
@@ -1266,7 +1288,13 @@ final class FileSearchIndexService: ObservableObject {
         stopEventStreamSync()
         workQueue.async { [weak self] in
             guard let self, self.currentGeneration() == generation else { return }
+            self.watchUnindexedStandardApps(coveredBy: nil)
             self.clearOnWorkQueue(generation: generation, removeSnapshot: removeSnapshot)
+            // 等同队列的监听启动后核对一次，避免切换期间漏掉应用变更。
+            self.workQueue.async { [weak self] in
+                guard let self, self.currentGeneration() == generation else { return }
+                self.refreshStandardAppsOnWorkQueue(publishRevisionIfChanged: true)
+            }
         }
     }
 

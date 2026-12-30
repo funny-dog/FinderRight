@@ -27,6 +27,42 @@ public enum SelectionKind: Equatable {
     case singleFolder                                                   // 单个文件夹
     case singleFile(isTextEligible: Bool, isArchive: Bool, isRegularFile: Bool = true, isLineCountable: Bool = false, isComparable: Bool = true, isPrintable: Bool = true) // 单个普通文件
     case multiple(count: Int, hasRegularFiles: Bool, hasArchives: Bool, canCompareFiles: Bool = false, hasPrintableFiles: Bool = false) // 多个文件/文件夹
+
+    /// 右键菜单同步构建，只为当前场景已启用的操作检查文件属性。
+    public static func resolve(_ urls: [URL], location: MenuTargetLocation, enabled: Set<String>,
+                               hasPrinter: Bool, textMaxBytes: Int64) -> Self {
+        guard location != .sidebar, let first = urls.first else { return .empty }
+        typealias C = MenuFeatureCatalog
+        let checkHash = enabled.contains(C.copyFileHash)
+        let checkArchive = enabled.contains(C.decompress)
+        let checkComparison = location == .items && enabled.contains(C.compareFiles)
+        let checkPrint = location == .items && hasPrinter && enabled.contains(C.print)
+        if urls.count > 1 {
+            return .multiple(
+                count: urls.count,
+                hasRegularFiles: checkHash && urls.prefix(50).contains(where: FileHasher.isRegularFile),
+                hasArchives: checkArchive && urls.contains { ArchiveKind.isArchive(fileName: $0.lastPathComponent) },
+                canCompareFiles: checkComparison && urls.count == 2 && urls.allSatisfy(ComparisonDocument.isMenuEligible),
+                hasPrintableFiles: checkPrint && urls.prefix(50).contains(where: PrintSupport.isPrintableForMenu)
+            )
+        }
+
+        // 包与指向目录的符号链接都不触发文件夹操作。
+        let attrs = try? FileManager.default.attributesOfItem(atPath: first.path)
+        if (attrs?[.type] as? FileAttributeType) == .typeDirectory,
+           (try? first.resourceValues(forKeys: [.isPackageKey]).isPackage) != true {
+            return .singleFolder
+        }
+        return .singleFile(
+            isTextEligible: enabled.contains(C.copyFileContent)
+                && FileContentReader.isEligibleForCopying(url: first, maxBytes: textMaxBytes),
+            isArchive: checkArchive && ArchiveKind.isArchive(fileName: first.lastPathComponent),
+            isRegularFile: checkHash && FileHasher.isRegularFile(first),
+            isLineCountable: location == .items && enabled.contains(C.lineCount) && LineCounter.isSupportedFile(first),
+            isComparable: checkComparison && ComparisonDocument.isMenuEligible(first),
+            isPrintable: checkPrint && PrintSupport.isPrintableForMenu(first)
+        )
+    }
 }
 
 /// 模板纯数据

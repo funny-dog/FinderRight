@@ -42,7 +42,7 @@ public struct QuickSearchTargetItem: Equatable {
             url: url, kind: .file,
             isArchive: ArchiveKind.isArchive(fileName: url.lastPathComponent),
             isRegularFile: FileHasher.isRegularFile(url),
-            isTextEligible: FileContentReader.isEligible(url: url, maxBytes: textMaxBytes),
+            isTextEligible: FileContentReader.isEligibleForCopying(url: url, maxBytes: textMaxBytes),
             isPrintable: PrintSupport.isPrintableOnDisk(url))
     }
 }

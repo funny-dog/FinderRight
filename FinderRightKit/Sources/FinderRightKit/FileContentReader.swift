@@ -1,4 +1,5 @@
 import Foundation
+import UniformTypeIdentifiers
 
 /// 复制文件内容的大小预设选项（KB）
 public enum CopyFileContentSizePreset: Int, CaseIterable, Identifiable {
@@ -32,7 +33,7 @@ public enum FileContentReadResult: Equatable {
 
 /// 快速复制文件文本内容读取器
 public enum FileContentReader {
-    /// 检查指定 URL 是否满足单选快速复制内容的条件（用于在构建菜单时快速过滤，避免无谓 I/O）
+    /// 复制、比较与打印共用的文件类型和大小检查。
     public static func isEligible(url: URL, maxBytes: Int64) -> Bool {
         guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
               values.isRegularFile == true,
@@ -40,6 +41,20 @@ public enum FileContentReader {
             return false
         }
         return Int64(size) <= maxBytes
+    }
+
+    /// 菜单与快速搜索只排除明确的二进制格式，未知类型留到实际复制时校验编码。
+    public static func isEligibleForCopying(url: URL, maxBytes: Int64) -> Bool {
+        guard isEligible(url: url, maxBytes: maxBytes) else { return false }
+        let ext = url.pathExtension.lowercased()
+        // SVG 是文本，.ts 等源码扩展名也可能被系统识别为视频。
+        if ext.isEmpty || ext == "svg" || LineCounter.isSupportedFile(url) { return true }
+        if ext == "svgz" || OfficeTemplate(rawValue: ext) != nil || ArchiveKind.isArchive(fileName: url.lastPathComponent) {
+            return false
+        }
+        guard let type = UTType(filenameExtension: ext), !type.conforms(to: .text) else { return true }
+        return !type.conforms(to: .image) && !type.conforms(to: .audiovisualContent)
+            && !type.conforms(to: .archive) && !type.conforms(to: .pdf)
     }
 
     /// 读取文件内容并转换为纯文本。若包含二进制空字节或无法按文本解码则拒绝

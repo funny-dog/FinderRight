@@ -127,6 +127,8 @@ enum QuickSearchActionTests {
                 Set(ids(QuickSearchActionCatalog.available(context: .selection(urls), snapshot: all)))
             }
             try assertTrue(available([text]).contains(QuickSearchActionID.copyFileContent))
+            try assertTrue(!available([png]).contains(QuickSearchActionID.copyFileContent))
+            try assertTrue(!available([zip]).contains(QuickSearchActionID.copyFileContent))
             try assertTrue(!available([text, png]).contains(QuickSearchActionID.copyFileContent), "多选不复制内容")
             try assertTrue(available([png]).isSuperset(of: [QuickSearchActionID.convertImage, QuickSearchActionID.scaleImage]))
             try assertTrue(!available([png, text]).contains(QuickSearchActionID.convertImage), "混选非图片不放行")

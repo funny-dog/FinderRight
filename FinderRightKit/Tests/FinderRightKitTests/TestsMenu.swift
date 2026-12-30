@@ -24,6 +24,44 @@ enum MenuTests {
             }
         }
 
+        runTest("菜单选区：单选只检查已开启的功能，图片与文本的入口不同") {
+            typealias C = MenuFeatureCatalog
+            let dir = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let source = dir.appendingPathComponent("main.swift")
+            let image = dir.appendingPathComponent("icon.png")
+            try Data("print(1)".utf8).write(to: source)
+            try Data([0x89, 0x50, 0x4E, 0x47]).write(to: image)
+            func resolve(_ url: URL, _ enabled: Set<String>) -> SelectionKind {
+                .resolve([url], location: .items, enabled: enabled, hasPrinter: true, textMaxBytes: 1024)
+            }
+            try assertEqual(resolve(source, [C.copyFileContent]),
+                            .singleFile(isTextEligible: true, isArchive: false, isRegularFile: false,
+                                        isComparable: false, isPrintable: false))
+            let enabled: Set<String> = [C.copyFileContent, C.copyFileHash, C.lineCount, C.compareFiles, C.print]
+            try assertEqual(resolve(source, enabled), .singleFile(isTextEligible: true, isArchive: false, isLineCountable: true))
+            try assertEqual(resolve(image, enabled), .singleFile(isTextEligible: false, isArchive: false, isComparable: false))
+            try assertEqual(resolve(dir, []), .singleFolder)
+        }
+
+        runTest("菜单选区：多选按开关和打印机状态检查，侧栏忽略窗口选区") {
+            typealias C = MenuFeatureCatalog
+            let dir = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let files = ["a.txt", "b.txt"].map { dir.appendingPathComponent($0) }
+            for file in files { try Data().write(to: file) }
+            let enabled: Set<String> = [C.copyFileHash, C.compareFiles, C.print]
+            func resolve(_ features: Set<String>, printer: Bool = true, location: MenuTargetLocation = .items) -> SelectionKind {
+                .resolve(files, location: location, enabled: features, hasPrinter: printer, textMaxBytes: 1024)
+            }
+            try assertEqual(resolve([]), .multiple(count: 2, hasRegularFiles: false, hasArchives: false))
+            try assertEqual(resolve(enabled, printer: false),
+                            .multiple(count: 2, hasRegularFiles: true, hasArchives: false, canCompareFiles: true))
+            try assertEqual(resolve(enabled), .multiple(count: 2, hasRegularFiles: true, hasArchives: false,
+                                                       canCompareFiles: true, hasPrintableFiles: true))
+            try assertEqual(resolve(enabled, location: .sidebar), .empty)
+        }
+
         runTest("菜单树：主目录与受保护目录按源路径能力隐藏菜单项") {
             typealias C = MenuFeatureCatalog
             let cmd = DeveloperCommand(id: "echo", name: "Echo", script: "echo hi", isEnabled: true)
@@ -1067,6 +1105,23 @@ enum MenuTests {
                     }
                 }
             }
+        }
+
+        runTest("FileContentReader 复制预检排除常见二进制格式，保留源码和未知类型") {
+            let dir = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: dir) }
+            func eligible(_ name: String) throws -> Bool {
+                let url = dir.appendingPathComponent(name)
+                try Data("test".utf8).write(to: url)
+                return FileContentReader.isEligibleForCopying(url: url, maxBytes: 4)
+            }
+            for name in ["a.PNG", "a.jpg", "a.svgz", "a.mp4", "a.zip", "a.tar.gz", "a.pdf", "a.docx"] {
+                try assertTrue(!eligible(name), name)
+            }
+            for name in ["a.svg", "a.ts", "a.swift", "a.txt", "Makefile", "a.unknownext"] {
+                try assertTrue(eligible(name), name)
+            }
+            try assertTrue(!FileContentReader.isEligibleForCopying(url: dir.appendingPathComponent("a.ts"), maxBytes: 3))
         }
 
         runTest("FileContentReader 资格预检与多格式文本读取") {

@@ -61,9 +61,14 @@ class FinderSync: FIFinderSync {
         CutQueueChangeNotifier.observe { [weak self] in self?.handleCutQueueChanged() }
 
         // 后台预热编辑器与图标（派发即返回，不阻塞 init）
-        Self.refreshInstalledEditorsAsync()
         DispatchQueue.global(qos: .utility).async {
-            _ = Self.favoriteAvailability.unavailablePaths(in: SharedConfig.shared.favoriteDirectories)
+            let config = SharedConfig.shared
+            if config.isActionEnabled(MenuFeatureCatalog.openEditor) {
+                Self.refreshInstalledEditorsAsync()
+            }
+            if config.isActionEnabled(MenuFeatureCatalog.moveTo) || config.isActionEnabled(MenuFeatureCatalog.copyTo) {
+                _ = Self.favoriteAvailability.unavailablePaths(in: config.favoriteDirectories)
+            }
         }
 
         let initMs = (ProcessInfo.processInfo.systemUptime - Self.initStartUptime) * 1000
@@ -344,7 +349,8 @@ class FinderSync: FIFinderSync {
     override func menu(for menuKind: FIMenuKind) -> NSMenu {
         let menuStart = ProcessInfo.processInfo.systemUptime
         // 读取主 App 设置界面最新写入的功能开关 / 终端 / 编辑器偏好
-        SharedConfig.shared.reload()
+        let config = SharedConfig.shared
+        config.reload()
 
         let (directory, selected, target) = currentContext()
         let hasSelection = !selected.isEmpty
@@ -352,7 +358,7 @@ class FinderSync: FIFinderSync {
             + (selected.count > 10 ? "..." : "")
         logToFile("menu(for:) kind=\(menuKind.rawValue) selected=\(selected.count) exts=[\(exts)] dir=\(directory?.lastPathComponent ?? "nil")")
 
-        let style = SharedConfig.shared.menuIconStyle
+        let style = config.menuIconStyle
 
         // 剪切队列状态：剪切 / 粘贴 / 取消剪切的显示与文案都依赖它
         let cutPaths = currentCutQueuePaths()
@@ -389,130 +395,91 @@ class FinderSync: FIFinderSync {
             showsDiskUsage = false
         }
 
-        // 解析选中项类型
-        let selectionKind: SelectionKind
-        if selected.isEmpty {
-            selectionKind = .empty
-        } else if selected.count == 1, let first = selected.first {
-            // 仅把真实且非包（非 `.app`/`.rtfd`）目录视为文件夹；符号链接指向目录时不应误触发文件夹动作
-            let attrs = try? FileManager.default.attributesOfItem(atPath: first.path)
-            let isRealDirectory = (attrs?[.type] as? FileAttributeType) == .typeDirectory
-            let isPackage = isRealDirectory && ((try? first.resourceValues(forKeys: [.isPackageKey]).isPackage) ?? false)
-            if isRealDirectory && !isPackage {
-                selectionKind = .singleFolder
-            } else {
-                let isText = FileContentReader.isEligible(url: first, maxBytes: SharedConfig.shared.copyFileContentMaxBytes)
-                let isArchive = ArchiveKind.isArchive(fileName: first.lastPathComponent)
-                let isLineCountable = LineCounter.isSupportedFile(first)
-                let isComparable = ComparisonDocument.isMenuEligible(first)
-                let isPrintable = PrintSupport.isPrintableForMenu(first)
-                selectionKind = .singleFile(
-                    isTextEligible: isText,
-                    isArchive: isArchive,
-                    isRegularFile: FileHasher.isRegularFile(first),
-                    isLineCountable: isLineCountable,
-                    isComparable: isComparable,
-                    isPrintable: isPrintable
-                )
-            }
-        } else {
-            let hasRegular = selected.prefix(50).contains(where: FileHasher.isRegularFile)
-            let hasArchives = selected.contains(where: { ArchiveKind.isArchive(fileName: $0.lastPathComponent) })
-            let canCompare = selected.count == 2 && selected.allSatisfy(ComparisonDocument.isMenuEligible)
-            let hasPrintable = selected.prefix(50).contains(where: PrintSupport.isPrintableForMenu)
-            selectionKind = .multiple(
-                count: selected.count,
-                hasRegularFiles: hasRegular,
-                hasArchives: hasArchives,
-                canCompareFiles: canCompare,
-                hasPrintableFiles: hasPrintable
-            )
-        }
+        typealias C = MenuFeatureCatalog
+        var enabledFeatureIds = Set(C.all.lazy.map(\.id).filter(config.isActionEnabled))
+        let hasPrinter = enabledFeatureIds.contains(C.print) && config.hasAvailablePrinters
+        let selectionKind = SelectionKind.resolve(
+            selected, location: location, enabled: enabledFeatureIds,
+            hasPrinter: hasPrinter, textMaxBytes: config.copyFileContentMaxBytes
+        )
         let isContainerContext = location == .container || location == .sidebar
         directoryTreeTarget = isContainerContext ? directory
             : (selectionKind == .singleFolder ? selected.first : nil)
-        activeDeveloperCommands = SharedConfig.shared.developerToolsEnabled ? SharedConfig.shared.developerCommands : []
+        activeDeveloperCommands = config.developerToolsEnabled ? config.developerCommands : []
         commandSelection = isContainerContext ? [] : selected
         commandDirectory = directory
 
         // 剪切队列状态判断
-        let cutState = CutState.evaluate(
+        let cutState = hasCut ? CutState.evaluate(
             cutPaths: cutPaths,
             selectedPaths: selected.map(\.path),
             targetDirectory: directory?.path
-        )
+        ) : CutState(count: 0, isSelectionSubsetOfCut: false)
 
         // 菜单标题、模板和剪贴板新建共用同一个目录，执行时不再跟随选区变化。
-        var enabledFeatureIds = Set(MenuFeatureCatalog.all.map(\.id).filter { SharedConfig.shared.isActionEnabled($0) })
-        let showBackgroundActions = menuKind == .contextualMenuForItems && SharedConfig.shared.showBackgroundActionsOnSelection
-        let needsDirectory = enabledFeatureIds.contains(MenuFeatureCatalog.newFile)
+        let showBackgroundActions = menuKind == .contextualMenuForItems && config.showBackgroundActionsOnSelection
+        let needsDirectory = enabledFeatureIds.contains(C.newFile)
             && (isContainerContext || selected.isEmpty || showBackgroundActions)
         newFileDirectory = needsDirectory ? location.newFileDirectory(target: target, selection: selected) : nil
-        if newFileDirectory == nil { enabledFeatureIds.remove(MenuFeatureCatalog.newFile) }
+        if newFileDirectory == nil { enabledFeatureIds.remove(C.newFile) }
         let newFileDirectoryName = newFileDirectory.map { url in
             showBackgroundActions && selectionKind == .singleFolder
                 ? FileManager.default.displayName(atPath: url.path) : url.lastPathComponent
         }
 
         // 新建文件模板缓存与纯数据
-        let customTemplates = SharedConfig.shared.customFileTemplates
-        let order = SharedConfig.shared.newFileOrder
-        let hidden = SharedConfig.shared.hiddenNewFileTemplates
-        let allTemplates = NewFileTemplateCatalog.resolvedTemplates(order: order, customTemplates: customTemplates)
-        let activeTemplates = allTemplates.filter { !hidden.contains($0.id) }
-        self.activeNewFileTemplates = activeTemplates
-        let templateData = activeTemplates.enumerated().map { index, item in
+        if newFileDirectory != nil {
+            let hidden = config.hiddenNewFileTemplates
+            activeNewFileTemplates = NewFileTemplateCatalog.resolvedTemplates(
+                order: config.newFileOrder, customTemplates: config.customFileTemplates
+            ).filter { !hidden.contains($0.id) }
+        } else {
+            activeNewFileTemplates = []
+        }
+        let templateData = activeNewFileTemplates.enumerated().map { index, item in
             let name = item.isCustom ? (item.name.isEmpty ? ".\(item.fileExtension)" : "\(item.name) (.\(item.fileExtension))") : item.name
             return MenuTemplateData(id: item.id, displayName: name, systemImage: item.systemImage, tint: item.tint, tag: index, isCustom: item.isCustom)
         }
 
         // 终端配置与纯数据
-        let terminals = TerminalCatalog.menuTerminals(
-            selected: SharedConfig.shared.selectedTerminals,
-            preferred: SharedConfig.shared.preferredTerminal,
-            order: SharedConfig.shared.terminalOrder)
+        let terminals = enabledFeatureIds.contains(C.openTerminal) ? TerminalCatalog.menuTerminals(
+            selected: config.selectedTerminals,
+            preferred: config.preferredTerminal,
+            order: config.terminalOrder) : []
         self.terminalMenuIds = terminals.map(\.bundleIdentifier)
         let terminalData = terminals.enumerated().map { index, t in
             MenuTerminalData(bundleIdentifier: t.bundleIdentifier, name: t.name, icon: t.icon, tag: index)
         }
 
         // 编辑器配置与纯数据
-        let editors = self.installedEditors()
+        let needsEditors = enabledFeatureIds.contains(C.openEditor) && (hasSelection || location == .sidebar)
+        let editors = needsEditors ? installedEditors() : []
         cacheEditorMenuIds(editors)
         let editorData = editors.enumerated().map { index, e in
             MenuEditorData(bundleIdentifier: e.id, name: e.name, icon: nil, tag: index)
         }
 
         // 常用目录配置与纯数据
-        let favorites = SharedConfig.shared.orderedFavoriteDirectories
-        let unavailable = Self.favoriteAvailability.unavailablePaths(in: favorites)
-        let names = FavoriteDirectories.displayNames(for: favorites, home: IPCBridge.realUserHomeDirectory.path)
-        let favoriteData = zip(favorites, names).enumerated().map { index, pair in
-            let (path, name) = pair
-            let isUnav = unavailable.contains(path)
-            let canTransfer = !isUnav && selected.contains {
-                FileTransferCheck.check(source: normalizePath($0.path), destinationDirectory: path, mode: .move) == .ok
-            }
-            let canCopy = !isUnav && selected.contains {
-                FileTransferCheck.check(source: normalizePath($0.path), destinationDirectory: path, mode: .copy) == .ok
-            }
-            return MenuFavoriteData(path: path, displayName: name, isUnavailable: isUnav, canTransfer: canTransfer, tag: index, canCopy: canCopy)
-        }
+        let needsMove = !commandSelection.isEmpty && enabledFeatureIds.contains(C.moveTo)
+        let needsCopy = !commandSelection.isEmpty && enabledFeatureIds.contains(C.copyTo)
+        let favoriteData = needsMove || needsCopy
+            ? Self.favoriteMenuData(for: commandSelection, move: needsMove, copy: needsCopy) : []
 
-        let undoTitle: String? = UndoMenuState.read().flatMap {
+        let undoState = enabledFeatureIds.contains(C.undo) ? UndoMenuState.read() : nil
+        let undoTitle = undoState.flatMap {
             $0.showsInContextMenu ? UndoText.menuTitle(for: $0, localize: self.L) : nil
         }
         let imageState: ImageMenuState? = location == .items
-            && SharedConfig.shared.isActionEnabled(MenuFeatureCatalog.imageTools)
+            && enabledFeatureIds.contains(C.imageTools)
             ? ImageMenuState.evaluate(selection: selected) : nil
 
         // 磁盘占用文案必须先算好再构建菜单：菜单由 Finder 进程复制后绘制，
         // 返回之后再改标题不会刷新。算不出来时显示「正在计算」，主 App 会继续算完并缓存。
         // 未开启该功能时直接跳过，绝不在右键菜单弹出路径上发起同步 IPC 阻塞。
-        let isDiskUsageEnabled = showsDiskUsage && SharedConfig.shared.isActionEnabled(MenuFeatureCatalog.diskUsage)
+        let isDiskUsageEnabled = showsDiskUsage && enabledFeatureIds.contains(C.diskUsage)
         let diskUsage = isDiskUsageEnabled ? diskUsageItem(for: selected, directory: directory, location: location) : nil
 
-        let isPermissionsEnabled = SharedConfig.shared.developerToolsEnabled && SharedConfig.shared.isActionEnabled(MenuFeatureCatalog.filePermissions)
+        let isPermissionsEnabled = enabledFeatureIds.contains(C.filePermissions)
         let filePermissions = isPermissionsEnabled ? filePermissionsItem(for: selected, directory: directory, location: location) : nil
         self.permissionsTarget = filePermissions?.target
 
@@ -528,7 +495,7 @@ class FinderSync: FIFinderSync {
         if location == .items,
            !commandSelection.isEmpty,
            allowsSelectionSource,
-           SharedConfig.shared.isActionEnabled(MenuFeatureCatalog.hideItems) {
+           enabledFeatureIds.contains(C.hideItems) {
             selectionHiddenState = ItemVisibility.inspectSelectionState(urls: commandSelection)
         } else {
             selectionHiddenState = .none
@@ -538,13 +505,13 @@ class FinderSync: FIFinderSync {
             location: location,
             selection: selectionKind,
             enabledFeatureIds: enabledFeatureIds,
-            menuOrder: SharedConfig.shared.menuOrder,
-            developerMenuOrder: SharedConfig.shared.developerMenuOrder,
+            menuOrder: config.menuOrder,
+            developerMenuOrder: config.developerMenuOrder,
             developerCommands: activeDeveloperCommands,
             cutState: cutState,
             undoTitle: undoTitle,
             newFileTemplates: templateData,
-            newFileFromClipboard: SharedConfig.shared.newFileFromClipboard,
+            newFileFromClipboard: newFileDirectory != nil && config.newFileFromClipboard,
             showBackgroundActionsOnSelection: showBackgroundActions,
             newFileDirectoryName: newFileDirectoryName,
             terminals: terminalData,
@@ -556,17 +523,19 @@ class FinderSync: FIFinderSync {
             isDiskUsageInteractive: diskUsage?.isInteractive ?? false,
             filePermissionsTitle: filePermissions?.title,
             filePermissionsToolTip: filePermissions?.toolTip,
-            hasAvailablePrinters: SharedConfig.shared.hasAvailablePrinters,
+            hasAvailablePrinters: hasPrinter,
             allowsDirectorySource: allowsDirectorySource,
             allowsSelectionSource: allowsSelectionSource,
             selectionHiddenState: selectionHiddenState
         )
 
         let nodes = MenuTreeBuilder.buildMenuTree(input: input)
-        let showShortcuts = menuKind != .toolbarItemMenu && SharedConfig.shared.showMenuShortcuts
+        let usesNativeShortcuts = menuKind == .toolbarItemMenu
+        let showShortcuts = !usesNativeShortcuts && config.showMenuShortcuts
+        let shortcuts = usesNativeShortcuts || showShortcuts ? config.shortcuts : [:]
         let menu = renderMenu(nodes: nodes, editors: editors, style: style,
-                              shortcuts: SharedConfig.shared.shortcuts, showShortcuts: showShortcuts,
-                              usesNativeShortcuts: menuKind == .toolbarItemMenu)
+                              shortcuts: shortcuts, showShortcuts: showShortcuts,
+                              usesNativeShortcuts: usesNativeShortcuts)
 
         // 冷启动打点：仅首次菜单记录 init→首菜单间隔与菜单构建耗时，之后执行延后初始化
         if !didScheduleSymbolPreload {
@@ -577,6 +546,24 @@ class FinderSync: FIFinderSync {
             DispatchQueue.main.async { Self.preloadSymbols() }
         }
         return menu
+    }
+
+    private static func favoriteMenuData(for selected: [URL], move: Bool, copy: Bool) -> [MenuFavoriteData] {
+        let favorites = SharedConfig.shared.orderedFavoriteDirectories
+        guard !favorites.isEmpty else { return [] }
+        let unavailable = Self.favoriteAvailability.unavailablePaths(in: favorites)
+        let names = FavoriteDirectories.displayNames(for: favorites, home: IPCBridge.realUserHomeDirectory.path)
+        return zip(favorites, names).enumerated().map { index, pair in
+            let (path, name) = pair
+            let isUnav = unavailable.contains(path)
+            let canTransfer = move && !isUnav && selected.contains {
+                FileTransferCheck.check(source: normalizePath($0.path), destinationDirectory: path, mode: .move) == .ok
+            }
+            let canCopy = copy && !isUnav && selected.contains {
+                FileTransferCheck.check(source: normalizePath($0.path), destinationDirectory: path, mode: .copy) == .ok
+            }
+            return MenuFavoriteData(path: path, displayName: name, isUnavailable: isUnav, canTransfer: canTransfer, tag: index, canCopy: canCopy)
+        }
     }
 
     // MARK: - 磁盘占用
