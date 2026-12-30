@@ -311,15 +311,27 @@ struct ToolViewChecks {
                     discoveredFileCount: 0,
                     isDirectoryEnumerationFinished: false
                 ))
-                // 2) 平铺文件批次到达
+                // 1.5) 慢子目录扫描中回报部分字节（2048 -> 4096）
+                onProgress(DiskUsageProgress(
+                    directoryURL: url,
+                    completedItems: [],
+                    pendingDirectories: [slowPending],
+                    accumulatedBytes: 2048,
+                    discoveredDirectoryCount: 1,
+                    discoveredFileCount: 0,
+                    isDirectoryEnumerationFinished: false,
+                    pendingDirectoryBytes: [slowPending.path: 2048]
+                ))
+                // 2) 平铺文件批次到达（4096）+ 慢子目录涨到 4096，实时总计 8192
                 onProgress(DiskUsageProgress(
                     directoryURL: url,
                     completedItems: [fastFile],
                     pendingDirectories: [slowPending],
-                    accumulatedBytes: 4096,
+                    accumulatedBytes: 8192,
                     discoveredDirectoryCount: 1,
                     discoveredFileCount: 1,
-                    isDirectoryEnumerationFinished: true
+                    isDirectoryEnumerationFinished: true,
+                    pendingDirectoryBytes: [slowPending.path: 4096]
                 ))
                 enteredSlow.signal()
                 _ = releaseSlow.wait(timeout: .now() + 5)
@@ -333,8 +345,11 @@ struct ToolViewChecks {
         precondition(enteredSlow.wait(timeout: .now() + 5) == .success)
         waitUntil(timeout: 3) {
             streamModel.isLoading && streamModel.partialItems.count == 1
-                && streamModel.pendingDirectories == [slowPending]
-                && streamModel.accumulatedBytes == 4096
+                && streamModel.pendingDirectories.count == 1
+                && streamModel.pendingDirectories[0].path == slowPending.path
+                && streamModel.pendingDirectories[0].partialBytes == 4096
+                && streamModel.latestGrowingPendingPaths.contains(slowPending.path)
+                && streamModel.accumulatedBytes == 8192
         }
         precondition(streamModel.breakdown == nil, "未完成前不应产出终态 breakdown")
         precondition(FinderRightService.recordedBreakdowns == 0, "中间态绝不能写入缓存")

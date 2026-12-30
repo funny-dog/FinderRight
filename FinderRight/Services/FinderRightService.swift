@@ -297,10 +297,29 @@ final class FinderRightService {
     /// 仅缓存目录；单文件走微秒级 `lstat` 实时读取。
     /// 缓存配合 FSEvents 被动失效：只移除受变更路径影响的缓存条目，绝不后台重扫，
     /// 10 分钟 TTL 仅作网络卷或异常事件时的兜底上限。
-    private static let diskUsageCache = DiskUsageCache(capacity: 512)
+    private static let normalizedUserHomePath = DiskUsage.normalizedEventPath(IPCBridge.realUserHomeDirectory.path)
+    private static let diskUsageCache = DiskUsageCache(
+        capacity: 512,
+        changeFilter: { eventPath, cachedPath in
+            DiskUsage.isRelevantChange(
+                eventPath: eventPath,
+                watching: cachedPath,
+                homePath: normalizedUserHomePath,
+                ignoreLibraryVolatileSubtrees: true,
+                alreadyNormalized: true
+            )
+        },
+        backgroundNoiseFilter: { eventPath in
+            DiskUsage.isBackgroundCacheNoise(
+                eventPath: eventPath,
+                homePath: normalizedUserHomePath,
+                alreadyNormalized: true
+            )
+        }
+    )
     static let diskUsageCacheTTL: TimeInterval = 600
 
-    /// 缓存失效监听队列与 FSEvents 子树监视器（只负责标脏，不触发扫描）
+    /// 缓存失效监听队列与 FSEvents 子树监视器（开启文件级事件以便精确过滤 .DS_Store / SQLite / 后台缓存噪声）
     private static let diskUsageWatcherQueue = DispatchQueue(
         label: "com.finderright.app.diskusage.watcher",
         qos: .utility
@@ -372,10 +391,11 @@ final class FinderRightService {
     ) {
         var storedAny = false
         let rootPath = DiskUsage.canonicalPath(for: breakdown.directoryURL)
+        let latestRootStamp = DiskUsageStamp.captureDirectory(atPath: breakdown.directoryURL.path) ?? rootStamp
         if diskUsageCache.store(
             breakdown.totalBytes,
             for: rootPath,
-            stamp: rootStamp,
+            stamp: latestRootStamp,
             ifNotInvalidatedSince: startRevision
         ) {
             storedAny = true

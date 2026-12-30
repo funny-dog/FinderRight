@@ -679,6 +679,188 @@ enum DeveloperTests {
             try assertTrue(callbackCount < 12, "高频完成应自动合并回调，实际回调次数：\(callbackCount)")
         }
 
+        runTest("磁盘占用 流式扫描：子目录扫描中实时上报部分字节且单调不重复计入") {
+            let root = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: root) }
+
+            let bigDir = root.appendingPathComponent("big-folder", isDirectory: true)
+            for idx in 0..<4 {
+                let nested = bigDir.appendingPathComponent("part-\(idx)", isDirectory: true)
+                try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+                try Data(repeating: UInt8(65 + idx), count: 8192).write(to: nested.appendingPathComponent("chunk.bin"))
+            }
+
+            let stateLock = NSLock()
+            var partialSeries: [Int64] = []
+            var accumulatedSeries: [Int64] = []
+            var monotonicBroken = false
+            var lastPartial: Int64 = 0
+            var lastAccumulated: Int64 = 0
+
+            let result = DiskUsage.inspectDirectChildren(
+                at: root,
+                concurrency: 1,
+                partialReportInterval: 0,
+                onProgress: { progress in
+                    stateLock.lock()
+                    if progress.accumulatedBytes < lastAccumulated {
+                        monotonicBroken = true
+                    }
+                    lastAccumulated = progress.accumulatedBytes
+                    accumulatedSeries.append(progress.accumulatedBytes)
+
+                    if let partial = progress.pendingDirectoryBytes[bigDir.path] {
+                        if partial < lastPartial {
+                            monotonicBroken = true
+                        }
+                        lastPartial = partial
+                        partialSeries.append(partial)
+                    }
+                    stateLock.unlock()
+                }
+            )
+
+            let baseline = DiskUsage.inspectDirectChildren(at: root, concurrency: 1)
+            try assertEqual(result, baseline, "带部分字节上报的流式结果必须与基线完全一致")
+            try assertTrue(!monotonicBroken, "进行中部分字节与总累计字节必须严格单调不回退")
+            try assertTrue(!partialSeries.isEmpty, "大子目录扫描期间应上报至少一次进行中部分字节")
+            if let finalTotal = result?.totalBytes {
+                try assertTrue((partialSeries.max() ?? 0) <= finalTotal, "进行中部分字节不得超过最终目录总占用")
+                try assertTrue((accumulatedSeries.max() ?? 0) <= finalTotal, "实时总计不得因部分字节与终值双计而超出最终总占用")
+            }
+        }
+
+        runTest("磁盘占用 缓存噪声过滤：后台高频写入不拒存也不误删主目录与 Library 缓存") {
+            let root = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: root) }
+
+            let fakeHome = root.appendingPathComponent("home", isDirectory: true)
+            let library = fakeHome.appendingPathComponent("Library", isDirectory: true)
+            let caches = library.appendingPathComponent("Caches/App", isDirectory: true)
+            let downloads = fakeHome.appendingPathComponent("Downloads", isDirectory: true)
+            try FileManager.default.createDirectory(at: caches, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: true)
+
+            let homePath = DiskUsage.canonicalPath(for: fakeHome)
+            let libraryPath = DiskUsage.canonicalPath(for: library)
+            let downloadsPath = DiskUsage.canonicalPath(for: downloads)
+
+            let cache = DiskUsageCache(
+                capacity: 32,
+                changeFilter: { eventPath, cachedPath in
+                    DiskUsage.isRelevantChange(
+                        eventPath: eventPath,
+                        watching: cachedPath,
+                        homePath: homePath,
+                        ignoreLibraryVolatileSubtrees: true
+                    )
+                },
+                backgroundNoiseFilter: { eventPath in
+                    DiskUsage.isBackgroundCacheNoise(eventPath: eventPath, homePath: homePath)
+                }
+            )
+
+            let startRev = cache.currentRevision()
+            // 模拟扫描期间产生大量系统后台噪声（超过 128 条历史上限）
+            for i in 0..<150 {
+                let removed = cache.invalidate(changedPath: caches.appendingPathComponent("entry-\(i).tmp").path)
+                try assertEqual(removed, 0)
+            }
+            _ = cache.invalidate(changedPath: fakeHome.appendingPathComponent(".DS_Store").path)
+
+            // 扫描完成后应成功回写主目录与 Library 缓存，不得被系统噪声拒存
+            try assertTrue(cache.store(100_000, for: homePath, ifNotInvalidatedSince: startRev))
+            try assertTrue(cache.store(60_000, for: libraryPath, ifNotInvalidatedSince: startRev))
+            try assertTrue(cache.store(20_000, for: downloadsPath, ifNotInvalidatedSince: startRev))
+
+            // 写入后的持续后台噪声不得清除已建缓存
+            try assertEqual(cache.invalidate(changedPath: caches.appendingPathComponent("after.log").path), 0)
+            try assertEqual(cache.invalidate(changedPath: fakeHome.appendingPathComponent(".DS_Store").path), 0)
+            try assertEqual(cache.value(for: homePath, ttl: 60), 100_000)
+            try assertEqual(cache.value(for: libraryPath, ttl: 60), 60_000)
+
+            // 真实用户文件变更必须精准失效对应目录及其祖先，不影响无关兄弟目录
+            try assertEqual(cache.invalidate(changedPath: downloads.appendingPathComponent("movie.mp4").path), 2)
+            try assertNil(cache.value(for: downloadsPath, ttl: 60))
+            try assertNil(cache.value(for: homePath, ttl: 60))
+            try assertEqual(cache.value(for: libraryPath, ttl: 60), 60_000)
+        }
+
+        runTest("磁盘占用 共享工作窃取池：单棵深层子树多核并行、跨分支硬链接去重与无权目录容错") {
+            let root = makeTempDirectory()
+            defer {
+                // 清理前恢复权限确保临时目录可删除
+                let blockedRoot = root.appendingPathComponent("blocked-root")
+                try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: blockedRoot.path)
+                let blockedDeep = root.appendingPathComponent("only-giant/l1/l2/blocked-deep")
+                try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: blockedDeep.path)
+                try? FileManager.default.removeItem(at: root)
+            }
+
+            let giant = root.appendingPathComponent("only-giant", isDirectory: true)
+            let deepHub = giant.appendingPathComponent("l1/l2", isDirectory: true)
+            try FileManager.default.createDirectory(at: deepHub, withIntermediateDirectories: true)
+
+            let originFile = deepHub.appendingPathComponent("shared-origin.bin")
+            try Data(repeating: 0x5A, count: 16 * 1024).write(to: originFile)
+
+            for b in 0..<12 {
+                let branch = deepHub.appendingPathComponent("branch-\(b)", isDirectory: true)
+                for leaf in 0..<3 {
+                    let leafDir = branch.appendingPathComponent("leaf-\(leaf)", isDirectory: true)
+                    try FileManager.default.createDirectory(at: leafDir, withIntermediateDirectories: true)
+                    try Data(repeating: UInt8(b + leaf), count: 4096).write(to: leafDir.appendingPathComponent("f.bin"))
+                }
+                // 在不同深层分支中创建指向同一文件的硬链接，验证多核共享池下不会重复计数
+                if b % 3 == 0 {
+                    try FileManager.default.linkItem(at: originFile, to: branch.appendingPathComponent("hardlink-\(b).bin"))
+                }
+            }
+
+            // 深层不可读子目录（应跳过且不影响 only-giant 统计）
+            let blockedDeep = deepHub.appendingPathComponent("blocked-deep", isDirectory: true)
+            try FileManager.default.createDirectory(at: blockedDeep, withIntermediateDirectories: true)
+            try Data(repeating: 1, count: 4096).write(to: blockedDeep.appendingPathComponent("secret.bin"))
+            try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: blockedDeep.path)
+
+            // 顶层不可读一级目录（应跳过且不伪造 0 字节）
+            let blockedRoot = root.appendingPathComponent("blocked-root", isDirectory: true)
+            try FileManager.default.createDirectory(at: blockedRoot, withIntermediateDirectories: true)
+            try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: blockedRoot.path)
+
+            let serialBreakdown = DiskUsage.inspectDirectChildren(at: root, concurrency: 1)
+            let parallelBreakdown = DiskUsage.inspectDirectChildren(at: root, concurrency: 4)
+            let stateLock = NSLock()
+            var partialCount = 0
+            var lastAcc: Int64 = 0
+            var monotonic = true
+            let streamedParallel = DiskUsage.inspectDirectChildren(
+                at: root,
+                concurrency: 4,
+                partialReportInterval: 0,
+                onProgress: { p in
+                    stateLock.lock()
+                    if p.accumulatedBytes < lastAcc { monotonic = false }
+                    lastAcc = p.accumulatedBytes
+                    if p.pendingDirectoryBytes[giant.path] != nil { partialCount += 1 }
+                    stateLock.unlock()
+                }
+            )
+
+            try assertEqual(parallelBreakdown, serialBreakdown, "4 路共享池与单线程扫描结果必须 1 字节不差")
+            try assertEqual(streamedParallel, serialBreakdown, "带流式部分字节上报的 4 路共享池结果必须与单线程一致")
+            try assertTrue(monotonic, "共享池多核流式累计字节必须单调不倒退")
+            try assertTrue(partialCount > 0, "单棵深层大目录在 4 路共享池下应产出实时部分字节上报")
+            if geteuid() != 0 {
+                try assertEqual(parallelBreakdown?.items.map(\.name), ["only-giant"], "不可读顶层目录应跳过不伪造零字节")
+            }
+
+            let directSerial = DiskUsage.allocatedBytes(at: giant, concurrency: 1)
+            let directParallel = DiskUsage.allocatedBytes(at: giant, concurrency: 4)
+            try assertEqual(directParallel, directSerial, "allocatedBytes 复用共享池后多核与单核结果必须完全一致")
+            try assertEqual(directParallel, parallelBreakdown?.items.first?.bytes)
+        }
+
         // MARK: - 开发者工具与自定义命令
 
         runTest("开发者工具：项目相对路径、多选、嵌套仓库与仓库根") {

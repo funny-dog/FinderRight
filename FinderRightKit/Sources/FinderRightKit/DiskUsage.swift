@@ -119,6 +119,7 @@ public enum DiskUsage {
         batchBufferSize: Int = 256 * 1024,
         isCancelled: @escaping () -> Bool = { false },
         directoryBytesResolver: ((URL, Date?, Int, @escaping () -> Bool) -> Int64?)? = nil,
+        partialReportInterval: TimeInterval = 0.14,
         onProgress: ((DiskUsageProgress) -> Void)?
     ) -> DiskUsageBreakdown? {
         guard directoryURL.isFileURL else { return nil }
@@ -139,23 +140,15 @@ public enum DiskUsage {
         if shouldStop() { return nil }
 
         let workerLimit = max(1, concurrency)
-        let childConcurrency = max(1, workerLimit / 2)
-        let resolver = directoryBytesResolver ?? { url, dl, conc, cancel in
-            allocatedBytes(at: url, deadline: dl, concurrency: conc, isCancelled: cancel)
-        }
-
-        // 有界固定 worker 池：最多启动 workerLimit 个全局队列任务，避免海量同级子目录创建成千上万个阻塞工作项
-        let workCondition = NSCondition()
-        var pendingQueue: [(name: String, path: String)] = []
-        var pendingQueueHead = 0
-        var enumerationCompleteForWorkers = false
-        var spawnedWorkers = 0
-        let group = DispatchGroup()
+        let customResolver = directoryBytesResolver
 
         let lock = NSLock()
         var dirCount = 0
         var fileCount = 0
-        var accumulatedBytes: Int64 = 0
+        var completedBytes: Int64 = 0
+        var activePendingBytes: [String: Int64] = [:]
+        var activePendingBytesTotal: Int64 = 0
+        var maxReportedAccumulatedBytes: Int64 = 0
         var rawItems: [(name: String, path: String, isDirectory: Bool, bytes: Int64)] = []
         // O(1) 维护活跃待处理目录（swap-with-last 删除），彻底消除对历史目录的 O(N^2) 全量遍历
         var activePending: [DiskUsageProgress.PendingDirectory] = []
@@ -170,8 +163,13 @@ public enum DiskUsage {
         var bufferedCompletedItems: [DiskUsageItem] = []
         var bufferedAddedPending: [DiskUsageProgress.PendingDirectory] = []
         var bufferedFinishedDirPaths: [String] = []
+        var bufferedPendingBytes: [String: Int64] = [:]
 
         func removeActivePendingLocked(_ path: String) {
+            if let prevBytes = activePendingBytes.removeValue(forKey: path) {
+                activePendingBytesTotal -= prevBytes
+            }
+            bufferedPendingBytes.removeValue(forKey: path)
             guard let idx = activePendingIndex.removeValue(forKey: path) else { return }
             let lastIdx = activePending.count - 1
             if idx != lastIdx {
@@ -199,20 +197,25 @@ public enum DiskUsage {
                 bufferedAddedPending.removeAll(keepingCapacity: true)
                 let finished = bufferedFinishedDirPaths
                 bufferedFinishedDirPaths.removeAll(keepingCapacity: true)
+                let pendingBytes = bufferedPendingBytes
+                bufferedPendingBytes.removeAll(keepingCapacity: true)
                 let pendingSnapshot = activePending.count <= inlinePendingSnapshotLimit ? activePending : []
+                let liveTotal = max(maxReportedAccumulatedBytes, completedBytes + activePendingBytesTotal)
+                maxReportedAccumulatedBytes = liveTotal
                 sequence &+= 1
                 let payload = DiskUsageProgress(
                     directoryURL: directoryURL,
                     completedItems: completed,
                     pendingDirectories: pendingSnapshot,
-                    accumulatedBytes: accumulatedBytes,
+                    accumulatedBytes: liveTotal,
                     discoveredDirectoryCount: dirCount,
                     discoveredFileCount: fileCount,
                     isDirectoryEnumerationFinished: enumerationFinished,
                     sequence: sequence,
                     addedPendingDirectories: added,
                     finishedDirectoryPaths: finished,
-                    usesIncrementalPending: true
+                    usesIncrementalPending: true,
+                    pendingDirectoryBytes: pendingBytes
                 )
                 lock.unlock()
 
@@ -228,85 +231,150 @@ public enum DiskUsage {
             }
         }
 
-        func runWorkerLoop() {
-            defer { group.leave() }
+        func reportPartialDirectoryBytes(for path: String, partialBytes: Int64) {
+            guard onProgress != nil, partialBytes > 0, !shouldStop() else { return }
+            var shouldDrain = false
+            lock.lock()
+            if let idx = activePendingIndex[path] {
+                let prev = activePendingBytes[path] ?? 0
+                if partialBytes > prev {
+                    activePendingBytes[path] = partialBytes
+                    activePendingBytesTotal += (partialBytes - prev)
+                    bufferedPendingBytes[path] = partialBytes
+                    let existing = activePending[idx]
+                    activePending[idx] = DiskUsageProgress.PendingDirectory(
+                        name: existing.name,
+                        path: existing.path,
+                        partialBytes: partialBytes
+                    )
+                    hasPendingEmission = true
+                    shouldDrain = true
+                }
+            }
+            lock.unlock()
+            if shouldDrain {
+                drainProgressEmissions()
+            }
+        }
+
+        func completeDirectChildDirectory(name: String, path: String, bytes: Int64?) {
+            lock.lock()
+            removeActivePendingLocked(path)
+            if onProgress != nil {
+                bufferedFinishedDirPaths.append(path)
+                hasPendingEmission = true
+            }
+            if let bytes, !shouldStop() {
+                rawItems.append((name: name, path: path, isDirectory: true, bytes: bytes))
+                completedBytes += bytes
+                if onProgress != nil {
+                    bufferedCompletedItems.append(DiskUsageItem(
+                        name: name,
+                        path: path,
+                        isDirectory: true,
+                        bytes: bytes,
+                        totalBytes: 0
+                    ))
+                }
+            }
+            lock.unlock()
+
+            drainProgressEmissions()
+        }
+
+        // 生产路径：使用全局共享工作窃取池，所有一级子目录与任意深层子树共享 workerLimit 个线程，
+        // 避免只剩最后一个大文件夹或单个深层子树时退化为单/双线程长尾串行。
+        let sharedPool: SharedDirectoryScanPool? = customResolver == nil
+            ? SharedDirectoryScanPool(
+                workerLimit: workerLimit,
+                partialReportInterval: partialReportInterval,
+                shouldStop: shouldStop,
+                onTreePartialBytes: onProgress != nil ? { tree, partial in
+                    reportPartialDirectoryBytes(for: tree.path, partialBytes: partial)
+                } : nil,
+                onTreeFinished: { tree, bytes in
+                    completeDirectChildDirectory(name: tree.name, path: tree.path, bytes: bytes)
+                }
+            )
+            : nil
+
+        // 测试注入路径：保留自定义 directoryBytesResolver 的有界 worker 池调度
+        let customCondition = NSCondition()
+        var customQueue: [(name: String, path: String)] = []
+        var customQueueHead = 0
+        var customEnumerationComplete = false
+        var customSpawnedWorkers = 0
+        let customGroup = DispatchGroup()
+
+        func runCustomResolverWorkerLoop() {
+            defer { customGroup.leave() }
+            let childConcurrency = max(1, workerLimit / 2)
             while true {
-                workCondition.lock()
-                while pendingQueueHead >= pendingQueue.count && !enumerationCompleteForWorkers && !shouldStop() {
-                    workCondition.wait(until: Date(timeIntervalSinceNow: 0.05))
+                customCondition.lock()
+                while customQueueHead >= customQueue.count && !customEnumerationComplete && !shouldStop() {
+                    customCondition.wait(until: Date(timeIntervalSinceNow: 0.05))
                 }
-                if shouldStop() {
-                    workCondition.unlock()
+                if shouldStop() || customQueueHead >= customQueue.count {
+                    customCondition.unlock()
                     return
                 }
-                if pendingQueueHead >= pendingQueue.count {
-                    // 队列空且枚举已结束
-                    workCondition.unlock()
-                    return
+                let task = customQueue[customQueueHead]
+                customQueueHead += 1
+                if customQueueHead >= 256 && customQueueHead * 2 >= customQueue.count {
+                    customQueue.removeFirst(customQueueHead)
+                    customQueueHead = 0
                 }
-                let task = pendingQueue[pendingQueueHead]
-                pendingQueueHead += 1
-                if pendingQueueHead >= 256 && pendingQueueHead * 2 >= pendingQueue.count {
-                    pendingQueue.removeFirst(pendingQueueHead)
-                    pendingQueueHead = 0
-                }
-                workCondition.unlock()
+                customCondition.unlock()
 
                 let subURL = URL(fileURLWithPath: task.path)
-                let bytes = resolver(subURL, deadline, childConcurrency, shouldStop)
-
-                lock.lock()
-                removeActivePendingLocked(task.path)
-                if onProgress != nil {
-                    bufferedFinishedDirPaths.append(task.path)
-                    hasPendingEmission = true
-                }
-                if let bytes, !shouldStop() {
-                    rawItems.append((name: task.name, path: task.path, isDirectory: true, bytes: bytes))
-                    accumulatedBytes += bytes
-                    if onProgress != nil {
-                        bufferedCompletedItems.append(DiskUsageItem(
-                            name: task.name,
-                            path: task.path,
-                            isDirectory: true,
-                            bytes: bytes,
-                            totalBytes: 0
-                        ))
-                    }
-                }
-                lock.unlock()
-
-                drainProgressEmissions()
+                let bytes = customResolver?(subURL, deadline, childConcurrency, shouldStop)
+                completeDirectChildDirectory(name: task.name, path: task.path, bytes: bytes)
             }
         }
 
         func enqueueSubdirectories(_ dirs: [(name: String, path: String)]) {
             guard !dirs.isEmpty else { return }
-            var workersToSpawn = 0
-            workCondition.lock()
-            pendingQueue.append(contentsOf: dirs)
-            let queuedCount = pendingQueue.count - pendingQueueHead
-            let desired = min(workerLimit, spawnedWorkers + queuedCount)
-            if desired > spawnedWorkers {
-                workersToSpawn = desired - spawnedWorkers
-                spawnedWorkers = desired
+            if let sharedPool {
+                sharedPool.enqueueRoots(dirs)
+                return
             }
-            workCondition.broadcast()
-            workCondition.unlock()
+            var workersToSpawn = 0
+            customCondition.lock()
+            customQueue.append(contentsOf: dirs)
+            let queuedCount = customQueue.count - customQueueHead
+            let desired = min(workerLimit, customSpawnedWorkers + queuedCount)
+            if desired > customSpawnedWorkers {
+                workersToSpawn = desired - customSpawnedWorkers
+                customSpawnedWorkers = desired
+            }
+            customCondition.broadcast()
+            customCondition.unlock()
 
             for _ in 0..<workersToSpawn {
-                group.enter()
+                customGroup.enter()
                 DispatchQueue.global(qos: .userInitiated).async {
-                    runWorkerLoop()
+                    runCustomResolverWorkerLoop()
                 }
             }
         }
 
         func finishWorkerQueue() {
-            workCondition.lock()
-            enumerationCompleteForWorkers = true
-            workCondition.broadcast()
-            workCondition.unlock()
+            if let sharedPool {
+                sharedPool.finishInput()
+                return
+            }
+            customCondition.lock()
+            customEnumerationComplete = true
+            customCondition.broadcast()
+            customCondition.unlock()
+        }
+
+        func waitAllWorkers() {
+            if let sharedPool {
+                sharedPool.waitAll()
+            } else {
+                customGroup.wait()
+            }
         }
 
         do {
@@ -334,7 +402,7 @@ public enum DiskUsage {
                     } else if entry.isRegularFile {
                         fileCount += 1
                         rawItems.append((name: entry.name, path: itemPath, isDirectory: false, bytes: entry.allocatedSize))
-                        accumulatedBytes += entry.allocatedSize
+                        completedBytes += entry.allocatedSize
                         if onProgress != nil {
                             bufferedCompletedItems.append(DiskUsageItem(
                                 name: entry.name,
@@ -357,13 +425,13 @@ public enum DiskUsage {
             }
         } catch {
             finishWorkerQueue()
-            group.wait()
+            waitAllWorkers()
             return nil
         }
 
         if shouldStop() {
             finishWorkerQueue()
-            group.wait()
+            waitAllWorkers()
             return nil
         }
 
@@ -382,7 +450,7 @@ public enum DiskUsage {
             drainProgressEmissions()
         }
 
-        group.wait()
+        waitAllWorkers()
         drainProgressEmissions()
 
         if shouldStop() { return nil }
@@ -459,6 +527,131 @@ public enum DiskUsage {
         PathFormatter.trimmingTrailingSlashes(path)
     }
 
+    // MARK: - FSEvents 噪声过滤（供详情窗与右键菜单缓存共享）
+
+    /// `~/Library` 下由系统高频持续写入的易变目录；不应用于把 `~/Library` 整树缓存反复清零。
+    private static let volatileLibrarySubdirectories: Set<String> = [
+        "caches",
+        "logs",
+        "httpstorages",
+        "saved application state",
+        "cookies",
+        "biome",
+        "metadata",
+    ]
+
+    /// 规范化事件路径：解析已存在最长前缀的真实路径并拼回短命尾段，避免 `/var` 与 `/private/var` 不一致。
+    public static func normalizedEventPath(_ path: String) -> String {
+        let trimmed = URL(fileURLWithPath: path).standardizedFileURL.path
+        if FileManager.default.fileExists(atPath: trimmed) {
+            return canonicalPath(forPath: trimmed)
+        }
+        var current = URL(fileURLWithPath: trimmed)
+        var tail: [String] = []
+        while current.path != "/" && !FileManager.default.fileExists(atPath: current.path) {
+            let parent = current.deletingLastPathComponent()
+            if parent.path == current.path { break }
+            tail.append(current.lastPathComponent)
+            current = parent
+        }
+        var resolved = URL(fileURLWithPath: canonicalPath(forPath: current.path))
+        for part in tail.reversed() {
+            resolved.appendPathComponent(part)
+        }
+        return resolved.path
+    }
+
+    /// SQLite 后台连接可能反复创建并移除空 WAL 和初始的 32 KiB 共享内存文件。
+    /// 仅在同名主库存在时忽略这类事件，保留主库写入、非空 WAL 和共享内存增长提示。
+    public static func isSQLiteBackgroundWrite(atPath path: String) -> Bool {
+        guard path.hasSuffix("-shm") || path.hasSuffix("-wal") else { return false }
+        let database = String(path.dropLast(4))
+        guard ["sqlite", "sqlite3", "db", "db3"].contains((database as NSString).pathExtension.lowercased()),
+              case .regularFile = probe(atPath: database) else { return false }
+        switch probe(atPath: path) {
+        case .regularFile(let bytes): return path.hasSuffix("-shm") ? bytes <= 32 * 1024 : bytes == 0
+        case .directory: return false
+        case nil: return true // 短命辅助文件可能在收到事件前就已消失。
+        }
+    }
+
+    private static func isSameOrDescendant(_ path: String, of base: String) -> Bool {
+        let lowerPath = path.lowercased()
+        let lowerBase = base.lowercased()
+        return lowerPath == lowerBase || lowerPath.hasPrefix(lowerBase == "/" ? "/" : lowerBase + "/")
+    }
+
+    /// 若 `event` 位于 `~/Library` 下的系统高频易变子目录内，返回该易变子目录的完整根路径。
+    private static func volatileLibraryRoot(for event: String, homeLibrary: String) -> String? {
+        guard isSameOrDescendant(event, of: homeLibrary) else { return nil }
+        let prefixLen = homeLibrary == "/" ? 1 : homeLibrary.count + 1
+        guard event.count > prefixLen,
+              let first = event.dropFirst(prefixLen).split(separator: "/").first,
+              volatileLibrarySubdirectories.contains(first.lowercased()) else {
+            return nil
+        }
+        return (homeLibrary as NSString).appendingPathComponent(String(first))
+    }
+
+    /// 判断一条文件系统变更事件是否应影响被监听/缓存的 `rootPath`。
+    /// - 浏览或缓存主目录（或其上级）时忽略 `~/Library` 后台写入；
+    /// - 忽略子路径中的隐藏组件（如 `.DS_Store`、`.git`、`.Trash`），主动观察隐藏目录内部时除外；
+    /// - 忽略多级子目录内的 SQLite 后台辅助文件活动；
+    /// - `ignoreLibraryVolatileSubtrees` 为 true 时（右键缓存监听器），对 `~/Library` 同样忽略系统高频缓存/日志目录；
+    /// - `alreadyNormalized` 为 true 时跳过重复 `realpath` 系统调用（供已归一化路径的高频过滤复用）。
+    public static func isRelevantChange(
+        eventPath: String,
+        watching rootPath: String,
+        homePath: String,
+        ignoreLibraryVolatileSubtrees: Bool = false,
+        alreadyNormalized: Bool = false
+    ) -> Bool {
+        let root = alreadyNormalized ? rootPath : normalizedEventPath(rootPath)
+        let home = alreadyNormalized ? homePath : normalizedEventPath(homePath)
+        let event = alreadyNormalized ? eventPath : normalizedEventPath(eventPath)
+        let homeLibrary = home == "/" ? "/Library" : home + "/Library"
+
+        if !isSameOrDescendant(root, of: homeLibrary) && isSameOrDescendant(event, of: homeLibrary) {
+            return false
+        }
+        if ignoreLibraryVolatileSubtrees,
+           let volatileRoot = volatileLibraryRoot(for: event, homeLibrary: homeLibrary),
+           !isSameOrDescendant(root, of: volatileRoot) {
+            return false
+        }
+        if event.lowercased() != root.lowercased() && isSameOrDescendant(event, of: root) {
+            let prefixLength = root == "/" ? 1 : root.count + 1
+            let relative = event.dropFirst(prefixLength)
+            if relative.split(separator: "/").contains(where: { $0.hasPrefix(".") }) {
+                return false
+            }
+            if relative.contains("/"), isSQLiteBackgroundWrite(atPath: event) {
+                return false
+            }
+        }
+        return true
+    }
+
+    /// 判断变更路径是否属于后台高频噪声（用于未命中任何已缓存路径时决定是否跳过 `recentInvalidations` 记录，
+    /// 避免系统后台写入撑爆失效队列触发全量回退）。
+    public static func isBackgroundCacheNoise(
+        eventPath: String,
+        homePath: String,
+        alreadyNormalized: Bool = false
+    ) -> Bool {
+        let event = alreadyNormalized ? eventPath : normalizedEventPath(eventPath)
+        let home = alreadyNormalized ? homePath : normalizedEventPath(homePath)
+        let homeLibrary = home == "/" ? "/Library" : home + "/Library"
+
+        if event.split(separator: "/").contains(where: { $0.hasPrefix(".") }) {
+            return true
+        }
+        if isSQLiteBackgroundWrite(atPath: event) {
+            return true
+        }
+        return volatileLibraryRoot(for: event, homeLibrary: homeLibrary) != nil
+    }
+
     // MARK: - 单文件
 
     /// 普通文件的分配大小。符号链接、目录、读不到时返回 nil
@@ -467,99 +660,48 @@ public enum DiskUsage {
         return bytes
     }
 
-    // MARK: - 目录
+    // MARK: - 目录（全局共享工作窃取池）
 
     static func directoryAllocatedBytes(
         at rootPath: String,
         deadline: Date?,
         concurrency: Int,
-        isCancelled: @escaping () -> Bool
+        isCancelled: @escaping () -> Bool,
+        partialReportInterval: TimeInterval = 0.14,
+        onPartialBytes: ((Int64) -> Void)? = nil
     ) -> Int64? {
-        // 顶层子目录分片给并发线程；根目录自身这一层在当前线程处理
-        guard let subdirs = immediateSubdirectories(of: rootPath) else { return nil }
-
-        let lock = NSLock()
-        let hardLinks = HardLinkTracker()
-        var total: Int64 = 0
-        var failed = false
-        var cancelled = false
-        var timedOut = false
-
-        func record(cancelledNow: Bool, failedNow: Bool, timedOutNow: Bool) {
-            lock.lock()
-            deferred: do {
-                if cancelledNow { cancelled = true }
-                if failedNow { failed = true }
-                if timedOutNow { timedOut = true }
-            }
-            lock.unlock()
-        }
-
-        /// 每个工作线程的停止条件：菜单关闭、超时、或已有分片失败/取消
         func shouldStop() -> Bool {
             if isCancelled() { return true }
             if let deadline, Date() >= deadline { return true }
-            lock.lock()
-            let stop = cancelled || timedOut || failed
-            lock.unlock()
-            return stop
+            return false
         }
+        if shouldStop() { return nil }
 
-        let group = DispatchGroup()
-        let semaphore = DispatchSemaphore(value: max(1, concurrency))
-
-        for sub in subdirs {
-            if shouldStop() { break }
-            group.enter()
-            semaphore.wait()
-            DispatchQueue.global(qos: .userInitiated).async {
-                defer { semaphore.signal(); group.leave() }
-                var acc: Int64 = 0
-                let outcome = accumulate(path: sub, into: &acc, hardLinks: hardLinks, shouldStop: shouldStop)
-                if outcome == .stopped { record(cancelledNow: true, failedNow: false, timedOutNow: false); return }
-                if outcome == .failed { record(cancelledNow: false, failedNow: true, timedOutNow: false); return }
-                lock.lock()
-                let (sum, overflow) = total.addingReportingOverflow(acc)
-                if overflow { failed = true } else { total = sum }
-                lock.unlock()
+        let resultLock = NSLock()
+        var finalBytes: Int64?
+        let pool = SharedDirectoryScanPool(
+            workerLimit: max(1, concurrency),
+            partialReportInterval: partialReportInterval,
+            shouldStop: shouldStop,
+            onTreePartialBytes: onPartialBytes != nil ? { _, partial in
+                onPartialBytes?(partial)
+            } : nil,
+            onTreeFinished: { _, bytes in
+                resultLock.lock()
+                finalBytes = bytes
+                resultLock.unlock()
             }
-        }
+        )
+        pool.enqueueRoots([(name: (rootPath as NSString).lastPathComponent, path: rootPath)])
+        pool.finishInput()
+        pool.waitAll()
 
-        // 根目录这一层（含根下的普通文件）
-        if !shouldStop() {
-            var acc: Int64 = 0
-            let outcome = accumulate(path: rootPath, into: &acc, hardLinks: hardLinks, shouldStop: shouldStop, descend: false)
-            if outcome == .stopped { record(cancelledNow: true, failedNow: false, timedOutNow: false) }
-            if outcome == .failed { record(cancelledNow: false, failedNow: true, timedOutNow: false) }
-            lock.lock()
-            let (sum, overflow) = total.addingReportingOverflow(acc)
-            if overflow { failed = true } else { total = sum }
-            lock.unlock()
-        }
-
-        group.wait()
-
-        lock.lock()
-        let wasCancelled = cancelled, wasFailed = failed, wasTimedOut = timedOut
-        lock.unlock()
-
-        if wasCancelled || wasFailed || wasTimedOut { return nil }
-        if let deadline, Date() >= deadline { return nil }
-        if isCancelled() { return nil }
-        return total
-    }
-
-    /// 根目录下的直接子目录（不递归）。读不到根目录时返回 nil
-    static func immediateSubdirectories(of path: String) -> [String]? {
-        var result: [String] = []
-        guard let entries = try? BulkDirectoryAttributes.entries(atPath: path) else { return nil }
-        for entry in entries where entry.isDirectory {
-            result.append(PathFormatter.joinPath(path, entry.name))
-        }
+        if shouldStop() { return nil }
+        resultLock.lock()
+        let result = finalBytes
+        resultLock.unlock()
         return result
     }
-
-    enum AccumulateOutcome { case ok, stopped, failed }
 
     private struct HardLinkKey: Hashable {
         let device: dev_t
@@ -579,39 +721,321 @@ public enum DiskUsage {
         }
     }
 
-    /// 递归累加 `path` 下的普通文件分配大小。
-    ///
-    /// - Parameter descend: false 时只看该目录这一层的文件，子目录交给并发分片处理
-    static func accumulate(
-        path: String,
-        into total: inout Int64,
-        hardLinks: HardLinkTracker? = nil,
-        shouldStop: @escaping () -> Bool,
-        descend: Bool = true
-    ) -> AccumulateOutcome {
-        var stack = [path]
-        while let dir = stack.popLast() {
-            if shouldStop() { return .stopped }
-            guard let entries = try? BulkDirectoryAttributes.entries(atPath: dir) else {
-                // 单个子目录读不到（权限、已删除）不应让整棵树失败：访达同样会跳过
-                if dir == path { return .failed }
-                continue
+    /// 全局共享有界工作窃取扫描池：
+    /// - 所有一级子目录及其任意深度的子目录共享同一组 `workerLimit` 个工作线程；
+    /// - worker 优先在本地 LIFO 栈无锁深度优先扫描，保持极低锁争用与 O(深度) 内存；
+    /// - 当有空闲 worker 或共享队列任务偏少时，从本地栈底（较浅层的更大子树）切分子目录喂入共享队列，
+    ///   使最后剩下的大文件夹或深层单链子树也能自动吃满全部并发度。
+    private final class SharedDirectoryScanPool {
+        final class TreeState {
+            let name: String
+            let path: String
+            let hardLinks = HardLinkTracker()
+
+            private let lock = NSLock()
+            private var remainingTasks: Int = 1
+            private var totalBytes: Int64 = 0
+            private var failed: Bool = false
+            private var lastReportTime: CFAbsoluteTime = 0
+
+            init(name: String, path: String) {
+                self.name = name
+                self.path = path
             }
-            for entry in entries {
-                if entry.isDirectory {
-                    if descend { stack.append(PathFormatter.joinPath(dir, entry.name)) }
-                } else if entry.isRegularFile {
-                    if entry.linkCount > 1, let hardLinks,
-                       !hardLinks.claim(device: entry.device, fileID: entry.fileID) {
-                        continue
+
+            func addSpawnedTasks(_ count: Int) {
+                guard count > 0 else { return }
+                lock.lock()
+                remainingTasks += count
+                lock.unlock()
+            }
+
+            func addPartialBytes(_ delta: Int64, reportInterval: TimeInterval, wantsReport: Bool) -> Int64? {
+                guard delta > 0 else { return nil }
+                lock.lock()
+                defer { lock.unlock() }
+                if failed { return nil }
+                let (sum, overflow) = totalBytes.addingReportingOverflow(delta)
+                if overflow {
+                    failed = true
+                    return nil
+                }
+                totalBytes = sum
+                guard wantsReport else { return nil }
+                let now = CFAbsoluteTimeGetCurrent()
+                if reportInterval <= 0 || now - lastReportTime >= reportInterval {
+                    lastReportTime = now
+                    return totalBytes
+                }
+                return nil
+            }
+
+            func completeTask(remainingDelta: Int64, failedNow: Bool) -> (completed: Bool, finalBytes: Int64?) {
+                lock.lock()
+                defer { lock.unlock() }
+                if failedNow {
+                    failed = true
+                } else if remainingDelta > 0 && !failed {
+                    let (sum, overflow) = totalBytes.addingReportingOverflow(remainingDelta)
+                    if overflow {
+                        failed = true
+                    } else {
+                        totalBytes = sum
                     }
-                    let (sum, overflow) = total.addingReportingOverflow(entry.allocatedSize)
-                    if overflow { return .failed }
-                    total = sum
+                }
+                remainingTasks -= 1
+                if remainingTasks == 0 {
+                    return (true, failed ? nil : totalBytes)
+                }
+                return (false, nil)
+            }
+        }
+
+        private struct WorkItem {
+            let tree: TreeState
+            let path: String
+            let isTreeRoot: Bool
+        }
+
+        private let workerLimit: Int
+        private let partialReportInterval: TimeInterval
+        private let shouldStop: () -> Bool
+        private let onTreePartialBytes: ((TreeState, Int64) -> Void)?
+        private let onTreeFinished: (TreeState, Int64?) -> Void
+
+        private let workCondition = NSCondition()
+        private var sharedQueue: [WorkItem] = []
+        private var queueHead = 0
+        private var activeWorkItems = 0
+        private var idleWorkers = 0
+        private var spawnedWorkers = 0
+        private var inputClosed = false
+        private let group = DispatchGroup()
+
+        init(
+            workerLimit: Int,
+            partialReportInterval: TimeInterval,
+            shouldStop: @escaping () -> Bool,
+            onTreePartialBytes: ((TreeState, Int64) -> Void)?,
+            onTreeFinished: @escaping (TreeState, Int64?) -> Void
+        ) {
+            self.workerLimit = max(1, workerLimit)
+            self.partialReportInterval = partialReportInterval
+            self.shouldStop = shouldStop
+            self.onTreePartialBytes = onTreePartialBytes
+            self.onTreeFinished = onTreeFinished
+        }
+
+        func enqueueRoots(_ dirs: [(name: String, path: String)]) {
+            guard !dirs.isEmpty else { return }
+            let items = dirs.map {
+                WorkItem(tree: TreeState(name: $0.name, path: $0.path), path: $0.path, isTreeRoot: true)
+            }
+            enqueueWorkItems(items)
+        }
+
+        func finishInput() {
+            workCondition.lock()
+            inputClosed = true
+            workCondition.broadcast()
+            workCondition.unlock()
+        }
+
+        func waitAll() {
+            group.wait()
+        }
+
+        private func enqueueWorkItems(_ items: [WorkItem]) {
+            guard !items.isEmpty else { return }
+            var workersToSpawn = 0
+            workCondition.lock()
+            sharedQueue.append(contentsOf: items)
+            activeWorkItems += items.count
+            let queuedCount = sharedQueue.count - queueHead
+            let desired = min(workerLimit, spawnedWorkers + queuedCount)
+            if desired > spawnedWorkers {
+                workersToSpawn = desired - spawnedWorkers
+                spawnedWorkers = desired
+            }
+            workCondition.broadcast()
+            workCondition.unlock()
+
+            for _ in 0..<workersToSpawn {
+                group.enter()
+                DispatchQueue.global(qos: .userInitiated).async {
+                    self.runWorkerLoop()
                 }
             }
         }
-        return .ok
+
+        private func shouldShareWork() -> Bool {
+            guard workerLimit > 1 else { return false }
+            workCondition.lock()
+            let need = idleWorkers > 0
+                || spawnedWorkers < workerLimit
+                || (sharedQueue.count - queueHead) < workerLimit * 2
+            workCondition.unlock()
+            return need
+        }
+
+        private func finishWorkItem() {
+            workCondition.lock()
+            activeWorkItems -= 1
+            if inputClosed && activeWorkItems == 0 {
+                workCondition.broadcast()
+            }
+            workCondition.unlock()
+        }
+
+        private func runWorkerLoop() {
+            defer { group.leave() }
+            while true {
+                workCondition.lock()
+                while queueHead >= sharedQueue.count {
+                    if shouldStop() || (inputClosed && activeWorkItems == 0) {
+                        workCondition.unlock()
+                        return
+                    }
+                    idleWorkers += 1
+                    workCondition.wait(until: Date(timeIntervalSinceNow: 0.05))
+                    idleWorkers -= 1
+                }
+                if shouldStop() {
+                    workCondition.unlock()
+                    return
+                }
+                let item = sharedQueue[queueHead]
+                queueHead += 1
+                if queueHead >= 256 && queueHead * 2 >= sharedQueue.count {
+                    sharedQueue.removeFirst(queueHead)
+                    queueHead = 0
+                }
+                workCondition.unlock()
+
+                processWorkItem(item)
+                finishWorkItem()
+            }
+        }
+
+        private func shareSubdirectories(from localStack: inout [String], tree: TreeState) {
+            let shareCount = max(1, min(localStack.count / 2, workerLimit * 2))
+            let stolenPaths = Array(localStack.prefix(shareCount))
+            localStack.removeFirst(shareCount)
+            // 严格先增 tree.remainingTasks 并解锁，再入共享队列，杜绝嵌套锁与提前归零
+            tree.addSpawnedTasks(shareCount)
+            enqueueWorkItems(stolenPaths.map {
+                WorkItem(tree: tree, path: $0, isTreeRoot: false)
+            })
+        }
+
+        private func processWorkItem(_ item: WorkItem) {
+            let tree = item.tree
+            let wantsReport = onTreePartialBytes != nil
+            var localStack: [String] = [item.path]
+            var unreportedDelta: Int64 = 0
+            var dirsSinceReportCheck = 0
+            var shareCooldown = 0
+            var lastLocalReportTime: CFAbsoluteTime = wantsReport ? CFAbsoluteTimeGetCurrent() : 0
+            let byteFlushThreshold: Int64 = 16 * 1024 * 1024
+            var failedNow = false
+            var isFirstDir = true
+
+            while let dir = localStack.popLast() {
+                if shouldStop() { return }
+
+                guard let entries = try? BulkDirectoryAttributes.entries(atPath: dir) else {
+                    // 仅一级目录根本身不可读才判整棵树失败；内部个别无权子目录安全跳过
+                    if isFirstDir && item.isTreeRoot {
+                        failedNow = true
+                        break
+                    }
+                    isFirstDir = false
+                    continue
+                }
+                let wasFirstDir = isFirstDir
+                isFirstDir = false
+
+                var dirBytes: Int64 = 0
+                for entry in entries {
+                    if entry.isDirectory {
+                        localStack.append(PathFormatter.joinPath(dir, entry.name))
+                    } else if entry.isRegularFile {
+                        if entry.linkCount > 1,
+                           !tree.hardLinks.claim(device: entry.device, fileID: entry.fileID) {
+                            continue
+                        }
+                        let (sum, overflow) = dirBytes.addingReportingOverflow(entry.allocatedSize)
+                        if overflow {
+                            failedNow = true
+                            break
+                        }
+                        dirBytes = sum
+                    }
+                }
+                if failedNow { break }
+
+                if dirBytes > 0 {
+                    let (nextDelta, overflow) = unreportedDelta.addingReportingOverflow(dirBytes)
+                    if overflow {
+                        failedNow = true
+                        break
+                    }
+                    unreportedDelta = nextDelta
+                    if wantsReport {
+                        dirsSinceReportCheck += 1
+                        if partialReportInterval <= 0 || dirsSinceReportCheck >= 16 || unreportedDelta >= byteFlushThreshold {
+                            dirsSinceReportCheck = 0
+                            let now = CFAbsoluteTimeGetCurrent()
+                            if partialReportInterval <= 0 || now - lastLocalReportTime >= partialReportInterval {
+                                lastLocalReportTime = now
+                                let deltaToFlush = unreportedDelta
+                                unreportedDelta = 0
+                                if let snapshot = tree.addPartialBytes(
+                                    deltaToFlush,
+                                    reportInterval: partialReportInterval,
+                                    wantsReport: true
+                                ), !shouldStop() {
+                                    onTreePartialBytes?(tree, snapshot)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 本地栈有多个待扫子目录时，仅在有空闲 worker 或共享队列偏浅时从栈底（较浅大子树）切分出去；
+                // 全核满载且队列充足时进入 8 目录冷却，避免无谓锁检查。
+                if workerLimit > 1 && localStack.count >= 2 {
+                    if !wasFirstDir && shareCooldown > 0 {
+                        shareCooldown -= 1
+                    } else if shouldShareWork() {
+                        shareCooldown = 0
+                        shareSubdirectories(from: &localStack, tree: tree)
+                    } else {
+                        shareCooldown = 8
+                    }
+                }
+            }
+
+            if shouldStop() { return }
+
+            // 若有残余字节且未失败，先触发一次部分字节上报再收尾（当同树还有其他分片在跑时可及时更新进度）
+            var remainingToCommit = unreportedDelta
+            if !failedNow && wantsReport && remainingToCommit > 0 {
+                if let snapshot = tree.addPartialBytes(
+                    remainingToCommit,
+                    reportInterval: partialReportInterval,
+                    wantsReport: true
+                ), !shouldStop() {
+                    onTreePartialBytes?(tree, snapshot)
+                }
+                remainingToCommit = 0
+            }
+
+            let completion = tree.completeTask(remainingDelta: remainingToCommit, failedNow: failedNow)
+            if completion.completed && !shouldStop() {
+                onTreeFinished(tree, completion.finalBytes)
+            }
+        }
     }
 }
 
@@ -797,6 +1221,7 @@ public final class DiskUsageCache {
 
     private struct InvalidationRecord {
         let seq: UInt64
+        let originalPath: String
         let lowercasedPath: String
         let includeDescendants: Bool
     }
@@ -804,13 +1229,21 @@ public final class DiskUsageCache {
     private let lock = NSLock()
     private var items: [String: Item] = [:]
     private let capacity: Int
+    private let changeFilter: ((_ eventPath: String, _ cachedPath: String) -> Bool)?
+    private let backgroundNoiseFilter: ((_ eventPath: String) -> Bool)?
     private var eventSeq: UInt64 = 0
     private var fullResetSeq: UInt64 = 0
     private var recentInvalidations: [InvalidationRecord] = []
     private static let invalidationHistoryLimit = 128
 
-    public init(capacity: Int = 128) {
+    public init(
+        capacity: Int = 128,
+        changeFilter: ((_ eventPath: String, _ cachedPath: String) -> Bool)? = nil,
+        backgroundNoiseFilter: ((_ eventPath: String) -> Bool)? = nil
+    ) {
         self.capacity = max(1, capacity)
+        self.changeFilter = changeFilter
+        self.backgroundNoiseFilter = backgroundNoiseFilter
     }
 
     /// 返回当前失效版本号；扫描前记录、扫描后传给 `store(..., ifNotInvalidatedSince:)`，
@@ -859,11 +1292,13 @@ public final class DiskUsageCache {
             if fullResetSeq > startRevision { return false }
             let lowerKey = key.lowercased()
             let invalidated = recentInvalidations.contains { record in
-                record.seq > startRevision && Self.invalidationAffects(
-                    cachedLowercased: lowerKey,
-                    changedLowercased: record.lowercasedPath,
-                    includeDescendants: record.includeDescendants
-                )
+                record.seq > startRevision
+                    && Self.invalidationAffects(
+                        cachedLowercased: lowerKey,
+                        changedLowercased: record.lowercasedPath,
+                        includeDescendants: record.includeDescendants
+                    )
+                    && (changeFilter?(record.originalPath, key) ?? true)
             }
             if invalidated { return false }
         }
@@ -883,15 +1318,31 @@ public final class DiskUsageCache {
     ///   一并移除变更路径下的所有已缓存子孙目录。
     @discardableResult
     public func invalidate(changedPath: String, includeDescendants: Bool = false) -> Int {
-        let normalized = DiskUsage.trimTrailingSlash(changedPath)
+        let normalized = DiskUsage.trimTrailingSlash(DiskUsage.normalizedEventPath(changedPath))
         guard !normalized.isEmpty else { return 0 }
         let lowerChanged = normalized.lowercased()
 
         lock.lock()
         defer { lock.unlock() }
+
+        let keysToRemove = items.keys.filter { key in
+            Self.invalidationAffects(
+                cachedLowercased: key.lowercased(),
+                changedLowercased: lowerChanged,
+                includeDescendants: includeDescendants
+            ) && (changeFilter?(normalized, key) ?? true)
+        }
+
+        // 若该路径属于后台噪声且没有命中任何受影响的缓存条目，则不推进失效序号，
+        // 避免系统高频后台写入挤爆 128 条历史队列触发误伤全量失效。
+        if keysToRemove.isEmpty, backgroundNoiseFilter?(normalized) == true {
+            return 0
+        }
+
         eventSeq &+= 1
         recentInvalidations.append(InvalidationRecord(
             seq: eventSeq,
+            originalPath: normalized,
             lowercasedPath: lowerChanged,
             includeDescendants: includeDescendants
         ))
@@ -900,13 +1351,6 @@ public final class DiskUsageCache {
             fullResetSeq = max(fullResetSeq, evicted.seq)
         }
 
-        let keysToRemove = items.keys.filter { key in
-            Self.invalidationAffects(
-                cachedLowercased: key.lowercased(),
-                changedLowercased: lowerChanged,
-                includeDescendants: includeDescendants
-            )
-        }
         for key in keysToRemove {
             items.removeValue(forKey: key)
         }
@@ -1041,10 +1485,11 @@ public final class DiskUsageJob {
                 let bytes = DiskUsage.allocatedBytes(at: url, deadline: scanDeadline)
                 var stored = false
                 if let bytes {
+                    let finalStamp = DiskUsageStamp.captureDirectory(atPath: url.path) ?? scanStamp
                     stored = cache.store(
                         bytes,
                         for: key,
-                        stamp: scanStamp,
+                        stamp: finalStamp,
                         ifNotInvalidatedSince: startRevision
                     )
                 }
@@ -1109,11 +1554,14 @@ public struct DiskUsageProgress: Equatable {
         public let id: String
         public let name: String
         public let path: String
+        /// 扫描进行中已累计的近似字节数（0 表示尚未有增量回报）
+        public let partialBytes: Int64
 
-        public init(name: String, path: String) {
+        public init(name: String, path: String, partialBytes: Int64 = 0) {
             self.id = path
             self.name = name
             self.path = path
+            self.partialBytes = partialBytes
         }
     }
 
@@ -1132,6 +1580,8 @@ public struct DiskUsageProgress: Equatable {
     public let finishedDirectoryPaths: [String]
     /// 是否由消费端按增量维护待处理目录集合（避免海量同级子目录每次拷贝全表）。
     public let usesIncrementalPending: Bool
+    /// 本批次中扫描进行中子目录的最新累计字节映射（path -> partialBytes），单调递增。
+    public let pendingDirectoryBytes: [String: Int64]
 
     public init(
         directoryURL: URL,
@@ -1144,7 +1594,8 @@ public struct DiskUsageProgress: Equatable {
         sequence: UInt64 = 0,
         addedPendingDirectories: [PendingDirectory] = [],
         finishedDirectoryPaths: [String] = [],
-        usesIncrementalPending: Bool = false
+        usesIncrementalPending: Bool = false,
+        pendingDirectoryBytes: [String: Int64] = [:]
     ) {
         self.directoryURL = directoryURL
         self.completedItems = completedItems
@@ -1157,6 +1608,7 @@ public struct DiskUsageProgress: Equatable {
         self.addedPendingDirectories = addedPendingDirectories
         self.finishedDirectoryPaths = finishedDirectoryPaths
         self.usesIncrementalPending = usesIncrementalPending
+        self.pendingDirectoryBytes = pendingDirectoryBytes
     }
 }
 

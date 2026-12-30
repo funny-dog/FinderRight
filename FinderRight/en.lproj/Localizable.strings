@@ -867,6 +867,8 @@
 "无法统计该目录的磁盘占用，请检查读取权限" = "Unable to calculate disk usage for this folder. Check read permissions";
 "正在统计…" = "Calculating…";
 "正在统计直接子项占用…" = "Calculating usage of direct children…";
+"正在扫描目录…" = "Scanning folder…";
+"刚更新" = "Just updated";
 "此文件夹为空" = "This folder is empty";
 "磁盘" = "Disk";
 "磁盘占用" = "Disk Usage";
