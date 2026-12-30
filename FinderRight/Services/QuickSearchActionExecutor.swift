@@ -160,7 +160,7 @@ final class QuickSearchActionExecutor {
             return .failed(message: reason)
         }
 
-        if awaitingToggleConfirm {
+        if awaitingToggleConfirm || plan.requests.contains(where: { $0.action == "chooseTransferDestination" }) {
             return .awaitingConfirmation(actionTitle: localizedTitle)
         }
 

@@ -343,26 +343,35 @@ final class ServicesProvider: NSObject {
         let feature = mode == .move ? MenuFeatureCatalog.moveTo : MenuFeatureCatalog.copyTo
         guard canStartFileAction(feature, error: error) else { return }
         let items = fileURLs(from: pboard)
+        guard !items.isEmpty else {
+            showAlert(NSLocalizedString("请先选中要移动或复制的项目", comment: "service"))
+            return
+        }
         let favorites = SharedConfig.shared.orderedFavoriteDirectories
-        guard ServiceInvocationPolicy.validateFavoritesTransfer(items: items, favorites: favorites) else {
-            if items.isEmpty {
-                showAlert(NSLocalizedString("请先选中要移动或复制的项目", comment: "service"))
-            } else {
-                showAlert(NSLocalizedString("尚未添加常用目录，请在设置中添加", comment: "service"))
-            }
+        guard !favorites.isEmpty else {
+            performFileAction(IPCRequest(id: UUID().uuidString, action: "chooseTransferDestination", payload: [
+                "items": .stringArray(items.map(\.path)), "mode": .string(mode.rawValue)
+            ]), feature: feature)
             return
         }
         DispatchQueue.main.async { [self] in
             let names = FavoriteDirectories.displayNames(for: favorites, home: IPCBridge.realUserHomeDirectory.path)
             let choices = zip(names, favorites).map { "\($0) — \($1)" }
+                + [NSLocalizedString("选择其他文件夹…", comment: "service")]
             let details = String(format: NSLocalizedString("已选 %d 个项目：", comment: "service"), items.count)
                 + "\n" + items.prefix(5).map(\.path).joined(separator: "\n") + (items.count > 5 ? "\n…" : "")
             guard let index = chooseFileAction(title: mode == .move ? "移动到常用目录…" : "复制到常用目录…",
                                               symbol: mode == .move ? "arrowshape.turn.up.right" : "plus.square.on.square",
                                               details: details, choices: choices, button: mode == .move ? "移动" : "复制") else { return }
-            performFileAction(IPCRequest(id: UUID().uuidString, action: "transferItems", payload: [
-                "items": .stringArray(items.map(\.path)), "destination": .string(favorites[index]), "mode": .string(mode.rawValue)
-            ]), feature: feature)
+            if index == favorites.count {
+                performFileAction(IPCRequest(id: UUID().uuidString, action: "chooseTransferDestination", payload: [
+                    "items": .stringArray(items.map(\.path)), "mode": .string(mode.rawValue)
+                ]), feature: feature)
+            } else {
+                performFileAction(IPCRequest(id: UUID().uuidString, action: "transferItems", payload: [
+                    "items": .stringArray(items.map(\.path)), "destination": .string(favorites[index]), "mode": .string(mode.rawValue)
+                ]), feature: feature)
+            }
         }
     }
 

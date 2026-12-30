@@ -188,6 +188,7 @@ public struct QuickSearchActionOption: Identifiable, Equatable {
         case officeTemplate(String)
         case textTemplate(ext: String, content: String)
         case favorite(String)
+        case chooseOtherFolder
         case hashAlgorithm(String)
         case imageFormat(String)
         case imageMaxPixel(Int)
@@ -338,9 +339,9 @@ public enum QuickSearchActionCatalog {
             MenuFeatureCatalog.compress),
         def(QuickSearchActionID.decompress, "解压到当前目录", "Extract Here", ["unzip", "extract", "解压", "解包"], "shippingbox.and.arrow.backward",
             MenuFeatureCatalog.decompress),
-        def(QuickSearchActionID.moveTo, "移动到常用目录", "Move to Favorite Folder", ["move", "移动", "mv"], "arrowshape.turn.up.right",
+        def(QuickSearchActionID.moveTo, "移动到", "Move To", ["move", "移动", "mv", "常用目录", "favorite"], "arrowshape.turn.up.right",
             MenuFeatureCatalog.moveTo, prompt: "选择目标目录"),
-        def(QuickSearchActionID.copyTo, "复制到常用目录", "Copy to Favorite Folder", ["copy", "复制", "cp"], "plus.square.on.square",
+        def(QuickSearchActionID.copyTo, "复制到", "Copy To", ["copy", "复制", "cp", "常用目录", "favorite"], "plus.square.on.square",
             MenuFeatureCatalog.copyTo, prompt: "选择目标目录"),
         def(QuickSearchActionID.copyFileContent, "复制文件内容", "Copy File Content", ["content", "内容", "文本", "text"], "doc.plaintext",
             MenuFeatureCatalog.copyFileContent, completion: .done),
@@ -487,7 +488,7 @@ public enum QuickSearchActionCatalog {
 
     private static func favoriteOptions(_ favorites: [QuickSearchActionSnapshot.Favorite], items: [QuickSearchTargetItem],
                                         mode: FileTransferCheck.Mode) -> [QuickSearchActionOption] {
-        favorites.map { favorite in
+        var options = favorites.map { favorite in
             var reason: String?
             if !favorite.isAvailable {
                 reason = "目录不可用"
@@ -500,6 +501,16 @@ public enum QuickSearchActionCatalog {
                 id: "favorite.\(stableHash(favorite.path))", title: favorite.name, titleIsLocalizationKey: false,
                 subtitle: favorite.path, keywords: [], value: .favorite(favorite.path), disabledReasonKey: reason)
         }
+        options.append(QuickSearchActionOption(
+            id: "favorite.chooseOther",
+            title: "选择其他文件夹…",
+            titleIsLocalizationKey: true,
+            subtitle: nil,
+            keywords: ["other", "folder", "choose", "browse", "其他", "文件夹", "选择", "目录"],
+            value: .chooseOtherFolder,
+            disabledReasonKey: nil
+        ))
+        return options
     }
 
     /// FNV-1a 64 位哈希，供索引配置校验与 UI 稳定标识共用。
@@ -601,10 +612,17 @@ public extension QuickSearchActionCatalog {
             }
             requests = [P(action: "createFile", payload: payload)]
         case QuickSearchActionID.moveTo, QuickSearchActionID.copyTo:
-            guard case .favorite(let destination)? = option?.value else { return .failure(.optionUnavailable) }
             let mode = actionId == QuickSearchActionID.moveTo ? FileTransferCheck.Mode.move : .copy
-            requests = [P(action: "transferItems", payload: [
-                "items": .stringArray(paths), "destination": .string(destination), "mode": .string(mode.rawValue)])]
+            switch option?.value {
+            case .favorite(let destination)?:
+                requests = [P(action: "transferItems", payload: [
+                    "items": .stringArray(paths), "destination": .string(destination), "mode": .string(mode.rawValue)])]
+            case .chooseOtherFolder?:
+                requests = [P(action: "chooseTransferDestination", payload: [
+                    "items": .stringArray(paths), "mode": .string(mode.rawValue)])]
+            default:
+                return .failure(.optionUnavailable)
+            }
         case QuickSearchActionID.copyFileHash:
             guard case .hashAlgorithm(let algorithm)? = option?.value else { return .failure(.optionUnavailable) }
             requests = [P(action: "copyFileHash", payload: ["items": .stringArray(paths), "algorithm": .string(algorithm)])]

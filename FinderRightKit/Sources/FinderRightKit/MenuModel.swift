@@ -364,24 +364,46 @@ public enum MenuTreeBuilder {
                     ))
                 }
             case MenuFeatureCatalog.moveTo:
-                if hasExplicitSelection && !input.favoriteDirectories.isEmpty {
-                    items.append(buildFavoritesSubmenu(
-                        featureId: MenuFeatureCatalog.moveTo,
-                        titleKey: "移动到",
-                        systemImage: "arrowshape.turn.up.right",
-                        actionId: "moveToFavorite",
-                        favorites: input.favoriteDirectories
-                    ))
+                if hasExplicitSelection && input.allowsSelectionSource {
+                    if input.favoriteDirectories.isEmpty {
+                        items.append(.action(
+                            id: MenuFeatureCatalog.moveTo,
+                            titleKey: "移动到…",
+                            systemImage: "arrowshape.turn.up.right",
+                            tint: .green,
+                            actionId: "moveToOther"
+                        ))
+                    } else {
+                        items.append(buildFavoritesSubmenu(
+                            featureId: MenuFeatureCatalog.moveTo,
+                            titleKey: "移动到",
+                            systemImage: "arrowshape.turn.up.right",
+                            actionId: "moveToFavorite",
+                            otherActionId: "moveToOther",
+                            favorites: input.favoriteDirectories
+                        ))
+                    }
                 }
             case MenuFeatureCatalog.copyTo:
-                if hasExplicitSelection && !input.favoriteDirectories.isEmpty {
-                    items.append(buildFavoritesSubmenu(
-                        featureId: MenuFeatureCatalog.copyTo,
-                        titleKey: "复制到",
-                        systemImage: "plus.square.on.square",
-                        actionId: "copyToFavorite",
-                        favorites: input.favoriteDirectories
-                    ))
+                if hasExplicitSelection && input.allowsSelectionSource {
+                    if input.favoriteDirectories.isEmpty {
+                        items.append(.action(
+                            id: MenuFeatureCatalog.copyTo,
+                            titleKey: "复制到…",
+                            systemImage: "plus.square.on.square",
+                            tint: .green,
+                            actionId: "copyToOther"
+                        ))
+                    } else {
+                        items.append(buildFavoritesSubmenu(
+                            featureId: MenuFeatureCatalog.copyTo,
+                            titleKey: "复制到",
+                            systemImage: "plus.square.on.square",
+                            actionId: "copyToFavorite",
+                            otherActionId: "copyToOther",
+                            favorites: input.favoriteDirectories
+                        ))
+                    }
                 }
             case MenuFeatureCatalog.batchRename:
                 if hasExplicitSelection && input.allowsSelectionSource, case .multiple = input.selection {
@@ -596,6 +618,7 @@ public enum MenuTreeBuilder {
         titleKey: String,
         systemImage: String,
         actionId: String,
+        otherActionId: String,
         favorites: [MenuFavoriteData]
     ) -> MenuDataNode {
         var children: [MenuDataNode] = []
@@ -612,6 +635,13 @@ public enum MenuTreeBuilder {
             ))
         }
         children.append(.separator(id: "\(featureId).separator"))
+        children.append(.action(
+            id: "\(featureId).chooseOther",
+            titleKey: "选择其他文件夹…",
+            systemImage: "folder.badge.plus",
+            tint: .green,
+            actionId: otherActionId
+        ))
         children.append(.action(
             id: "\(featureId).manage",
             titleKey: "管理常用目录…",

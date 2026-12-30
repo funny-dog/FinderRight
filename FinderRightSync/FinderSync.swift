@@ -669,6 +669,8 @@ class FinderSync: FIFinderSync {
         case "pasteFiles": return #selector(self.pasteFiles(_:))
         case "moveToFavorite": return #selector(self.moveToFavorite(_:))
         case "copyToFavorite": return #selector(self.copyToFavorite(_:))
+        case "moveToOther": return #selector(self.moveToOther(_:))
+        case "copyToOther": return #selector(self.copyToOther(_:))
         case "batchRename": return #selector(self.batchRename(_:))
         case "hideSelectedItems": return #selector(self.hideSelectedItems(_:))
         case "unhideSelectedItems": return #selector(self.unhideSelectedItems(_:))

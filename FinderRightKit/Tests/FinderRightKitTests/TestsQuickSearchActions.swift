@@ -162,13 +162,22 @@ enum QuickSearchActionTests {
             let snap = snapshot(favorites: favorites)
             let context = QuickSearchActionContext.selection([source])
             let move = QuickSearchActionCatalog.available(context: context, snapshot: snap).first { $0.id == QuickSearchActionID.moveTo }
-            try assertEqual(move?.options.map(\.isEnabled), [true, false, false], "已在目录与不可用目录被禁用")
+            try assertEqual(move?.options.map(\.isEnabled), [true, false, false, true], "已在目录与不可用目录被禁用，选择其他文件夹始终可用")
             let copy = QuickSearchActionCatalog.available(context: context, snapshot: snap).first { $0.id == QuickSearchActionID.copyTo }
-            try assertEqual(copy?.options.map(\.isEnabled), [true, true, false])
+            try assertEqual(copy?.options.map(\.isEnabled), [true, true, false, true])
             try assertTrue(move?.options[0].id == "favorite.\(QuickSearchActionCatalog.stableHash(dest.path))")
             try assertEqual(move?.options[0].subtitle, dest.path)
+            try assertEqual(move?.options.last?.id, "favorite.chooseOther")
             let noFavorites = QuickSearchActionCatalog.available(context: context, snapshot: snapshot())
-            try assertTrue(!ids(noFavorites).contains(QuickSearchActionID.moveTo), "没有常用目录隐藏父动作")
+            let moveNoFav = noFavorites.first { $0.id == QuickSearchActionID.moveTo }
+            try assertEqual(moveNoFav?.options.map(\.id), ["favorite.chooseOther"], "没有常用目录仍提供选择其他文件夹")
+            guard case .success(let chooseOtherPlan) = QuickSearchActionCatalog.plan(
+                actionId: QuickSearchActionID.copyTo, optionId: "favorite.chooseOther",
+                context: context, snapshot: snapshot(), terminalBundleId: "t")
+            else { throw TestFailure(message: "选择其他文件夹计划失败") }
+            try assertEqual(chooseOtherPlan.requests[0].action, "chooseTransferDestination")
+            try assertEqual(chooseOtherPlan.requests[0].payload["mode"], .string("copy"))
+            try assertEqual(chooseOtherPlan.requests[0].payload["items"], .stringArray([source.standardizedFileURL.path]))
             let move2 = QuickSearchActionCatalog.plan(actionId: QuickSearchActionID.moveTo, optionId: "favorite.\(QuickSearchActionCatalog.stableHash(dest.path))",
                                                       context: context, snapshot: snap, terminalBundleId: "t")
             guard case .success(let plan) = move2 else { throw TestFailure(message: "移动计划失败") }

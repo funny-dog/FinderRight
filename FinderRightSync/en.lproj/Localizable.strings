@@ -52,6 +52,9 @@
 /* Favorites: move / copy to */
 "移动到" = "Move To";
 "复制到" = "Copy To";
+"移动到…" = "Move To…";
+"复制到…" = "Copy To…";
+"选择其他文件夹…" = "Choose Folder…";
 "管理常用目录…" = "Manage Favorite Folders…";
 
 /* 撤销上一次操作 */

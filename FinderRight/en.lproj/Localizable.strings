@@ -485,8 +485,13 @@
 "目录不可用" = "Folder unavailable";
 "移动到" = "Move To";
 "复制到" = "Copy To";
-"把选中项移动到常用目录" = "Move the selection to a favorite folder";
-"把选中项复制到常用目录" = "Copy the selection to a favorite folder";
+"移动到…" = "Move To…";
+"复制到…" = "Copy To…";
+"选择其他文件夹…" = "Choose Folder…";
+"选择要移动 %d 个项目的目标文件夹" = "Choose a destination folder to move %d item(s)";
+"选择要复制 %d 个项目的目标文件夹" = "Choose a destination folder to copy %d item(s)";
+"把选中项移动到常用目录或任意文件夹" = "Move the selection to a favorite or chosen folder";
+"把选中项复制到常用目录或任意文件夹" = "Copy the selection to a favorite or chosen folder";
 "已移动 %@" = "Moved %@";
 "移动失败：%@" = "Move failed: %@";
 "已复制 %@" = "Copied %@";

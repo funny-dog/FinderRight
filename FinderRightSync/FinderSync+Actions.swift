@@ -427,6 +427,31 @@ extension FinderSync {
         transferToFavorite(sender, mode: .copy)
     }
 
+    @objc func moveToOther(_ sender: NSMenuItem) {
+        transferToOtherFolder(mode: .move)
+    }
+
+    @objc func copyToOther(_ sender: NSMenuItem) {
+        transferToOtherFolder(mode: .copy)
+    }
+
+    private func transferToOtherFolder(mode: FileTransferCheck.Mode) {
+        let urls = currentContext().selectedItems
+        guard !urls.isEmpty else {
+            logToFile("chooseTransferDestination: no items"); return
+        }
+        logToFile("chooseTransferDestination ipc (async) → mode=\(mode.rawValue) count=\(urls.count)")
+        IPCClient.shared.callAsync(action: "chooseTransferDestination", payload: [
+            "items": .stringArray(urls.map(\.path)),
+            "mode": .string(mode.rawValue)
+        ]) { r in
+            logToFile("chooseTransferDestination ipc result: success=\(r.success) msg=\(r.message ?? "")")
+            if !r.success {
+                ClipboardToast.show(message: r.message ?? NSLocalizedString("文件操作失败", comment: ""), style: .failure)
+            }
+        }
+    }
+
     private func transferToFavorite(_ sender: NSMenuItem, mode: FileTransferCheck.Mode) {
         let urls = currentContext().selectedItems
         // 与构建菜单时同一顺序；菜单展开到点击之间不会有新的使用记录，顺序不变

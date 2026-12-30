@@ -348,20 +348,36 @@ enum MiscTests {
             try assertTrue(UndoMenuState(kind: .createFile, count: 1, name: "a.txt").showsInContextMenu)
         }
 
-        runTest("菜单单一数据源：常用目录子菜单与状态展示") {
+        runTest("菜单单一数据源：常用目录子菜单与选择其他文件夹") {
             let allFeatures = Set(MenuFeatureCatalog.all.map(\.id))
-            // 场景 1：无常用目录时隐藏「移动到」与「复制到」
+            // 场景 1：无常用目录时直接显示一级动作「移动到… / 复制到…」
             let emptyInput = MenuBuildInput(
                 location: .items,
                 selection: .singleFolder,
                 enabledFeatureIds: allFeatures,
                 favoriteDirectories: []
             )
-            let emptyIds = MenuTreeBuilder.buildMenuTree(input: emptyInput).map(\.id)
-            try assertTrue(!emptyIds.contains(MenuFeatureCatalog.moveTo))
-            try assertTrue(!emptyIds.contains(MenuFeatureCatalog.copyTo))
+            let emptyNodes = MenuTreeBuilder.buildMenuTree(input: emptyInput)
+            let emptyMove = emptyNodes.first { $0.id == MenuFeatureCatalog.moveTo }
+            let emptyCopy = emptyNodes.first { $0.id == MenuFeatureCatalog.copyTo }
+            try assertEqual(emptyMove?.title, .key("移动到…"))
+            try assertEqual(emptyMove?.kind, .action(actionId: "moveToOther", tag: 0))
+            try assertEqual(emptyCopy?.title, .key("复制到…"))
+            try assertEqual(emptyCopy?.kind, .action(actionId: "copyToOther", tag: 0))
 
-            // 场景 2：有常用目录且包含不可用目录
+            // 源路径受限时隐藏「移动到 / 复制到」
+            let restrictedInput = MenuBuildInput(
+                location: .items,
+                selection: .singleFolder,
+                enabledFeatureIds: allFeatures,
+                favoriteDirectories: [],
+                allowsSelectionSource: false
+            )
+            let restrictedIds = MenuTreeBuilder.buildMenuTree(input: restrictedInput).map(\.id)
+            try assertTrue(!restrictedIds.contains(MenuFeatureCatalog.moveTo))
+            try assertTrue(!restrictedIds.contains(MenuFeatureCatalog.copyTo))
+
+            // 场景 2：有常用目录且包含不可用目录，子菜单末尾提供「选择其他文件夹…」与「管理常用目录…」
             let favs = [
                 MenuFavoriteData(path: "/Users/test/Downloads", displayName: "下载", isUnavailable: false, canTransfer: true, tag: 0),
                 MenuFavoriteData(path: "/Volumes/Lost", displayName: "外部盘", isUnavailable: true, canTransfer: false, tag: 1)
@@ -381,6 +397,12 @@ enum MiscTests {
             try assertTrue(children2[0].isEnabled)
             try assertEqual(children2[1].title, .unavailableDirectory("外部盘"))
             try assertTrue(!children2[1].isEnabled)
+            try assertEqual(children2[3].id, "feature.moveTo.chooseOther")
+            try assertEqual(children2[3].title, .key("选择其他文件夹…"))
+            try assertEqual(children2[3].kind, .action(actionId: "moveToOther", tag: 0))
+            try assertEqual(children2[4].id, "feature.moveTo.manage")
+            try assertTrue(IPCPathPolicy.requiresWhitelist(action: "chooseTransferDestination"))
+            try assertEqual(IPCPathPolicy.role(action: "chooseTransferDestination", key: "items"), .source)
         }
 
         runTest("菜单单一数据源：代码行数统计与比较文件快速文件过滤") {
@@ -413,6 +435,7 @@ enum MiscTests {
             let expected: [MenuDataNode] = [.submenu(id: MenuFeatureCatalog.copyTo, titleKey: "复制到", systemImage: "plus.square.on.square", tint: .green, children: [
                 .dynamicAction(id: "feature.copyTo.0", title: "临时目录", systemImage: "folder", tint: .cyan, actionId: "copyToFavorite", isEnabled: true, toolTip: "/tmp"),
                 .separator(id: "feature.copyTo.separator"),
+                .action(id: "feature.copyTo.chooseOther", titleKey: "选择其他文件夹…", systemImage: "folder.badge.plus", tint: .green, actionId: "copyToOther"),
                 .action(id: "feature.copyTo.manage", titleKey: "管理常用目录…", systemImage: "gearshape", tint: .gray, actionId: "manageFavorites")
             ])]
             try assertEqual(MenuTreeBuilder.buildMenuTree(input: input), expected)

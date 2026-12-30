@@ -211,6 +211,8 @@ final class FinderRightService {
             return cancelCut(req)
         case "transferItems":
             return transferItems(req)
+        case "chooseTransferDestination":
+            return chooseTransferDestination(req)
         case "copyFileContent":
             return copyFileContent(req)
         case "copyAdaptiveLink":
@@ -328,7 +330,8 @@ final class FinderRightService {
     private static var diskUsageWatchedRootsEmpty = true
     private static let diskUsageWatcher = SubtreeWatcher(
         queue: diskUsageWatcherQueue,
-        latency: 0.5
+        latency: 0.5,
+        fileEvents: true
     ) { changes in
         handleDiskUsageChanges(changes)
     }
