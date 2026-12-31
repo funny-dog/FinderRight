@@ -17,7 +17,7 @@ public enum MenuSettingsGroup: String, CaseIterable {
             ids = [Catalog.copyPath, Catalog.copyFileName, Catalog.copyFileContent, Catalog.copyAdaptiveLink]
         case .files:
             ids = [Catalog.newFile, Catalog.cut, Catalog.paste, Catalog.moveTo, Catalog.copyTo,
-                   Catalog.batchRename, Catalog.hideItems, Catalog.undo]
+                   Catalog.toggleFavoriteDirectory, Catalog.batchRename, Catalog.hideItems, Catalog.undo]
         case .open:
             ids = [Catalog.goToDirectory, Catalog.openTerminal, Catalog.openEditor]
         case .media:
@@ -83,7 +83,8 @@ public enum MenuPreviewScene: String, CaseIterable {
             imageMenuState: self == .image ? ImageMenuState(isAllImages: true, formats: [.jpeg]) : nil,
             diskUsageTitle: self == .empty || self == .multiple ? nil : "2.4 MB",
             hasAvailablePrinters: hasPrinter,
-            selectionHiddenState: self == .empty ? .none : .allVisible
+            selectionHiddenState: self == .empty ? .none : .allVisible,
+            favoriteToggleState: (self == .folder || self == .empty) ? .canAdd : .none
         )
         return MenuTreeBuilder.buildMenuTree(input: input)
     }

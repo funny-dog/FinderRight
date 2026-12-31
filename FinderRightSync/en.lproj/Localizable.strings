@@ -134,3 +134,8 @@
 "隐藏" = "Hide";
 "取消隐藏" = "Unhide";
 "隐藏或取消隐藏失败" = "Failed to hide or unhide items";
+
+/* 添加到常用目录 */
+"添加到常用目录" = "Add to Favorite Folders";
+"移出常用目录" = "Remove from Favorite Folders";
+"更新常用目录失败" = "Failed to update Favorite Folders";

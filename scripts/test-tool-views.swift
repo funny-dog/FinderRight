@@ -4,43 +4,6 @@ import FinderRightKit
 
 // MARK: - 无头测试 Stub（仅满足被测视图模型与诊断模块编译，不操作真实窗口或系统状态）
 
-struct FSEventChange {
-    let path: String
-    let includesDescendants: Bool
-    let requiresFullReset: Bool
-}
-
-final class SubtreeWatcher {
-    static var latest: SubtreeWatcher?
-    let fileEvents: Bool
-    private let queue: DispatchQueue
-    private let onChanges: ([FSEventChange]) -> Void
-    private(set) var watchedDirectories: Set<String> = []
-    private(set) var stopCount = 0
-
-    init(queue: DispatchQueue, latency: CFTimeInterval = 0.5, fileEvents: Bool = false,
-         onChanges: @escaping ([FSEventChange]) -> Void) {
-        self.queue = queue
-        self.fileEvents = fileEvents
-        self.onChanges = onChanges
-        Self.latest = self
-    }
-
-    func watch(_ directories: Set<String>) {
-        watchedDirectories = directories
-    }
-
-    func stop() {
-        stopCount += 1
-        watchedDirectories = []
-    }
-
-    func simulateChange(path: String) {
-        let change = FSEventChange(path: path, includesDescendants: false, requiresFullReset: false)
-        queue.sync { onChanges([change]) }
-    }
-}
-
 final class FinderRightService {
     static let jobs = BackgroundJobs()
     static var diskUsageCacheRevision: UInt64 = 1
@@ -184,85 +147,51 @@ struct ToolViewChecks {
         waitUntil(timeout: 5) { !model.isLoading }
         precondition(!model.canGoBack && model.targetURL == dir, "返回上一级后应回到根目录")
         precondition(model.breakdown?.items.count == 2, "回到根目录应恢复 2 个子项")
-
-        guard let oldWatcher = SubtreeWatcher.latest, oldWatcher.fileEvents else {
-            preconditionFailure("磁盘详情必须监听到文件名，避免隐藏文件写入被合并为父目录变化")
+        guard let firstUpdatedAt = model.lastUpdatedAt else {
+            preconditionFailure("扫描完成后应记录上次刷新时间")
         }
-        oldWatcher.simulateChange(path: dir.appendingPathComponent("big.bin").path)
-        waitUntil(timeout: 2) { model.hasExternalChanges }
-        precondition(model.hasExternalChanges, "外部变更回调应标脏状态")
 
         model.refresh()
         waitUntil(timeout: 5) { !model.isLoading }
-        precondition(!model.hasExternalChanges, "刷新后应清除外部变更标记")
-        oldWatcher.simulateChange(path: dir.appendingPathComponent("big.bin").path)
-        SubtreeWatcher.latest?.simulateChange(path: sub.appendingPathComponent(".DS_Store").path)
-        SubtreeWatcher.latest?.simulateChange(path: dir.appendingPathComponent(".temporary").path)
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
-        precondition(!model.hasExternalChanges, "刷新后旧监听回调、访达及隐藏文件写入不应重新提示")
-        SubtreeWatcher.latest?.simulateChange(path: sub.appendingPathComponent("small.bin").path)
-        waitUntil(timeout: 2) { model.hasExternalChanges }
-
-        // 噪声路径过滤：浏览主目录时忽略 ~/Library 与子路径隐藏目录；主动进入这些目录时照常响应
-        let fakeHome = root.appendingPathComponent("fake-home", isDirectory: true)
-        let fakeLibrary = fakeHome.appendingPathComponent("Library", isDirectory: true)
-        let fakeHidden = fakeHome.appendingPathComponent(".gemini", isDirectory: true)
-        try FileManager.default.createDirectory(at: fakeLibrary.appendingPathComponent("Caches/App"), withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: fakeHidden.appendingPathComponent("logs"), withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: fakeHome.appendingPathComponent("Downloads"), withIntermediateDirectories: true)
-        func change(_ path: String, fullReset: Bool = false) -> FSEventChange {
-            FSEventChange(path: path, includesDescendants: false, requiresFullReset: fullReset)
+        guard let refreshedAt = model.lastUpdatedAt else {
+            preconditionFailure("刷新完成后应更新上次刷新时间")
         }
-        precondition(!DiskUsageModel.hasRelevantExternalChange(
-            [change(fakeLibrary.appendingPathComponent("Caches/App").path)],
-            watching: fakeHome,
-            homePath: fakeHome.path
-        ), "浏览主目录时应忽略 ~/Library 后台写入")
-        precondition(!DiskUsageModel.hasRelevantExternalChange(
-            [change(fakeHidden.appendingPathComponent("logs").path),
-             change(fakeHome.appendingPathComponent(".Trash").path)],
-            watching: fakeHome,
-            homePath: fakeHome.path
-        ), "浏览主目录时应忽略子路径隐藏目录写入")
-        precondition(DiskUsageModel.hasRelevantExternalChange(
-            [change(fakeHome.appendingPathComponent("Downloads").path)],
-            watching: fakeHome,
-            homePath: fakeHome.path
-        ), "浏览主目录时应保留正常子目录变更")
-        precondition(DiskUsageModel.hasRelevantExternalChange(
-            [change(fakeLibrary.appendingPathComponent("Caches/App").path)],
-            watching: fakeLibrary,
-            homePath: fakeHome.path
-        ), "主动进入 ~/Library 时应响应变更")
-        precondition(DiskUsageModel.hasRelevantExternalChange(
-            [change(fakeHidden.appendingPathComponent("config").path)],
-            watching: fakeHidden,
-            homePath: fakeHome.path
-        ), "主动进入隐藏目录时应响应其非隐藏子项变更")
-        precondition(!DiskUsageModel.hasRelevantExternalChange(
-            [change(fakeHidden.appendingPathComponent(".tmp").path)],
-            watching: fakeHidden,
-            homePath: fakeHome.path
-        ), "主动进入隐藏目录时仍应忽略其更深层的隐藏子项")
+        precondition(refreshedAt >= firstUpdatedAt, "刷新后时间不应早于上一次")
 
-        // 后台连接反复创建 SQLite 辅助文件，不应在浏览项目上级目录时持续要求刷新。
-        let database = sub.appendingPathComponent("notes.sqlite3")
-        let shm = sub.appendingPathComponent("notes.sqlite3-shm")
-        let wal = sub.appendingPathComponent("notes.sqlite3-wal")
-        try Data().write(to: database)
-        try Data(repeating: 1, count: 32 * 1024).write(to: shm)
-        try Data().write(to: wal)
-        let background = [change(shm.path), change(wal.path)]
-        precondition(!DiskUsageModel.hasRelevantExternalChange(background, watching: dir))
-        precondition(DiskUsageModel.hasRelevantExternalChange(background, watching: sub))
-        precondition(DiskUsageModel.hasRelevantExternalChange(background + [change(database.path)], watching: dir))
-        try Data(repeating: 1, count: 4096).write(to: wal)
-        precondition(DiskUsageModel.hasRelevantExternalChange([change(wal.path)], watching: dir))
-        try FileManager.default.removeItem(at: wal)
-        precondition(!DiskUsageModel.hasRelevantExternalChange([change(wal.path)], watching: dir))
-        precondition(DiskUsageModel.hasRelevantExternalChange(
-            [change(sub.appendingPathComponent("unrelated.db-wal").path)], watching: dir
-        ))
+        // 更新时间格式化：1 小时内显示相对时间，超过 1 小时按当天/跨天同年/跨年显示时刻
+        var utcCalendar = Calendar(identifier: .gregorian)
+        let utc = TimeZone(secondsFromGMT: 0)!
+        utcCalendar.timeZone = utc
+        let refNow = utcCalendar.date(from: DateComponents(year: 2026, month: 12, day: 31, hour: 20, minute: 30, second: 0))!
+        let justNow = refNow.addingTimeInterval(-35)
+        let fiveMinutesAgo = refNow.addingTimeInterval(-5 * 60 - 12)
+        let sameDay = utcCalendar.date(from: DateComponents(year: 2026, month: 12, day: 31, hour: 9, minute: 5, second: 42))!
+        let prevDay = utcCalendar.date(from: DateComponents(year: 2026, month: 12, day: 30, hour: 18, minute: 12, second: 7))!
+        let prevYear = utcCalendar.date(from: DateComponents(year: 2025, month: 12, day: 31, hour: 23, minute: 59, second: 59))!
+        precondition(
+            DiskUsageModel.formattedUpdateLabel(justNow, relativeTo: refNow, calendar: utcCalendar, timeZone: utc) == "刚刚更新",
+            "1 分钟内应显示刚刚更新"
+        )
+        precondition(
+            DiskUsageModel.formattedUpdateLabel(fiveMinutesAgo, relativeTo: refNow, calendar: utcCalendar, timeZone: utc) == "5 分钟前更新",
+            "1 小时内应显示多少分钟前更新"
+        )
+        precondition(
+            DiskUsageModel.formattedUpdateLabel(sameDay, relativeTo: refNow, calendar: utcCalendar, timeZone: utc) == "更新于 09:05",
+            "当天超过 1 小时应仅显示时分"
+        )
+        precondition(
+            DiskUsageModel.formattedUpdateLabel(prevDay, relativeTo: refNow, calendar: utcCalendar, timeZone: utc) == "更新于 12-30 18:12",
+            "跨天同年应显示月日与时分"
+        )
+        precondition(
+            DiskUsageModel.formattedUpdateLabel(prevYear, relativeTo: refNow, calendar: utcCalendar, timeZone: utc) == "更新于 2025-12-31 23:59",
+            "跨年应显示完整年月日与时分"
+        )
+        precondition(
+            DiskUsageModel.formattedFullUpdateTime(sameDay, calendar: utcCalendar, timeZone: utc) == "2026-12-31 09:05:42",
+            "完整提示时间应精确到秒"
+        )
 
         let pb = NSPasteboard.withUniqueName()
         defer { pb.releaseGlobally() }
@@ -273,11 +202,10 @@ struct ToolViewChecks {
         model.open(at: root.appendingPathComponent("missing-disk-usage"))
         waitUntil(timeout: 5) { !model.isLoading }
         precondition(model.error != nil, "不存在路径应报错")
+        precondition(model.lastUpdatedAt == nil, "扫描失败时不应保留上次刷新时间")
 
-        let stopBefore = SubtreeWatcher.latest?.stopCount ?? 0
         model.cancel()
-        precondition((SubtreeWatcher.latest?.stopCount ?? 0) > stopBefore, "cancel 应停止目录监听")
-        precondition(!model.hasExternalChanges)
+        precondition(model.lastUpdatedAt == nil, "cancel 应清除上次刷新时间")
 
         // 流式增量回归：慢子目录未完时先显示已完成项与 pending、终态后迟到批次不覆盖、切换目录/取消不写缓存
         let streamDir = root.appendingPathComponent("disk-usage-stream", isDirectory: true)
@@ -352,16 +280,12 @@ struct ToolViewChecks {
                 && streamModel.accumulatedBytes == 8192
         }
         precondition(streamModel.breakdown == nil, "未完成前不应产出终态 breakdown")
+        precondition(streamModel.lastUpdatedAt == nil, "扫描期间不应提前记录刷新时间")
         precondition(FinderRightService.recordedBreakdowns == 0, "中间态绝不能写入缓存")
-
-        // 仅扫描成功后启动监听，扫描期间不应收到当前目录事件。
-        precondition(SubtreeWatcher.latest?.watchedDirectories.isEmpty != false, "扫描期间不应监听目录")
-        precondition(!streamModel.hasExternalChanges, "扫描期间不应提前标脏")
 
         releaseSlow.signal()
         waitUntil(timeout: 3) { !streamModel.isLoading && streamModel.breakdown == expectedFinal }
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
-        precondition(!streamModel.hasExternalChanges, "扫描刚完成时不应因扫描期间事件误亮变更提示")
+        precondition(streamModel.lastUpdatedAt != nil, "扫描完成后应记录刷新时间")
         precondition(FinderRightService.recordedBreakdowns == 1, "终态应只写入缓存一次")
 
         // 终态后模拟迟到增量批次：不得覆盖终态

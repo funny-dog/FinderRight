@@ -164,6 +164,7 @@ public enum MenuFeatureCatalog {
     public static let paste        = "feature.paste"
     public static let moveTo       = "feature.moveTo"
     public static let copyTo       = "feature.copyTo"
+    public static let toggleFavoriteDirectory = "feature.toggleFavoriteDirectory"
     public static let batchRename  = "feature.batchRename"
     public static let hideItems    = "feature.hideItems"
     public static let createSymlink = "feature.createSymlink"
@@ -218,6 +219,8 @@ public enum MenuFeatureCatalog {
                     serviceDeclaration: ServiceMenuDeclaration(message: "moveToFavorite", menuItemTitle: "FinderRight: Move to Favorite Folder…")),
         MenuFeature(id: copyTo,       nameKey: "复制到",         descriptionKey: "把选中项复制到常用目录或任意文件夹", systemImage: "plus.square.on.square", tint: .green,
                     serviceDeclaration: ServiceMenuDeclaration(message: "copyToFavorite", menuItemTitle: "FinderRight: Copy to Favorite Folder…")),
+        MenuFeature(id: toggleFavoriteDirectory, nameKey: "添加到常用目录", descriptionKey: "在文件夹右键将其加入或移出常用目录", systemImage: "star", tint: .green,
+                    serviceDeclaration: nil),
         MenuFeature(id: batchRename,  nameKey: "批量重命名…",   descriptionKey: "多选文件后按规则批量改名，可预览与撤销", systemImage: "pencil.line", tint: .green,
                     serviceDeclaration: nil),
         MenuFeature(id: hideItems,    nameKey: "隐藏与取消隐藏", descriptionKey: "隐藏或恢复选中项；可在「设置 → 扩展功能 → 访达增强」找回", systemImage: "eye.slash", tint: .pink,
@@ -257,7 +260,7 @@ public enum MenuFeatureCatalog {
     /// 默认关闭的功能：用户从未设置过开关时视为关闭，显式开启后照常显示。
     /// - 压缩 / 解压与系统能力重叠，默认不占菜单位置；批量重命名使用频率低，按需开启。
     /// - 开发者工具各项功能默认亦关闭：开启开发者工具总开关后，各项功能仍需按需手动启用。
-    public static let disabledByDefault: Set<String> = Set([copyAdaptiveLink, compress, decompress, batchRename, hideItems] + developerFeatureIds)
+    public static let disabledByDefault: Set<String> = Set([copyAdaptiveLink, toggleFavoriteDirectory, compress, decompress, batchRename, hideItems] + developerFeatureIds)
 
     public static func feature(forId id: String) -> MenuFeature? {
         all.first { $0.id == id }

@@ -17,7 +17,7 @@ final class DiskUsageModel: ObservableObject {
     @Published private(set) var isLoading: Bool = false
     @Published private(set) var error: String?
     @Published var copiedFeedback: Bool = false
-    @Published private(set) var hasExternalChanges: Bool = false
+    @Published private(set) var lastUpdatedAt: Date?
     /// 最近一批流式刷新刚落定的条目路径（仅在流式扫描期间实时更新）
     @Published private(set) var latestStreamBatchPaths: Set<String> = []
     /// 最近一批流式刷新中正在持续增长字节的进行中子目录路径
@@ -37,8 +37,6 @@ final class DiskUsageModel: ObservableObject {
 
     private let queue = DispatchQueue(label: "com.finderright.app.disk-usage-scan", qos: .userInitiated)
     private let mergeQueue = DispatchQueue(label: "com.finderright.app.disk-usage-merge", qos: .userInitiated)
-    private let watcherQueue = DispatchQueue(label: "com.finderright.app.disk-usage-watch", qos: .utility)
-    private var watcher: SubtreeWatcher?
     private var scanRevision = 0
     private var completedRevision = 0
     private var scanOperation: BlockOperation?
@@ -78,40 +76,59 @@ final class DiskUsageModel: ObservableObject {
         navigate(to: previous)
     }
 
-    private func watchChanges(at url: URL, revision: Int) {
-        // 每轮扫描独立接收事件，刷新或切换目录前排队的回调不能标记新结果。
-        watcher = SubtreeWatcher(queue: watcherQueue, fileEvents: true) { [weak self] changes in
-            guard Self.hasRelevantExternalChange(changes, watching: url) else { return }
-            DispatchQueue.main.async {
-                guard let self, self.scanRevision == revision, !self.hasExternalChanges else { return }
-                self.hasExternalChanges = true
-                self.watcher?.stop()
-            }
+    static func formattedUpdateLabel(
+        _ date: Date,
+        relativeTo now: Date = Date(),
+        calendar: Calendar = .current,
+        timeZone: TimeZone = .current
+    ) -> String {
+        let elapsed = now.timeIntervalSince(date)
+        if elapsed < 60 {
+            return NSLocalizedString("刚刚更新", comment: "")
         }
-        watcher?.watch([DiskUsage.canonicalPath(for: url)])
+        if elapsed < 3600 {
+            return String(
+                format: NSLocalizedString("%d 分钟前更新", comment: ""),
+                Int(elapsed / 60)
+            )
+        }
+        return String(
+            format: NSLocalizedString("更新于 %@", comment: ""),
+            formattedUpdateTime(date, relativeTo: now, calendar: calendar, timeZone: timeZone)
+        )
     }
 
-    /// 过滤后台常驻写入噪声：浏览主目录（或其上级）时忽略 `~/Library` 与子路径隐藏目录（`.*`），
-    /// 主动进入这些目录时照常响应变更。
-    static func hasRelevantExternalChange(
-        _ changes: [FSEventChange],
-        watching rootURL: URL,
-        homePath: String = IPCBridge.realUserHomeDirectory.path
-    ) -> Bool {
-        for change in changes {
-            if change.requiresFullReset {
-                return true
-            }
-            if DiskUsage.isRelevantChange(
-                eventPath: change.path,
-                watching: rootURL.path,
-                homePath: homePath,
-                ignoreLibraryVolatileSubtrees: false
-            ) {
-                return true
-            }
+    static func formattedUpdateTime(
+        _ date: Date,
+        relativeTo now: Date = Date(),
+        calendar: Calendar = .current,
+        timeZone: TimeZone = .current
+    ) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = calendar
+        formatter.timeZone = timeZone
+        if calendar.isDate(date, inSameDayAs: now) {
+            formatter.dateFormat = "HH:mm"
+        } else if calendar.component(.year, from: date) == calendar.component(.year, from: now) {
+            formatter.dateFormat = "MM-dd HH:mm"
+        } else {
+            formatter.dateFormat = "yyyy-MM-dd HH:mm"
         }
-        return false
+        return formatter.string(from: date)
+    }
+
+    static func formattedFullUpdateTime(
+        _ date: Date,
+        calendar: Calendar = .current,
+        timeZone: TimeZone = .current
+    ) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = calendar
+        formatter.timeZone = timeZone
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        return formatter.string(from: date)
     }
 
     private func navigate(to url: URL) {
@@ -121,7 +138,7 @@ final class DiskUsageModel: ObservableObject {
         error = nil
         volumeInfo = nil
         volumeUsageRatio = nil
-        hasExternalChanges = false
+        lastUpdatedAt = nil
         refresh()
     }
 
@@ -130,12 +147,11 @@ final class DiskUsageModel: ObservableObject {
         scanRevision += 1
         let revision = scanRevision
         scanOperation?.cancel()
-        watcher?.stop()
         breakdown = nil
         resetPartialState()
         isLoading = true
         error = nil
-        hasExternalChanges = false
+        lastUpdatedAt = nil
 
         resetMergeState(for: revision)
         updateVolumeInfo(for: url)
@@ -188,8 +204,8 @@ final class DiskUsageModel: ObservableObject {
                 self.resetPartialState()
                 if let breakdown {
                     self.breakdown = breakdown
+                    self.lastUpdatedAt = Date()
                     self.scheduleFinalSettlingHighlight(settlingPaths, revision: revision)
-                    self.watchChanges(at: url, revision: revision)
                 } else {
                     self.error = NSLocalizedString("无法统计该目录的磁盘占用，请检查读取权限", comment: "")
                 }
@@ -479,10 +495,8 @@ final class DiskUsageModel: ObservableObject {
         scanOperation = nil
         resetMergeState(for: 0)
         resetPartialState()
-        watcher?.stop()
-        watcher = nil
         history.removeAll()
-        hasExternalChanges = false
+        lastUpdatedAt = nil
         isLoading = false
     }
 }
@@ -543,13 +557,6 @@ struct DiskUsageView: View {
                             .lineLimit(1)
                         if model.copiedFeedback {
                             FRChip(text: Text(NSLocalizedString("已复制路径", comment: "")), kind: .ok)
-                        } else if model.hasExternalChanges && !model.isLoading {
-                            Button(action: { model.refresh() }) {
-                                FRChip(text: Text(NSLocalizedString("内容已变更，点击刷新", comment: "")), kind: .warn)
-                            }
-                            .buttonStyle(.plain)
-                            .help(NSLocalizedString("重新统计 (⌘R)", comment: ""))
-                            .accessibilityIdentifier("diskUsage.staleRefresh")
                         }
                     }
 
@@ -608,13 +615,34 @@ struct DiskUsageView: View {
                 .accessibilityLabel(Text("重新统计"))
             }
 
-            if let volumeInfo = model.volumeInfo {
+            if model.volumeInfo != nil || (model.lastUpdatedAt != nil && !model.isLoading) {
                 VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text(volumeInfo)
-                            .font(.system(size: 11.5))
-                            .foregroundColor(FRTheme.mute)
-                        Spacer()
+                    HStack(spacing: 8) {
+                        if let volumeInfo = model.volumeInfo {
+                            Text(volumeInfo)
+                                .font(.system(size: 11.5))
+                                .foregroundColor(FRTheme.mute)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+                        Spacer(minLength: 8)
+                        if let updatedAt = model.lastUpdatedAt, !model.isLoading {
+                            TimelineView(RelativeUpdateTimelineSchedule(referenceDate: updatedAt)) { context in
+                                Text(DiskUsageModel.formattedUpdateLabel(
+                                    updatedAt,
+                                    relativeTo: max(context.date, updatedAt)
+                                ))
+                                .font(.system(size: 11.5))
+                                .monospacedDigit()
+                                .foregroundColor(FRTheme.mute)
+                                .lineLimit(1)
+                            }
+                            .help(String(
+                                format: NSLocalizedString("上次刷新：%@", comment: ""),
+                                DiskUsageModel.formattedFullUpdateTime(updatedAt)
+                            ))
+                            .accessibilityIdentifier("diskUsage.lastUpdated")
+                        }
                     }
                     if let ratio = model.volumeUsageRatio {
                         GeometryReader { geo in
@@ -721,25 +749,25 @@ struct DiskUsageView: View {
     }
 
     private func listHeader(showsPercentageColumn: Bool) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: DiskUsageColumnLayout.rowSpacing) {
             Text(NSLocalizedString("名称", comment: ""))
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundColor(FRTheme.mute)
-            Spacer()
+            Spacer(minLength: 8)
             Text(showsPercentageColumn ? NSLocalizedString("占比", comment: "") : NSLocalizedString("状态", comment: ""))
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundColor(FRTheme.mute)
-                .frame(width: 118, alignment: .trailing)
+                .frame(width: DiskUsageColumnLayout.statusWidth, alignment: .trailing)
             Text(NSLocalizedString("大小", comment: ""))
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundColor(FRTheme.mute)
-                .frame(width: 75, alignment: .trailing)
-            Text("") // 占位给操作按钮
-                .frame(width: 26)
+                .frame(width: DiskUsageColumnLayout.sizeWidth, alignment: .trailing)
+            Color.clear
+                .frame(width: DiskUsageColumnLayout.actionWidth, height: 1)
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, DiskUsageColumnLayout.horizontalPadding)
         .padding(.vertical, 7)
-        .background(FRTheme.card)
+        .background(FRTheme.window.overlay(FRTheme.card))
     }
 
     private func finalItemList(_ items: [DiskUsageItem]) -> some View {
@@ -817,12 +845,10 @@ struct DiskUsageView: View {
             return paths
         }()
 
-        return VStack(spacing: 0) {
-            listHeader(showsPercentageColumn: showsPercentage)
-            FRDivider()
-
-            ScrollView {
-                LazyVStack(spacing: 0) {
+        // 表头放入同一个 ScrollView 吸顶，避免传统滚动条出现时表头与列表列错位。
+        return ScrollView {
+            LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+                Section {
                     ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
                         let framePosition = FRStreamRowFramePosition.resolve(
                             at: index,
@@ -853,11 +879,16 @@ struct DiskUsageView: View {
                             FRDivider().padding(.leading, 40)
                         }
                     }
+                } header: {
+                    VStack(spacing: 0) {
+                        listHeader(showsPercentageColumn: showsPercentage)
+                        FRDivider()
+                    }
                 }
-                .animation(reduceMotion || !isStreaming ? nil : .easeOut(duration: 0.18), value: entryPaths)
             }
-            .accessibilityIdentifier("diskUsage.list")
+            .animation(reduceMotion || !isStreaming ? nil : .easeOut(duration: 0.18), value: entryPaths)
         }
+        .accessibilityIdentifier("diskUsage.list")
     }
 
     private static func buildUnifiedEntries(
@@ -921,6 +952,57 @@ struct DiskUsageView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
+    }
+}
+
+// MARK: - 列布局与相对时间调度
+
+private enum DiskUsageColumnLayout {
+    static let rowSpacing: CGFloat = 10
+    static let horizontalPadding: CGFloat = 16
+    static let statusWidth: CGFloat = 118
+    static let sizeWidth: CGFloat = 75
+    static let actionWidth: CGFloat = 26
+}
+
+/// 仅在刷新后 1 小时内按分钟节点触发重绘（最多 60 次），超过 1 小时转为固定时刻后不再唤醒。
+private struct RelativeUpdateTimelineSchedule: TimelineSchedule {
+    let referenceDate: Date
+
+    func entries(from startDate: Date, mode: TimelineScheduleMode) -> Entries {
+        Entries(referenceDate: referenceDate, startDate: startDate)
+    }
+
+    struct Entries: Sequence, IteratorProtocol {
+        let referenceDate: Date
+        private var singleDate: Date?
+        private var currentIndex: Int?
+
+        init(referenceDate: Date, startDate: Date) {
+            self.referenceDate = referenceDate
+            let elapsed = startDate.timeIntervalSince(referenceDate)
+            if elapsed >= 3600 {
+                self.singleDate = startDate
+                self.currentIndex = nil
+            } else if elapsed < 0 {
+                self.currentIndex = 0
+            } else {
+                self.currentIndex = Int(elapsed / 60)
+            }
+        }
+
+        mutating func next() -> Date? {
+            if let date = singleDate {
+                singleDate = nil
+                return date
+            }
+            guard let index = currentIndex, index <= 60 else {
+                currentIndex = nil
+                return nil
+            }
+            currentIndex = index < 60 ? index + 1 : nil
+            return referenceDate.addingTimeInterval(TimeInterval(index * 60))
+        }
     }
 }
 

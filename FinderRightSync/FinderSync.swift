@@ -17,7 +17,7 @@ class FinderSync: FIFinderSync {
         let symbols = [
             "doc.badge.plus", "link", "link.circle", "character.cursor.ibeam", "arrow.right.circle",
             "terminal", "curlybraces", "scissors", "doc.on.clipboard", "xmark.circle",
-            "arrowshape.turn.up.right", "plus.square.on.square", "doc.zipper",
+            "arrowshape.turn.up.right", "plus.square.on.square", "star", "star.slash", "doc.zipper",
             "shippingbox.and.arrow.backward", "eye", "eye.slash", "number", "link.badge.plus", "printer"
         ]
         for s in symbols {
@@ -32,6 +32,7 @@ class FinderSync: FIFinderSync {
     var activeNewFileTemplates: [NewFileTemplateItem] = []
     var newFileDirectory: URL?
     var directoryTreeTarget: URL?
+    var favoriteToggleTarget: URL?
     var permissionsTarget: URL?
     var activeDeveloperCommands: [DeveloperCommand] = []
     var commandSelection: [URL] = []
@@ -352,7 +353,30 @@ class FinderSync: FIFinderSync {
         let config = SharedConfig.shared
         config.reload()
 
-        let (directory, selected, target) = currentContext()
+        let (_, selected, target) = currentContext()
+
+        // 先解析位置，再按位置确定目标目录（侧边栏右键时光标项在 selected.first，而 target 是当前窗口目录）
+        let location: MenuTargetLocation
+        let showsDiskUsage: Bool
+        switch menuKind {
+        case .contextualMenuForContainer:
+            location = .container
+            showsDiskUsage = true
+        case .contextualMenuForSidebar:
+            location = .sidebar
+            showsDiskUsage = false
+        case .contextualMenuForItems:
+            location = .items
+            showsDiskUsage = true
+        case .toolbarItemMenu:
+            location = .items
+            showsDiskUsage = false
+        @unknown default:
+            location = .items
+            showsDiskUsage = false
+        }
+
+        let directory = location.resolvedDirectory(target: target, selection: selected)
         let hasSelection = !selected.isEmpty
         let exts = selected.prefix(10).map { $0.pathExtension.lowercased() }.joined(separator: ",")
             + (selected.count > 10 ? "..." : "")
@@ -372,27 +396,6 @@ class FinderSync: FIFinderSync {
                 pushed += 1
             }
             if pushed > 0 { logToFile("menu(for:) badge refresh: \(pushed) cut item(s)") }
-        }
-
-        // 解析位置
-        let location: MenuTargetLocation
-        let showsDiskUsage: Bool
-        switch menuKind {
-        case .contextualMenuForContainer:
-            location = .container
-            showsDiskUsage = true
-        case .contextualMenuForSidebar:
-            location = .sidebar
-            showsDiskUsage = false
-        case .contextualMenuForItems:
-            location = .items
-            showsDiskUsage = true
-        case .toolbarItemMenu:
-            location = .items
-            showsDiskUsage = false
-        @unknown default:
-            location = .items
-            showsDiskUsage = false
         }
 
         typealias C = MenuFeatureCatalog
@@ -501,6 +504,23 @@ class FinderSync: FIFinderSync {
             selectionHiddenState = .none
         }
 
+        let favoriteToggleState: FavoriteDirectoryToggleState
+        if let targetDir = directoryTreeTarget,
+           enabledFeatureIds.contains(C.toggleFavoriteDirectory),
+           PathAccessPolicy.isAllowed(
+               targetDir.resolvingSymlinksInPath().path,
+               role: .destination,
+               home: resolvedHome,
+               temporaryDirectory: resolvedTmp
+           ) {
+            favoriteToggleState = FavoriteDirectories.contains(targetDir.path, in: config.favoriteDirectories)
+                ? .canRemove : .canAdd
+            self.favoriteToggleTarget = targetDir
+        } else {
+            favoriteToggleState = .none
+            self.favoriteToggleTarget = nil
+        }
+
         let input = MenuBuildInput(
             location: location,
             selection: selectionKind,
@@ -526,7 +546,8 @@ class FinderSync: FIFinderSync {
             hasAvailablePrinters: hasPrinter,
             allowsDirectorySource: allowsDirectorySource,
             allowsSelectionSource: allowsSelectionSource,
-            selectionHiddenState: selectionHiddenState
+            selectionHiddenState: selectionHiddenState,
+            favoriteToggleState: favoriteToggleState
         )
 
         let nodes = MenuTreeBuilder.buildMenuTree(input: input)
@@ -671,6 +692,8 @@ class FinderSync: FIFinderSync {
         case "copyToFavorite": return #selector(self.copyToFavorite(_:))
         case "moveToOther": return #selector(self.moveToOther(_:))
         case "copyToOther": return #selector(self.copyToOther(_:))
+        case "addFavoriteDirectory": return #selector(self.addFavoriteDirectory(_:))
+        case "removeFavoriteDirectory": return #selector(self.removeFavoriteDirectory(_:))
         case "batchRename": return #selector(self.batchRename(_:))
         case "hideSelectedItems": return #selector(self.hideSelectedItems(_:))
         case "unhideSelectedItems": return #selector(self.unhideSelectedItems(_:))

@@ -405,6 +405,27 @@ public enum MenuTreeBuilder {
                         ))
                     }
                 }
+            case MenuFeatureCatalog.toggleFavoriteDirectory:
+                switch input.favoriteToggleState {
+                case .none:
+                    break
+                case .canAdd:
+                    items.append(.action(
+                        id: MenuFeatureCatalog.toggleFavoriteDirectory,
+                        titleKey: "添加到常用目录",
+                        systemImage: "star",
+                        tint: .green,
+                        actionId: "addFavoriteDirectory"
+                    ))
+                case .canRemove:
+                    items.append(.action(
+                        id: MenuFeatureCatalog.toggleFavoriteDirectory,
+                        titleKey: "移出常用目录",
+                        systemImage: "star.slash",
+                        tint: .green,
+                        actionId: "removeFavoriteDirectory"
+                    ))
+                }
             case MenuFeatureCatalog.batchRename:
                 if hasExplicitSelection && input.allowsSelectionSource, case .multiple = input.selection {
                     items.append(.action(id: feature.id, titleKey: feature.nameKey,

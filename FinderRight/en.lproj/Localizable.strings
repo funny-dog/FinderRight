@@ -868,7 +868,10 @@
 "复制完整路径" = "Copy Full Path";
 "大小" = "Size";
 "已复制路径" = "Path copied";
-"内容已变更，点击刷新" = "Changed, click to refresh";
+"刚刚更新" = "Updated just now";
+"%d 分钟前更新" = "Updated %d min ago";
+"更新于 %@" = "Updated %@";
+"上次刷新：%@" = "Last updated: %@";
 "无法统计该目录的磁盘占用，请检查读取权限" = "Unable to calculate disk usage for this folder. Check read permissions";
 "正在统计…" = "Calculating…";
 "正在统计直接子项占用…" = "Calculating usage of direct children…";
@@ -2109,6 +2112,16 @@
 "右键打印支持按毫米设置尺寸，按打印机可打印区域排版，并提供纸张类型和打印质量选项" = "Set print dimensions in millimeters, fit content to the printable area, and choose paper type and quality when supported by the printer.";
 "快速搜索打开更快，首页在置顶项后优先显示最近两项，再按使用频率和时间排序" = "Quick Search opens faster and shows the two most recent items after pins, then ranks the rest by frequency and recency.";
 "修复快速搜索刷新结果时打断拼音输入的问题" = "Fixed an issue where refreshing Quick Search results interrupted Pinyin input.";
+
+/* 添加到常用目录 */
+"添加到常用目录" = "Add to Favorite Folders";
+"移出常用目录" = "Remove from Favorite Folders";
+"在文件夹右键将其加入或移出常用目录" = "Add or remove the current or selected folder in Favorite Folders";
+"已添加到常用目录：%@" = "Added to Favorite Folders: %@";
+"已在常用目录中：%@" = "Already in Favorite Folders: %@";
+"已移出常用目录：%@" = "Removed from Favorite Folders: %@";
+"「%@」已不在常用目录中" = "“%@” is no longer in Favorite Folders";
+"目录不存在：%@" = "Folder does not exist: %@";
 
 /* 文件对话框增强 */
 "文件对话框增强" = "File Dialog Navigation";
