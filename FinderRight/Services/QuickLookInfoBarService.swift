@@ -144,6 +144,8 @@ final class QuickLookInfoBarService: ObservableObject {
     }
 
     func refreshPermission() {
+        // 文件对话框增强也会显示该权限状态，信息条关闭时仍需响应手动检测。
+        if !isEnabled { _ = syncAccessibilityAccess(); return }
         handleWorkspaceChange()
         refreshExtensionStates()
     }
@@ -288,7 +290,7 @@ final class QuickLookInfoBarService: ObservableObject {
             // 拖动或缩放 Quick Look 窗口时只刷新几何坐标，不重查选区或磁盘元数据
             if let tracked = observedWindow,
                (CFEqual(tracked, element) || isQuickLookWindow(element)),
-               let frame = windowAXFrame(tracked),
+               let frame = tracked.windowAXFrame,
                frame.width >= 60, frame.height >= 60 {
                 currentWindowFrame = frame
                 if isWindowFrameSettled {
@@ -431,7 +433,7 @@ final class QuickLookInfoBarService: ObservableObject {
     private func checkSettleProgress() {
         guard !isWindowFrameSettled,
               let tracked = observedWindow,
-              let frame = windowAXFrame(tracked),
+              let frame = tracked.windowAXFrame,
               frame.width >= 60, frame.height >= 60 else {
             if observedWindow == nil { stopSettleTimer() }
             return
@@ -550,7 +552,7 @@ final class QuickLookInfoBarService: ObservableObject {
         }
         lazy var onScreenFrames = finderOnScreenWindowFrames(pid: pid)
         for window in candidates where isQuickLookWindow(window) {
-            guard let frame = windowAXFrame(window), frame.width >= 60, frame.height >= 60 else { continue }
+            guard let frame = window.windowAXFrame, frame.width >= 60, frame.height >= 60 else { continue }
             // 校验该单例面板当前确实在屏幕上可见（避免已 orderOut 的残留 AX 节点误触发）
             if !onScreenFrames.isEmpty && !onScreenFrames.contains(where: { framesRoughlyMatch($0, frame) }) {
                 continue
@@ -619,22 +621,6 @@ final class QuickLookInfoBarService: ObservableObject {
             }
         }
         return false
-    }
-
-    private func windowAXFrame(_ window: AXUIElement) -> CGRect? {
-        guard let posVal = window.copyAttribute(kAXPositionAttribute),
-              let sizeVal = window.copyAttribute(kAXSizeAttribute),
-              CFGetTypeID(posVal) == AXValueGetTypeID(),
-              CFGetTypeID(sizeVal) == AXValueGetTypeID() else {
-            return nil
-        }
-        var origin = CGPoint.zero
-        var size = CGSize.zero
-        guard AXValueGetValue(posVal as! AXValue, .cgPoint, &origin),
-              AXValueGetValue(sizeVal as! AXValue, .cgSize, &size) else {
-            return nil
-        }
-        return CGRect(origin: origin, size: size)
     }
 
     private func resolvePreviewCandidates(in app: AXUIElement, quickLookWindow: AXUIElement) -> [URL] {

@@ -2133,3 +2133,28 @@
 "2,027 颗星，送给你" = "2,027 stars for you";
 "已点亮 %d 颗星" = "%d stars lit";
 "新的一年，所愿皆成。" = "May your wishes come true in 2027.";
+
+/* 文件对话框增强 */
+"文件对话框增强" = "File Dialog Navigation";
+"在系统打开和保存窗口旁显示访达窗口与常用目录，并内置快速搜索定位目录或文件。" = "Show Finder windows, favorite folders, and inline Quick Search beside system Open and Save dialogs to locate folders or files.";
+"目录跳转" = "Jump to Folder";
+"点击或拖入" = "Click or drag";
+"隐藏目录条" = "Hide Folder Bar";
+"隐藏此窗口的目录条" = "Hide folder bar for this dialog";
+"搜索文件或输入路径…" = "Search files or enter path…";
+"搜索目录或输入路径…" = "Search folders or enter path…";
+"输入文件名或路径（/、~/）快速定位" = "Type a file name or path (/, ~/) to locate";
+"未开启实时索引，仅支持输入 / 或 ~/ 路径" = "Live indexing is off; only / or ~/ paths are supported";
+"↩ 跳转 · Tab 补全 · Esc 返回" = "↩ Go · Tab Complete · Esc";
+"↩ 选中 · ⌘↩ 所在目录 · 可拖入 · Esc" = "↩ Select · ⌘↩ Parent · Drag · Esc";
+"↩ 跳转目录 · 可拖入 · Esc 返回" = "↩ Jump · Drag · Esc";
+"在对话框中选中" = "Select in Dialog";
+"跳转到所在目录" = "Jump to Containing Folder";
+"跳转到此目录" = "Jump to This Folder";
+"访达窗口" = "Finder Windows";
+"无法读取此目录" = "Can’t read this folder";
+"文件窗口焦点已变化，已停止切换" = "The file dialog lost focus. Navigation stopped.";
+"系统路径框不可写，请手动选择目录" = "The path field is not editable. Choose a folder manually.";
+"路径或焦点已变化，请在系统窗口中确认" = "The path or focus changed. Check the system dialog.";
+"未识别到系统路径框，请手动选择目录" = "Couldn’t locate the path field. Choose a folder manually.";
+"%@（点击切换，或拖入对话框）" = "%@ (Click to switch, or drag into the dialog)";

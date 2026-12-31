@@ -15,6 +15,7 @@ struct FeaturesTab: View {
     @ObservedObject private var clipboardService = ClipboardHistoryService.shared
     @ObservedObject private var clipboardShortcut = GlobalClipboardShortcut.shared
     @ObservedObject private var screenshotService = ScreenshotService.shared
+    @ObservedObject private var fileDialog = FileDialogNavigationService.shared
     @ObservedObject private var quickLookInfoBar = QuickLookInfoBarService.shared
 
     var body: some View {
@@ -195,6 +196,18 @@ struct FeaturesTab: View {
 
     private var enhancementsSection: some View {
         section("访达增强", icon: "macwindow") {
+            FRRow(title: Text("文件对话框增强"),
+                  subtitle: Text("在系统打开和保存窗口旁显示访达窗口与常用目录，并内置快速搜索定位目录或文件。")) {
+                FRSwitch(label: "文件对话框增强", isOn: Binding(
+                    get: { fileDialog.isEnabled },
+                    set: { fileDialog.setEnabled($0) }
+                ))
+            }
+            if fileDialog.isEnabled && !quickLookInfoBar.hasAccessibilityAccess {
+                accessibilityPrompt
+            }
+            FRDivider()
+
             // 其他访达扩展（如 Keka、Pearcleaner）可能占用角标显示权，导致剪切角标不显示。开启后，仅当所在目录有已剪切的文件时，FinderRight 才会短暂重启这些扩展以取回显示权（每次访达启动至多一次）。
             FRRow(title: Text("自动解决剪切角标冲突"), subtitle: Text("开启后可能隐藏网盘等扩展的同步角标。")) {
                 FRSwitch(label: "自动解决角标冲突", isOn: Binding(
@@ -319,6 +332,18 @@ struct FeaturesTab: View {
         }
     }
 
+    @ViewBuilder private var accessibilityPrompt: some View {
+        FRDivider()
+        FRRow(title: Text("需要「辅助功能」权限")) {
+            HStack(spacing: 8) {
+                Button("重新检测") { quickLookInfoBar.refreshPermission() }
+                    .buttonStyle(.frSecondary)
+                Button("授权辅助功能…") { quickLookInfoBar.requestAccessibilityPermission() }
+                    .buttonStyle(.frPrimary)
+            }
+        }
+    }
+
     // MARK: 快速查看
 
     private var quickLookSection: some View {
@@ -347,15 +372,7 @@ struct FeaturesTab: View {
                 ))
             }
             if quickLookInfoBar.isEnabled && !quickLookInfoBar.hasAccessibilityAccess {
-                FRDivider()
-                FRRow(title: Text("需要「辅助功能」权限")) {
-                    HStack(spacing: 8) {
-                        Button("重新检测") { quickLookInfoBar.refreshPermission() }
-                            .buttonStyle(.frSecondary)
-                        Button("授权辅助功能…") { quickLookInfoBar.requestAccessibilityPermission() }
-                            .buttonStyle(.frPrimary)
-                    }
-                }
+                accessibilityPrompt
             }
         }
     }

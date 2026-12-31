@@ -28,6 +28,10 @@ struct GlobalDirectoryShortcutTests {
         precondition(!ServiceShortcutSync.defaultShowsServicesMenu, "在服务中显示 FinderRight 应默认关闭")
         let application = DialogTestApplication.shared as! DialogTestApplication
         application.setActivationPolicy(.prohibited)
+        if CommandLine.arguments.contains("--file-dialog-inline-search") || CommandLine.arguments.count == 1 {
+            try testFileDialogInlineSearch()
+            if CommandLine.arguments.contains("--file-dialog-inline-search") { return }
+        }
         if CommandLine.arguments.contains("--quick-search-refresh") || CommandLine.arguments.count == 1 {
             try testSubmitDuringIndexRefresh()
             try testStandardAppRefresh()
@@ -2902,6 +2906,95 @@ struct GlobalDirectoryShortcutTests {
         precondition(!fm.fileExists(atPath: snapshot.path) && service.search(query: "queued-").isEmpty)
         precondition(!service.hasActiveEventStreamForTesting)
         print("✓ 索引启停、切换监听、扫描失败恢复与退出清理通过")
+    }
+
+    static func testFileDialogInlineSearch() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("finderright-dialog-inline-\(UUID().uuidString)", isDirectory: true)
+        let docs = base.appendingPathComponent("Docs", isDirectory: true)
+        let apps = base.appendingPathComponent("Applications", isDirectory: true)
+        let file = docs.appendingPathComponent("invoice-2026.pdf")
+        let fakeApp = apps.appendingPathComponent("SampleTool.app", isDirectory: true)
+        try fm.createDirectory(at: docs, withIntermediateDirectories: true)
+        try fm.createDirectory(at: fakeApp, withIntermediateDirectories: true)
+        try Data("pdf".utf8).write(to: file)
+        defer { try? fm.removeItem(at: base) }
+
+        let config = SharedConfig(fileURL: base.appendingPathComponent("config.plist"))
+        config.favoriteDirectories = [docs.path]
+        let service = FileSearchIndexService(
+            config: config,
+            snapshotURL: base.appendingPathComponent("index.bin"),
+            homePath: base.path,
+            roots: [base.path],
+            eventDebounceInterval: 0,
+            fullRebuildDebounceInterval: 0,
+            configDebounceInterval: 0,
+            eventStreamStarter: { _ in true }
+        )
+        service.start()
+        service.setEnabled(true)
+        defer { service.prepareForTermination() }
+
+        let indexDeadline = Date(timeIntervalSinceNow: 5)
+        while Date() < indexDeadline {
+            if case .ready = service.state, !service.search(query: "invoice-2026").isEmpty { break }
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+        }
+        precondition(!service.search(query: "invoice-2026").isEmpty, "索引应包含测试文件")
+
+        let panel = FileDialogFolderPanel(indexService: service, config: config, homePath: base.path)
+        var picked: FileDialogNavigation.Target?
+        panel.pickedTarget = { target, _ in picked = target }
+        panel.prepareForTesting(kind: .open, sections: .init(finder: [], favorites: [docs]))
+
+        // 1. 过滤 .app 应用包。
+        panel.updateQueryForTesting("SampleTool")
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.08))
+        precondition(panel.searchResultsForTesting.allSatisfy { !$0.isApplication }, "悬浮窗内嵌搜索应过滤 .app 应用结果")
+
+        // 2. 打开窗口：搜到文件回车回调 .file，⌘↩ 仅跳父目录。
+        panel.updateQueryForTesting("invoice-2026")
+        let searchDeadline = Date(timeIntervalSinceNow: 2)
+        while Date() < searchDeadline && !panel.searchResultsForTesting.contains(where: { $0.path == file.path }) {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+        }
+        precondition(panel.searchResultsForTesting.contains(where: { $0.path == file.path }), "悬浮窗内嵌搜索应命中目标文件")
+        panel.selectResultForTesting(file.path)
+        panel.submitSelectedForTesting(directoryOnly: false)
+        precondition(picked == .file(file.standardizedFileURL), "打开窗口提交文件应定位并选中文件")
+        precondition(panel.queryForTesting.isEmpty, "提交后应清空内嵌搜索词")
+
+        picked = nil
+        panel.updateQueryForTesting("invoice-2026")
+        let parentDeadline = Date(timeIntervalSinceNow: 2)
+        while Date() < parentDeadline && !panel.searchResultsForTesting.contains(where: { $0.path == file.path }) {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+        }
+        panel.selectResultForTesting(file.path)
+        panel.submitSelectedForTesting(directoryOnly: true)
+        precondition(picked == .directory(docs.standardizedFileURL), "打开窗口按 ⌘↩ 应仅跳转所在父目录")
+
+        // 3. 保存窗口：选中文件安全跳到父目录；路径模式支持 Tab 补全。
+        picked = nil
+        panel.prepareForTesting(kind: .save, sections: .init(finder: [], favorites: [docs]))
+        panel.updateQueryForTesting("invoice-2026")
+        let saveDeadline = Date(timeIntervalSinceNow: 2)
+        while Date() < saveDeadline && !panel.searchResultsForTesting.contains(where: { $0.path == file.path }) {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+        }
+        panel.selectResultForTesting(file.path)
+        panel.submitSelectedForTesting(directoryOnly: false)
+        precondition(picked == .directory(docs.standardizedFileURL), "保存窗口选文件应安全跳转到所在父目录")
+
+        panel.updateQueryForTesting(base.path + "/Do")
+        let tabDeadline = Date(timeIntervalSinceNow: 2)
+        while Date() < tabDeadline && panel.searchResultsForTesting.isEmpty {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+        }
+        precondition(panel.triggerTabCompletionForTesting(), "路径模式应支持 Tab 自动补全")
+        precondition(panel.queryForTesting.hasSuffix("/Docs/"), "Tab 补全应补齐目录路径，实际：\(panel.queryForTesting)")
+        print("✓ 文件对话框悬浮窗内嵌快速搜索通过")
     }
 
     static func canRegister(_ shortcut: ActionShortcut,
