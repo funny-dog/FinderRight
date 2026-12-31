@@ -20,15 +20,18 @@ final class GitStatusModel: ObservableObject {
     @Published private(set) var commitPreview: GitCommitPreview?
     @Published var commitMessage = ""
     @Published private(set) var repositories: [GitRepositoryItem] = []
+    @Published private(set) var recentlyDiscoveredRepoPaths: Set<String> = []
     @Published private(set) var isScanning = false
     @Published var repositorySearchQuery = ""
     private let queue = DispatchQueue(label: "com.finderright.app.git-status", qos: .userInitiated)
     private var statusRevision = 0
     private var diffRevision = 0
+    private var scanRevision = 0
     private var statusOperation: BlockOperation?
     private var diffOperation: BlockOperation?
     private var scanOperation: BlockOperation?
     private var statusScanOperation: BlockOperation?
+    private var clearRepoHighlightWork: DispatchWorkItem?
 
     var filteredRepositories: [GitRepositoryItem] {
         let query = repositorySearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -112,9 +115,14 @@ final class GitStatusModel: ObservableObject {
 
     func scanRepositories() {
         guard !isPerforming else { return }
+        scanRevision += 1
+        let revision = scanRevision
         scanOperation?.cancel()
         statusScanOperation?.cancel()
         statusScanOperation = nil
+        clearRepoHighlightWork?.cancel()
+        clearRepoHighlightWork = nil
+        recentlyDiscoveredRepoPaths = []
         isScanning = true
 
         let recentPaths = SharedConfig.shared.recentGitRepositories
@@ -136,7 +144,28 @@ final class GitStatusModel: ObservableObject {
         let operation = BlockOperation()
         operation.addExecutionBlock { [weak self, weak operation] in
             guard let operation, !operation.isCancelled else { return }
-            let scanned = GitRepositoryScanner.scan()
+            let scanned = GitRepositoryScanner.scan(
+                isCancelled: { operation.isCancelled },
+                onBatch: { [weak self, weak operation] batch in
+                    DispatchQueue.main.async {
+                        guard let self, let operation, !operation.isCancelled,
+                              self.scanRevision == revision, self.isScanning else { return }
+                        var existingPaths = Set(self.repositories.map(\.path))
+                        var addedPaths = Set<String>()
+                        var updated = self.repositories
+                        for item in batch {
+                            if existingPaths.insert(item.path).inserted {
+                                updated.append(item)
+                                addedPaths.insert(item.path)
+                            }
+                        }
+                        if !addedPaths.isEmpty {
+                            self.repositories = updated
+                            self.recentlyDiscoveredRepoPaths = addedPaths
+                        }
+                    }
+                }
+            )
             guard !operation.isCancelled else { return }
 
             var merged = initialList
@@ -148,9 +177,29 @@ final class GitStatusModel: ObservableObject {
             }
 
             DispatchQueue.main.async { [weak self] in
-                guard let self, !operation.isCancelled else { return }
-                self.repositories = merged
+                guard let self, self.scanRevision == revision, !operation.isCancelled else { return }
+                let existingStatus = Dictionary(
+                    uniqueKeysWithValues: self.repositories.map { ($0.path, ($0.isClean, $0.statusDescription)) }
+                )
+                self.repositories = merged.map { item in
+                    var copy = item
+                    if let cached = existingStatus[item.path] {
+                        copy.isClean = cached.0
+                        copy.statusDescription = cached.1
+                    }
+                    return copy
+                }
                 self.isScanning = false
+                if !self.recentlyDiscoveredRepoPaths.isEmpty {
+                    let work = DispatchWorkItem { [weak self] in
+                        guard let self, self.scanRevision == revision else { return }
+                        withAnimation(.easeOut(duration: 0.28)) {
+                            self.recentlyDiscoveredRepoPaths = []
+                        }
+                    }
+                    self.clearRepoHighlightWork = work
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.48, execute: work)
+                }
                 self.refreshRepositoriesStatus()
             }
         }
@@ -816,9 +865,7 @@ struct GitStatusView: View {
             FRDivider()
 
             if model.repositories.isEmpty && model.isScanning {
-                FRWorkingText(Text("正在扫描设备上的 Git 仓库…"))
-                    .font(.system(size: 12.5, weight: .medium))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                GitRepositorySkeletonArea()
             } else if model.filteredRepositories.isEmpty {
                 VStack(spacing: 12) {
                     Image(systemName: "arrow.triangle.branch").font(.system(size: 32, weight: .light)).foregroundColor(FRTheme.accentText)
@@ -832,7 +879,10 @@ struct GitStatusView: View {
                 ScrollView {
                     LazyVStack(spacing: 4) {
                         ForEach(model.filteredRepositories) { repo in
-                            GitRepositoryRow(repo: repo) {
+                            GitRepositoryRow(
+                                repo: repo,
+                                isHighlighted: model.recentlyDiscoveredRepoPaths.contains(repo.path)
+                            ) {
                                 model.open(at: repo.url)
                             }
                         }
@@ -918,11 +968,56 @@ private struct GitSyncMenuButton: View {
     }
 }
 
+private struct GitRepositorySkeletonArea: View {
+    @Environment(\.colorScheme) private var colorScheme
+    private static let nameWidths: [CGFloat] = [110, 145, 92, 130, 104]
+    private static let pathWidths: [CGFloat] = [190, 230, 160, 210, 175]
+
+    var body: some View {
+        ZStack {
+            VStack(spacing: 6) {
+                ForEach(0..<Self.nameWidths.count, id: \.self) { idx in
+                    let fill = FRTheme.mute.opacity(colorScheme == .dark ? 0.16 : 0.11)
+                    let dim = FRTheme.mute.opacity(colorScheme == .dark ? 0.11 : 0.075)
+                    HStack(spacing: 10) {
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .fill(fill)
+                            .frame(width: 18, height: 15)
+                        VStack(alignment: .leading, spacing: 5) {
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .fill(fill)
+                                .frame(width: Self.nameWidths[idx], height: 10)
+                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                .fill(dim)
+                                .frame(width: Self.pathWidths[idx], height: 8)
+                        }
+                        Spacer(minLength: 8)
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(dim)
+                            .frame(width: 56, height: 18)
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 10)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(FRTheme.card))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(FRTheme.border, lineWidth: 1))
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12).padding(.vertical, 8)
+
+            FRCursorStatusPill(text: NSLocalizedString("正在扫描设备上的 Git 仓库…", comment: ""))
+                .offset(x: 18, y: -12)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
 private struct GitRepositoryRow: View {
     let repo: GitRepositoryItem
+    var isHighlighted: Bool = false
     let action: () -> Void
     @FRState private var isHovering = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         Button(action: action) {
@@ -976,16 +1071,22 @@ private struct GitRepositoryRow: View {
             .padding(.horizontal, 12).padding(.vertical, 8)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(isHovering ? FRTheme.hover : FRTheme.card)
+                    .fill(isHovering ? FRTheme.hover : (isHighlighted ? FRTheme.accent.opacity(colorScheme == .dark ? 0.08 : 0.05) : FRTheme.card))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(isHovering ? FRTheme.text.opacity(0.18) : FRTheme.border, lineWidth: 1)
+                    .strokeBorder(
+                        isHighlighted
+                            ? FRTheme.accentFill(for: colorScheme)
+                            : AnyShapeStyle(isHovering ? FRTheme.text.opacity(0.18) : FRTheme.border),
+                        lineWidth: isHighlighted ? 1.5 : 1
+                    )
             )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { isHovering = $0 }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isHovering)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: isHighlighted)
     }
 }

@@ -1039,6 +1039,127 @@ public enum DiskUsage {
     }
 }
 
+// MARK: - 通用静态根工作窃取池（供代码行数统计、Git 仓库扫描复用）
+
+/// 轻量有界工作窃取池：worker 优先本地无锁 DFS，仅在存在空闲线程或共享队列偏浅时，
+/// 由 `tryShare` 从本地栈底（较浅层大子树）切分任务喂给其他线程。
+final class WorkStealingPool<Item> {
+    private let workerLimit: Int
+    private let shouldStop: () -> Bool
+    private let condition = NSCondition()
+    private var queue: [Item] = []
+    private var head = 0
+    private var activeItems = 0
+    private var idleWorkers = 0
+    private var spawnedWorkers = 0
+    private let group = DispatchGroup()
+
+    init(workerLimit: Int, shouldStop: @escaping () -> Bool) {
+        self.workerLimit = max(1, workerLimit)
+        self.shouldStop = shouldStop
+    }
+
+    func run(
+        initialItems: [Item],
+        worker: @escaping (Item, _ shareIfNeeded: (_ stack: inout [Item], _ cooldown: inout Int, _ forceCheck: Bool) -> Void) -> Void
+    ) {
+        guard !initialItems.isEmpty, !shouldStop() else { return }
+        enqueue(initialItems, worker: worker)
+        group.wait()
+    }
+
+    private func enqueue(
+        _ items: [Item],
+        worker: @escaping (Item, _ shareIfNeeded: (_ stack: inout [Item], _ cooldown: inout Int, _ forceCheck: Bool) -> Void) -> Void
+    ) {
+        guard !items.isEmpty else { return }
+        var toSpawn = 0
+        condition.lock()
+        queue.append(contentsOf: items)
+        activeItems += items.count
+        let queued = queue.count - head
+        let desired = min(workerLimit, spawnedWorkers + queued)
+        if desired > spawnedWorkers {
+            toSpawn = desired - spawnedWorkers
+            spawnedWorkers = desired
+        }
+        condition.broadcast()
+        condition.unlock()
+
+        for _ in 0..<toSpawn {
+            group.enter()
+            DispatchQueue.global(qos: .userInitiated).async {
+                self.runLoop(worker: worker)
+            }
+        }
+    }
+
+    private func needsMoreSharedWork() -> Bool {
+        guard workerLimit > 1 else { return false }
+        condition.lock()
+        let need = idleWorkers > 0
+            || spawnedWorkers < workerLimit
+            || (queue.count - head) < workerLimit * 2
+        condition.unlock()
+        return need
+    }
+
+    private func runLoop(
+        worker: @escaping (Item, _ shareIfNeeded: (_ stack: inout [Item], _ cooldown: inout Int, _ forceCheck: Bool) -> Void) -> Void
+    ) {
+        defer { group.leave() }
+        let shareHelper: (_ stack: inout [Item], _ cooldown: inout Int, _ forceCheck: Bool) -> Void = { stack, cooldown, forceCheck in
+            guard self.workerLimit > 1, stack.count >= 2 else { return }
+            if !forceCheck && cooldown > 0 {
+                cooldown -= 1
+                return
+            }
+            if self.needsMoreSharedWork() {
+                cooldown = 0
+                let shareCount = max(1, min(stack.count / 2, self.workerLimit * 2))
+                let stolen = Array(stack.prefix(shareCount))
+                stack.removeFirst(shareCount)
+                self.enqueue(stolen, worker: worker)
+            } else {
+                cooldown = 8
+            }
+        }
+
+        while true {
+            condition.lock()
+            while head >= queue.count {
+                if shouldStop() || activeItems == 0 {
+                    condition.unlock()
+                    return
+                }
+                idleWorkers += 1
+                condition.wait(until: Date(timeIntervalSinceNow: 0.05))
+                idleWorkers -= 1
+            }
+            if shouldStop() {
+                condition.unlock()
+                return
+            }
+            let item = queue[head]
+            head += 1
+            if head >= 256 && head * 2 >= queue.count {
+                queue.removeFirst(head)
+                head = 0
+            }
+            condition.unlock()
+
+            worker(item, shareHelper)
+
+            condition.lock()
+            activeItems -= 1
+            if activeItems == 0 {
+                condition.broadcast()
+            }
+            condition.unlock()
+        }
+    }
+}
+
 // MARK: - getattrlistbulk 批量读取目录项
 
 /// 用 `getattrlistbulk` 一次系统调用读回整批目录项的名称、类型与分配大小。

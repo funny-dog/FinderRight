@@ -432,15 +432,32 @@ struct TransferProgressView: View {
 
     private func detailList(_ task: TransferBatchTask) -> some View {
         let filtered = task.itemResults.filter { detailFilter.matches($0.outcome) }
+        let rowIDs = filtered.indices.map(String.init)
+        let activeHighlightIDs: Set<String> = {
+            guard task.phase.isActive else { return [] }
+            // 任务进行中时框住最新刚完成的推进末尾项，清晰呈现处理进度
+            guard let lastCompletedIdx = filtered.lastIndex(where: {
+                if case .completed = $0.outcome { return true }
+                return false
+            }) else { return [] }
+            return [String(lastCompletedIdx)]
+        }()
+
         return ScrollView {
             LazyVStack(spacing: 0) {
                 ForEach(Array(filtered.enumerated()), id: \.offset) { idx, item in
+                    let framePosition = FRStreamRowFramePosition.resolve(
+                        at: idx,
+                        ids: rowIDs,
+                        highlighted: activeHighlightIDs
+                    )
                     TransferItemDetailRow(
                         item: item,
                         operation: task.operation,
-                        decompressCancellationReason: task.decompressCancellationReason
+                        decompressCancellationReason: task.decompressCancellationReason,
+                        framePosition: framePosition
                     )
-                    if idx + 1 < filtered.count {
+                    if idx + 1 < filtered.count && framePosition != .top && framePosition != .middle {
                         FRDivider()
                     }
                 }
@@ -845,6 +862,9 @@ private struct TransferItemDetailRow: View {
     let item: FileTransferItemResult
     let operation: TransferBatchTask.Operation
     let decompressCancellationReason: ArchiveExtractor.CancellationReason?
+    var framePosition: FRStreamRowFramePosition = .none
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
@@ -875,6 +895,14 @@ private struct TransferItemDetailRow: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
+        .frStreamRowFrame(
+            position: framePosition,
+            dashed: false,
+            horizontalInset: 3,
+            dividerLeading: 38,
+            colorScheme: colorScheme,
+            reduceMotion: reduceMotion
+        )
     }
 
     private var primaryTitle: String {
