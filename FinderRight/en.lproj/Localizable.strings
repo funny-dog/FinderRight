@@ -2123,3 +2123,4 @@
 "系统路径框不可写，请手动选择目录" = "The path field is not editable. Choose a folder manually.";
 "路径或焦点已变化，请在系统窗口中确认" = "The path or focus changed. Check the system dialog.";
 "未识别到系统路径框，请手动选择目录" = "Couldn’t locate the path field. Choose a folder manually.";
+"%@（点击切换，或拖入对话框）" = "%@ (Click to switch, or drag into the dialog)";

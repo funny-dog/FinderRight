@@ -13,6 +13,74 @@ private final class FirstMouseButton: NSButton {
     @objc func trigger() { actionHandler?() }
 }
 
+/// 支持单击快速切换，也支持直接拖入系统打开/保存面板实现零弹窗静默跳转。
+private final class DraggableFolderButton: NSButton, NSDraggingSource {
+    var folderURL: URL?
+    var actionHandler: (() -> Void)?
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        // 只暴露 link/copy 语义，避免拖到其他应用时触发移动目录。
+        context == .outsideApplication ? [.link, .copy] : .generic
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard let folderURL else {
+            super.mouseDown(with: event)
+            return
+        }
+        let downPoint = convert(event.locationInWindow, from: nil)
+        var dragged = false
+        var clicked = false
+        isHighlighted = true
+
+        window?.trackEvents(matching: [.leftMouseDragged, .leftMouseUp], timeout: 30, mode: .eventTracking) { next, stop in
+            guard let next else { stop.pointee = true; return }
+            let point = self.convert(next.locationInWindow, from: nil)
+            switch next.type {
+            case .leftMouseDragged:
+                if hypot(point.x - downPoint.x, point.y - downPoint.y) >= 4 {
+                    dragged = true
+                    self.isHighlighted = false
+                    self.startDrag(url: folderURL, event: event)
+                    stop.pointee = true
+                } else {
+                    self.isHighlighted = self.bounds.contains(point)
+                }
+            case .leftMouseUp:
+                clicked = self.bounds.contains(point)
+                self.isHighlighted = false
+                stop.pointee = true
+            default:
+                break
+            }
+        }
+        isHighlighted = false
+
+        if !dragged && clicked {
+            actionHandler?()
+        }
+    }
+
+    private func startDrag(url: URL, event: NSEvent) {
+        let item = NSDraggingItem(pasteboardWriter: url as NSURL)
+        item.setDraggingFrame(bounds, contents: dragPreviewImage())
+        let session = beginDraggingSession(with: [item], event: event, source: self)
+        session.animatesToStartingPositionsOnCancelOrFail = false
+    }
+
+    private func dragPreviewImage() -> NSImage {
+        guard let rep = bitmapImageRepForCachingDisplay(in: bounds) else {
+            return NSWorkspace.shared.icon(forFile: folderURL?.path ?? "/")
+        }
+        cacheDisplay(in: bounds, to: rep)
+        let image = NSImage(size: bounds.size)
+        image.addRepresentation(rep)
+        return image
+    }
+}
+
 /// 贴在系统打开/保存窗口旁的非激活悬浮目录条，不抢键盘焦点、不遮挡原生控件。
 final class FileDialogFolderPanel: NSPanel {
     struct Sections: Equatable {
@@ -187,9 +255,11 @@ final class FileDialogFolderPanel: NSPanel {
             .withSymbolConfiguration(.init(pointSize: 12, weight: .medium))
 
         for (index, url) in urls.enumerated() {
-            let button = FirstMouseButton(frame: NSRect(x: 6, y: y, width: container.bounds.width - 12, height: 29))
+            let button = DraggableFolderButton(frame: NSRect(x: 6, y: y, width: container.bounds.width - 12, height: 29))
+            button.folderURL = url
             button.title = "  " + labels[index]
-            button.toolTip = (url.path as NSString).abbreviatingWithTildeInPath
+            let abbreviated = (url.path as NSString).abbreviatingWithTildeInPath
+            button.toolTip = String(format: NSLocalizedString("%@（点击切换，或拖入对话框）", comment: ""), abbreviated)
             button.alignment = .left
             button.image = icon
             button.imagePosition = .imageLeading
@@ -199,8 +269,6 @@ final class FileDialogFolderPanel: NSPanel {
             button.showsBorderOnlyWhileMouseInside = true
             button.font = .systemFont(ofSize: 12.5, weight: .regular)
             button.cell?.lineBreakMode = .byTruncatingMiddle
-            button.target = button
-            button.action = #selector(FirstMouseButton.trigger)
             button.actionHandler = { [weak self] in self?.picked?(url) }
             container.addSubview(button)
             y += 30

@@ -291,23 +291,35 @@ private struct SystemFileDialog {
             return NSLocalizedString("文件窗口焦点已变化，已停止切换", comment: "")
         }
         let app = Self.application(pid)
-        let deadline = ProcessInfo.processInfo.systemUptime + 1.5
-        while active && valid() && ProcessInfo.processInfo.systemUptime < deadline {
-            Thread.sleep(forTimeInterval: 0.04)
+        let openDeadline = ProcessInfo.processInfo.systemUptime + 1.5
+        while active && valid() && ProcessInfo.processInfo.systemUptime < openDeadline {
+            Thread.sleep(forTimeInterval: 0.015)
             guard let field = pathField(app) else { continue }
             let path = directory.path == "/" ? "/" : directory.path + "/"
             guard active, valid(),
                   AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString, path as CFString) == .success else {
                 return NSLocalizedString("系统路径框不可写，请手动选择目录", comment: "")
             }
-            // 等待系统完成路径补全后，二次核对面板、焦点与完整路径，不通过绝不发回车。
-            Thread.sleep(forTimeInterval: 0.18)
-            guard active, valid(), let focused = pathField(app), CFEqual(field, focused),
-                  FileDialogNavigation.matchesPath(field.copyAttribute(kAXValueAttribute) as? String, directory: directory),
-                  sendKey(kVK_Return, character: 13, focus: field) else {
-                return NSLocalizedString("路径或焦点已变化，请在系统窗口中确认", comment: "")
+            // 动态短轮询：连续两次确认焦点与完整路径稳定后立刻回车，尽量缩短路径框停留时间。
+            let settleDeadline = ProcessInfo.processInfo.systemUptime + 0.35
+            var stableChecks = 0
+            Thread.sleep(forTimeInterval: 0.025)
+            while active && valid() && ProcessInfo.processInfo.systemUptime < settleDeadline {
+                if let focused = pathField(app), CFEqual(field, focused),
+                   FileDialogNavigation.matchesPath(field.copyAttribute(kAXValueAttribute) as? String, directory: directory) {
+                    stableChecks += 1
+                    if stableChecks >= 2 {
+                        guard sendKey(kVK_Return, character: 13, focus: field) else {
+                            return NSLocalizedString("路径或焦点已变化，请在系统窗口中确认", comment: "")
+                        }
+                        return nil
+                    }
+                } else {
+                    stableChecks = 0
+                }
+                Thread.sleep(forTimeInterval: 0.018)
             }
-            return nil
+            return NSLocalizedString("路径或焦点已变化，请在系统窗口中确认", comment: "")
         }
         return NSLocalizedString("未识别到系统路径框，请手动选择目录", comment: "")
     }
