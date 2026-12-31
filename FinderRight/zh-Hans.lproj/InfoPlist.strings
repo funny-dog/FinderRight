@@ -1,5 +1,3 @@
-"NSAppleEventsUsageDescription" = "读取访达窗口和标签页的文件夹位置，方便在打开和保存窗口中快速跳转。";
-
 /* 导入文件类型在访达「种类」列中的中文名称（系统按 UTTypeDescription 原文查表） */
 "Configuration file" = "配置文件";
 "Source code" = "源代码";
