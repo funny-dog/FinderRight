@@ -35,6 +35,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func toggleQuickSearchFromShortcut() {
         if let quickSearchController, quickSearchController.shouldCloseFromShortcut {
             quickSearchController.close(restoreFocus: true)
+        } else if FileDialogNavigationService.shared.openQuickSearchIfDialogActive() {
+            return
         } else {
             // 固定窗口在后台时也走正常呼出流程，重新读取访达选区。
             quickSearchContextCoordinator.invokeFromShortcut()
@@ -90,7 +92,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ScreenshotService.shared.start()
         PrinterService.shared.start()
         QuickLookInfoBarService.shared.start()
-        FileDialogNavigationService.shared.start()
+        FileDialogNavigationService.shared.start { [weak self] target in
+            self?.openGoToDirectory(dialogTarget: target)
+        }
         ServiceShortcutSync.run()
         ServicesProvider.register { [weak self] urls, caller in
             self?.quickSearchContextCoordinator.deliverService(urls: urls, callerBundleId: caller)

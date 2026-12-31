@@ -2112,11 +2112,26 @@
 
 /* 文件对话框增强 */
 "文件对话框增强" = "File Dialog Navigation";
-"在系统打开和保存窗口旁显示访达窗口与常用目录，点击一键切换目录。" = "Show Finder windows and favorite folders beside system Open and Save dialogs for one-click folder switching.";
+"在系统打开和保存窗口旁显示访达窗口、常用目录，并联动快速搜索定位目录或文件。" = "Show Finder windows and favorite folders beside system Open and Save dialogs, with Quick Search integration to locate folders or files.";
 "目录跳转 · 打开" = "Jump to Folder · Open";
 "目录跳转 · 保存" = "Jump to Folder · Save";
 "隐藏目录条" = "Hide Folder Bar";
 "隐藏此窗口的目录条" = "Hide folder bar for this dialog";
+"用快速搜索定位文件或目录到当前打开窗口" = "Locate a folder or file in the current Open dialog with Quick Search";
+"用快速搜索定位目录到当前保存窗口" = "Locate a folder in the current Save dialog with Quick Search";
+"当前应用" = "Current App";
+"定位到 %@ · 打开窗口" = "Locate in %@ · Open Dialog";
+"定位到 %@ · 保存窗口" = "Locate in %@ · Save Dialog";
+"切回常规搜索" = "Normal Search";
+"解除对话框定位，恢复常规快速搜索" = "Exit dialog mode and restore normal Quick Search";
+"搜索文件或输入路径（/、~/）以在打开窗口定位…" = "Search files or enter path (/, ~/) to locate in Open dialog…";
+"搜索目录、文件或输入路径（/、~/）以切换保存目录…" = "Search folders, files, or enter path (/, ~/) for Save dialog…";
+"所在目录 ⌘↩" = "Parent Folder ⌘↩";
+"定位并选中" = "Locate & Select";
+"跳转此目录" = "Jump to Folder";
+"在对话框中选中" = "Select in Dialog";
+"跳转到所在目录" = "Jump to Containing Folder";
+"跳转到此目录" = "Jump to This Folder";
 "访达窗口" = "Finder Windows";
 "无法读取此目录" = "Can’t read this folder";
 "文件窗口焦点已变化，已停止切换" = "The file dialog lost focus. Navigation stopped.";

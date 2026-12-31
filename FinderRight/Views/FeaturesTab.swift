@@ -197,7 +197,7 @@ struct FeaturesTab: View {
     private var enhancementsSection: some View {
         section("访达增强", icon: "macwindow") {
             FRRow(title: Text("文件对话框增强"),
-                  subtitle: Text("在系统打开和保存窗口旁显示访达窗口与常用目录，点击一键切换目录。")) {
+                  subtitle: Text("在系统打开和保存窗口旁显示访达窗口、常用目录，并联动快速搜索定位目录或文件。")) {
                 FRSwitch(label: "文件对话框增强", isOn: Binding(
                     get: { fileDialog.isEnabled },
                     set: { fileDialog.setEnabled($0) }

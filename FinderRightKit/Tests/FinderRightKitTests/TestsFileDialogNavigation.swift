@@ -88,5 +88,58 @@ enum FileDialogNavigationTests {
             try assertTrue(screen.contains(above))
             try assertEqual(above.minY, wide.maxY + 8)
         }
+
+        runTest("文件对话框：快速搜索目标解析区分打开与保存窗口，并支持路径框值与匹配") {
+            let root = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let sub = root.appendingPathComponent("docs", isDirectory: true)
+            try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: false)
+            let file = sub.appendingPathComponent("report.pdf")
+            try Data("pdf".utf8).write(to: file)
+
+            let openDir = FileDialogNavigation.target(forPath: sub.path, in: .open)
+            try assertEqual(openDir, .directory(sub.standardizedFileURL))
+            try assertEqual(openDir.map(FileDialogNavigation.pathFieldValue(for:)), sub.standardizedFileURL.path + "/")
+
+            let openFile = FileDialogNavigation.target(forPath: file.path, in: .open)
+            try assertEqual(openFile, .file(file.standardizedFileURL))
+            try assertEqual(openFile.map(FileDialogNavigation.pathFieldValue(for:)), file.standardizedFileURL.path)
+            try assertTrue(FileDialogNavigation.matchesPath(file.path, target: .file(file)))
+            try assertTrue(!FileDialogNavigation.matchesPath(sub.path, target: .file(file)))
+
+            let openFileDirOnly = FileDialogNavigation.target(forPath: file.path, in: .open, directoryOnly: true)
+            try assertEqual(openFileDirOnly, .directory(sub.standardizedFileURL))
+
+            let saveFile = FileDialogNavigation.target(forPath: file.path, in: .save)
+            try assertEqual(saveFile, .directory(sub.standardizedFileURL))
+
+            try assertNil(FileDialogNavigation.target(forPath: root.appendingPathComponent("missing.txt").path, in: .open))
+            try assertNil(FileDialogNavigation.target(forPath: "relative/file.txt", in: .open))
+            try assertNil(FileDialogNavigation.target(forPath: file.path + "\n", in: .open))
+        }
+
+        runTest("文件对话框：快速搜索过滤应用包，路径模式仍放行") {
+            let appItem = QuickSearchResultItem(
+                path: "/Applications/Safari.app",
+                name: "Safari.app",
+                displayParentPath: "/Applications",
+                isDirectory: true,
+                isPackage: true,
+                kind: .indexedMatch
+            )
+            let docItem = QuickSearchResultItem(
+                path: "/tmp/notes.md",
+                name: "notes.md",
+                displayParentPath: "/tmp",
+                isDirectory: false,
+                isPackage: false,
+                kind: .indexedMatch
+            )
+            try assertTrue(!FileDialogNavigation.shouldIncludeSearchItem(appItem, mode: .files))
+            try assertTrue(!FileDialogNavigation.shouldIncludeSearchItem(appItem, mode: .favorites))
+            try assertTrue(FileDialogNavigation.shouldIncludeSearchItem(appItem, mode: .path))
+            try assertTrue(FileDialogNavigation.shouldIncludeSearchItem(docItem, mode: .files))
+            try assertTrue(FileDialogNavigation.shouldIncludeSearchItem(docItem, mode: .favorites))
+        }
     }
 }

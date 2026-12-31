@@ -75,14 +75,16 @@ extension AppDelegate {
         initialPath: String = "",
         failure: String? = nil,
         finderContext: QuickSearchActionContext = .none,
-        launchRound: UInt64 = 0
+        launchRound: UInt64 = 0,
+        dialogTarget: FileDialogQuickSearchTarget? = nil
     ) {
         if let quickSearchController {
             quickSearchController.bringToFront(
                 initialPath: initialPath,
                 failure: failure,
                 finderContext: finderContext,
-                launchRound: launchRound
+                launchRound: launchRound,
+                dialogTarget: dialogTarget
             )
             return
         }
@@ -95,6 +97,7 @@ extension AppDelegate {
             failure: failure,
             finderContext: finderContext,
             launchRound: launchRound,
+            dialogTarget: dialogTarget,
             homeCache: .shared,
             reusablePanel: panel,
             onClose: { [weak self] in

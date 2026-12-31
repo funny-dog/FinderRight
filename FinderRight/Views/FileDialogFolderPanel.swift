@@ -86,6 +86,13 @@ final class FileDialogFolderPanel: NSPanel {
     struct Sections: Equatable {
         let finder: [URL]
         let favorites: [URL]
+        let searchShortcutHint: String?
+
+        init(finder: [URL], favorites: [URL], searchShortcutHint: String? = nil) {
+            self.finder = finder
+            self.favorites = favorites
+            self.searchShortcutHint = searchShortcutHint
+        }
 
         var isEmpty: Bool { finder.isEmpty && favorites.isEmpty }
     }
@@ -97,6 +104,7 @@ final class FileDialogFolderPanel: NSPanel {
     private var sections = Sections(finder: [], favorites: [])
 
     var picked: ((URL) -> Void)?
+    var searchRequested: (() -> Void)?
     var dismissed: (() -> Void)?
 
     init() {
@@ -115,10 +123,6 @@ final class FileDialogFolderPanel: NSPanel {
     func display(kind: FileDialogNavigation.Kind, bounds: CGRect, sections newSections: Sections?) {
         guard let first = NSScreen.screens.first else { return }
         let activeSections = newSections ?? sections
-        guard !activeSections.isEmpty else {
-            dismissBar()
-            return
-        }
 
         let rect = QuickLookBarLayout.appKitWindowFrame(fromAXFrame: bounds, primaryScreenHeight: first.frame.height)
         let screen = NSScreen.screens.max {
@@ -143,8 +147,12 @@ final class FileDialogFolderPanel: NSPanel {
 
     private func preferredSize(for sections: Sections) -> CGSize {
         let headerHeight: CGFloat = 35
+        let searchBarHeight: CGFloat = 38
+        if sections.isEmpty {
+            return CGSize(width: 232, height: headerHeight + searchBarHeight + 6)
+        }
         let contentHeight = measureContentHeight(for: sections)
-        let totalHeight = min(360, headerHeight + contentHeight + 12)
+        let totalHeight = min(392, headerHeight + searchBarHeight + contentHeight + 12)
         return CGSize(width: 232, height: max(84, totalHeight))
     }
 
@@ -198,7 +206,51 @@ final class FileDialogFolderPanel: NSPanel {
         divider.boxType = .separator
         box.addSubview(divider)
 
-        let scroll = NSScrollView(frame: NSRect(x: 0, y: 6, width: size.width, height: max(30, headerY - 10)))
+        let searchRowY = headerY - 34
+        let searchButton = FirstMouseButton(frame: NSRect(x: 8, y: searchRowY, width: size.width - 16, height: 28))
+        searchButton.isBordered = false
+        searchButton.wantsLayer = true
+        searchButton.layer?.cornerRadius = 7
+        searchButton.layer?.backgroundColor = NSColor.quaternaryLabelColor.withAlphaComponent(0.18).cgColor
+        searchButton.layer?.borderWidth = 0.5
+        searchButton.layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.6).cgColor
+        searchButton.title = "  " + NSLocalizedString("快速搜索…", comment: "")
+        searchButton.alignment = .left
+        searchButton.image = NSImage(
+            systemSymbolName: "magnifyingglass",
+            accessibilityDescription: NSLocalizedString("快速搜索", comment: "")
+        )?.withSymbolConfiguration(.init(pointSize: 11.5, weight: .medium))
+        searchButton.imagePosition = .imageLeading
+        searchButton.contentTintColor = .secondaryLabelColor
+        searchButton.font = .systemFont(ofSize: 12, weight: .medium)
+        searchButton.toolTip = kind == .open
+            ? NSLocalizedString("用快速搜索定位文件或目录到当前打开窗口", comment: "")
+            : NSLocalizedString("用快速搜索定位目录到当前保存窗口", comment: "")
+        searchButton.target = searchButton
+        searchButton.action = #selector(FirstMouseButton.trigger)
+        searchButton.actionHandler = { [weak self] in self?.searchRequested?() }
+        if let hint = sections.searchShortcutHint, !hint.isEmpty {
+            let hintLabel = NSTextField(labelWithString: hint)
+            hintLabel.font = .systemFont(ofSize: 10.5, weight: .medium)
+            hintLabel.textColor = .tertiaryLabelColor
+            hintLabel.alignment = .right
+            hintLabel.frame = NSRect(x: searchButton.bounds.width - 66, y: 6, width: 58, height: 15)
+            searchButton.addSubview(hintLabel)
+        }
+        box.addSubview(searchButton)
+
+        guard !sections.isEmpty else {
+            contentView = box
+            invalidateShadow()
+            return
+        }
+
+        let scrollDividerY = searchRowY - 6
+        let scrollDivider = NSBox(frame: NSRect(x: 8, y: scrollDividerY, width: size.width - 16, height: 1))
+        scrollDivider.boxType = .separator
+        box.addSubview(scrollDivider)
+
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 6, width: size.width, height: max(30, scrollDividerY - 10)))
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.scrollerStyle = .overlay

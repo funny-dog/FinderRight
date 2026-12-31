@@ -12,6 +12,7 @@ import FinderRightKit
 /// - 保留完整原生右键菜单与悬停反馈，滚轮事件自然透传给外层 ScrollView。
 struct QuickSearchResultDragOverlay: NSViewRepresentable {
     let item: QuickSearchResultItem
+    let dialogKind: FileDialogNavigation.Kind?
     let onSingleClick: (QuickSearchResultItem) -> Void
     let onQuickLook: (QuickSearchResultItem) -> Void
     let onOpenActions: (QuickSearchResultItem) -> Void
@@ -36,6 +37,7 @@ struct QuickSearchResultDragOverlay: NSViewRepresentable {
 
     private func apply(to view: QuickSearchResultDragNSView) {
         view.item = item
+        view.dialogKind = dialogKind
         view.onSingleClick = onSingleClick
         view.onQuickLook = onQuickLook
         view.onOpenActions = onOpenActions
@@ -53,6 +55,7 @@ struct QuickSearchResultDragOverlay: NSViewRepresentable {
 
 final class QuickSearchResultDragNSView: NSView, NSDraggingSource {
     var item: QuickSearchResultItem?
+    var dialogKind: FileDialogNavigation.Kind?
     var onSingleClick: ((QuickSearchResultItem) -> Void)?
     var onQuickLook: ((QuickSearchResultItem) -> Void)?
     var onOpenActions: ((QuickSearchResultItem) -> Void)?
@@ -135,7 +138,11 @@ final class QuickSearchResultDragNSView: NSView, NSDraggingSource {
         guard bounds.contains(point) else { return }
 
         if event.clickCount >= 2 {
-            onOpen?(targetItem)
+            if dialogKind != nil {
+                onRevealInFinder?(targetItem)
+            } else {
+                onOpen?(targetItem)
+            }
         } else {
             onSingleClick?(targetItem)
         }
@@ -144,6 +151,29 @@ final class QuickSearchResultDragNSView: NSView, NSDraggingSource {
     override func menu(for event: NSEvent) -> NSMenu? {
         guard let currentItem = item else { return nil }
         let menu = NSMenu()
+        if let dialogKind {
+            let isFolder = currentItem.isDirectory && !currentItem.isPackage
+            if dialogKind == .open && !isFolder {
+                addMenuItem(to: menu, titleKey: "在对话框中选中", action: #selector(handleContextReveal(_:)), item: currentItem)
+                addMenuItem(to: menu, titleKey: "跳转到所在目录", action: #selector(handleContextOpen(_:)), item: currentItem)
+            } else {
+                addMenuItem(to: menu, titleKey: "跳转到此目录", action: #selector(handleContextReveal(_:)), item: currentItem)
+            }
+            menu.addItem(.separator())
+            addMenuItem(to: menu, titleKey: "快速查看（空格）", action: #selector(handleContextQuickLook(_:)), item: currentItem)
+            addMenuItem(to: menu, titleKey: "复制路径", action: #selector(handleContextCopyPath(_:)), item: currentItem)
+            addMenuItem(
+                to: menu,
+                titleKey: currentItem.isPinned ? "取消置顶（⌘D）" : "置顶（⌘D）",
+                action: #selector(handleContextTogglePinItem(_:)),
+                item: currentItem
+            )
+            if currentItem.kind == .recent {
+                addMenuItem(to: menu, titleKey: "从最近使用中移除", action: #selector(handleRemoveRecent(_:)), item: currentItem)
+            }
+            return menu
+        }
+
         addMenuItem(to: menu, titleKey: "快速查看（空格）", action: #selector(handleContextQuickLook(_:)), item: currentItem)
         addMenuItem(to: menu, titleKey: "更多动作…", action: #selector(handleContextActions(_:)), item: currentItem)
         addMenuItem(

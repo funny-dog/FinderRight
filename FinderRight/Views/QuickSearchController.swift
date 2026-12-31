@@ -236,6 +236,9 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
     /// 本次呼出对应的访达上下文与轮次（与 ⌘K 结果锁定彼此独立）
     private var finderContext: QuickSearchActionContext
     private var currentLaunchRound: UInt64
+    /// 联动原生打开/保存对话框时的定位上下文；存在时快速搜索处于受限的「对话框定位模式」。
+    private var dialogTarget: FileDialogQuickSearchTarget?
+    private var didSelectDialogTarget = false
 
     /// 动作层状态与并发防串台代次
     private var savedSearchState: SavedSearchState?
@@ -290,6 +293,7 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
         failure: String? = nil,
         finderContext: QuickSearchActionContext = .none,
         launchRound: UInt64 = 0,
+        dialogTarget: FileDialogQuickSearchTarget? = nil,
         indexService: FileSearchIndexService = .shared,
         config: SharedConfig = .shared,
         actionExecutor: QuickSearchActionExecutor = QuickSearchActionExecutor(),
@@ -299,6 +303,7 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
     ) {
         self.finderContext = finderContext
         self.currentLaunchRound = launchRound
+        self.dialogTarget = dialogTarget
         self.indexService = indexService
         self.config = config
         self.homeCache = homeCache ?? QuickSearchHomeCache(config: config, indexService: indexService)
@@ -312,6 +317,9 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
             homePath: self.homePath,
             indexService: indexService
         )
+        if let dialogTarget {
+            self.viewModel.dialogContext = QuickSearchDialogContext(kind: dialogTarget.kind, appName: dialogTarget.appName)
+        }
         self.panel = reusablePanel ?? Self.makePanelShell()
         super.init()
 
@@ -320,8 +328,11 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
         refreshFavoritesCache()
         if QuickSearchEngine.mode(for: initialPath) == .favorites {
             if let page = self.homeCache.cachedPage(favorites: cachedFavorites, pinned: cachedPinnedPaths) {
-                viewModel.items = page.items
-                viewModel.selectedId = page.items.first?.id
+                let items = dialogTarget != nil
+                    ? page.items.filter { FileDialogNavigation.shouldIncludeSearchItem($0, mode: .favorites) }
+                    : page.items
+                viewModel.items = items
+                viewModel.selectedId = items.first?.id
                 viewModel.hasConfiguredFavorites = page.hasConfiguredFavorites
             } else {
                 viewModel.isLoadingHome = true
@@ -330,7 +341,7 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
         configurePanel()
         bindIndexUpdates()
         bindOperationNotifications()
-        if let filter = QuickSearchActionQuery.filterText(from: initialPath) {
+        if dialogTarget == nil, let filter = QuickSearchActionQuery.filterText(from: initialPath) {
             enterFinderActions(initialFilter: filter)
         } else {
             let generation = runSearch(for: initialPath, immediate: true)
@@ -460,6 +471,9 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
             },
             onTogglePin: { [weak self] in
                 self?.togglePin()
+            },
+            onExitDialogMode: { [weak self] in
+                self?.exitDialogMode()
             },
             onGrantFullDiskAccess: { [weak self] in
                 self?.openFullDiskAccessSettings()
@@ -636,10 +650,30 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
         initialPath: String? = nil,
         failure: String? = nil,
         finderContext: QuickSearchActionContext? = nil,
-        launchRound: UInt64? = nil
+        launchRound: UInt64? = nil,
+        dialogTarget: FileDialogQuickSearchTarget? = nil
     ) {
         refreshFavoritesCache()
         capturePreviousApp()
+
+        let previousDialogTarget = self.dialogTarget
+        let hadDialogMode = viewModel.isDialogMode
+        self.dialogTarget = dialogTarget
+        self.didSelectDialogTarget = false
+        if let previousDialogTarget {
+            previousDialogTarget.cancel()
+        }
+        if let dialogTarget {
+            viewModel.isPinned = false
+            viewModel.dialogContext = QuickSearchDialogContext(kind: dialogTarget.kind, appName: dialogTarget.appName)
+            if viewModel.layer != .search {
+                resetToSearchRoot(clearQuery: false)
+            } else if previewInteraction.isPreviewVisible {
+                closePreview(restoreSearchFocus: false)
+            }
+        } else if hadDialogMode {
+            viewModel.dialogContext = nil
+        }
 
         // 新一轮呼出：清除旧上下文与旧动作层，避免串目标
         if let finderContext {
@@ -655,7 +689,7 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
         }
 
         if let initialPath, !initialPath.isEmpty {
-            if let filter = QuickSearchActionQuery.filterText(from: initialPath) {
+            if dialogTarget == nil, let filter = QuickSearchActionQuery.filterText(from: initialPath) {
                 enterFinderActions(initialFilter: filter)
             } else {
                 if viewModel.layer != .search {
@@ -667,6 +701,9 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
                 viewModel.query = initialPath
                 runSearch(for: initialPath, immediate: true)
             }
+        } else if dialogTarget != nil || hadDialogMode {
+            runSearch(for: viewModel.query, immediate: true)
+            updatePanelHeight(anchorTop: true)
         }
         if let failure {
             viewModel.errorMessage = failure
@@ -781,7 +818,7 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
 
     private func desiredPanelHeight() -> CGFloat {
         var contentHeight = Self.topPadding + Self.headerHeight
-        if viewModel.layer != .search {
+        if viewModel.showsTargetBanner {
             contentHeight += 8 + Self.targetBannerHeight
         }
         contentHeight += 12 + Self.inputHeight
@@ -872,7 +909,19 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
     }
 
     func togglePin() {
+        guard dialogTarget == nil else { return }
         viewModel.isPinned.toggle()
+    }
+
+    private func exitDialogMode() {
+        guard let cancelled = dialogTarget else { return }
+        dialogTarget = nil
+        didSelectDialogTarget = false
+        viewModel.dialogContext = nil
+        cancelled.cancel()
+        runSearch(for: viewModel.query, immediate: true)
+        updatePanelHeight(anchorTop: true)
+        viewModel.focusToken += 1
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
@@ -919,11 +968,14 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
 
         let finishCallback = onClose
         onClose = nil
+        let cancelledDialogTarget = didSelectDialogTarget ? nil : dialogTarget
+        dialogTarget = nil
         finishCallback?()
 
         if restoreFocus {
             restorePreviousAppIfNeeded()
         }
+        cancelledDialogTarget?.cancel()
     }
 
     private func restorePreviousAppIfNeeded() {
@@ -954,7 +1006,7 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
         }
         switch viewModel.layer {
         case .search:
-            if let filter = QuickSearchActionQuery.filterText(from: rawValue) {
+            if dialogTarget == nil, let filter = QuickSearchActionQuery.filterText(from: rawValue) {
                 enterFinderActions(initialFilter: filter)
                 return
             }
@@ -1472,6 +1524,7 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
     }
 
     private func enterFinderActions(initialFilter: String) {
+        guard dialogTarget == nil else { return }
         captureSavedSearchState(query: viewModel.query.hasPrefix(">") ? "" : viewModel.query)
         viewModel.layer = .actions
         viewModel.actionEntry = .finderPrefix
@@ -1499,7 +1552,7 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
     }
 
     func openActionsForCurrentSelection() {
-        guard viewModel.layer == .search else { return }
+        guard dialogTarget == nil, viewModel.layer == .search else { return }
         dispatchSearchSelectionAction(.openActions)
     }
 
@@ -1526,6 +1579,7 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
     }
 
     func enterActions(for item: QuickSearchResultItem) {
+        guard dialogTarget == nil else { return }
         // 保存原搜索状态（右键非高亮行时保留原本高亮的 selectedId，动作层绑定被点行）
         captureSavedSearchState(query: viewModel.query)
         let url = URL(fileURLWithPath: item.path, isDirectory: item.isDirectory)
@@ -1776,7 +1830,7 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
 
     /// 供测试或键盘输入变更调用，驱动当前层查询。
     func updateQueryForTesting(_ rawQuery: String, immediate: Bool = false) {
-        if viewModel.layer == .search, let filter = QuickSearchActionQuery.filterText(from: rawQuery) {
+        if dialogTarget == nil, viewModel.layer == .search, let filter = QuickSearchActionQuery.filterText(from: rawQuery) {
             enterFinderActions(initialFilter: filter)
             return
         }
@@ -1814,7 +1868,9 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
     var isPreviewVisibleForTesting: Bool { previewInteraction.isPreviewVisible }
     var focusModeForTesting: QuickSearchFocusMode { previewInteraction.focusMode }
     var scrollRestoreTokenForTesting: Int { viewModel.scrollRestoreToken }
+    var isDialogModeForTesting: Bool { viewModel.isDialogMode }
 
+    func exitDialogModeForTesting() { exitDialogMode() }
     func selectSearchItemForTesting(_ id: String?) { viewModel.selectedId = id }
     func moveSelectionForTesting(delta: Int) { moveSelection(delta: delta) }
     func selectActionForTesting(_ id: String?) { viewModel.selectedActionId = id }
@@ -1835,12 +1891,15 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
 
     private func executePendingSubmitAction(_ action: PendingSubmitAction, on item: QuickSearchResultItem) {
         switch action {
-        case .primarySubmit: performAction(on: item, openDirectly: item.opensDirectlyOnPrimarySubmit)
-        case .secondarySubmit: performAction(on: item, openDirectly: !item.opensDirectlyOnPrimarySubmit)
+        case .primarySubmit:
+            performAction(on: item, openDirectly: dialogTarget == nil && item.opensDirectlyOnPrimarySubmit)
+        case .secondarySubmit:
+            performAction(on: item, openDirectly: dialogTarget != nil ? true : !item.opensDirectlyOnPrimarySubmit)
         case .reveal: performAction(on: item, openDirectly: false)
         case .open: performAction(on: item, openDirectly: true)
         case .copyPath: copyPath(item)
-        case .openActions: enterActions(for: item)
+        case .openActions:
+            if dialogTarget == nil { enterActions(for: item) }
         case .togglePinItem: togglePinnedItem(item)
         }
     }
@@ -1895,10 +1954,14 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
         let service = indexService
         let usageStore = config.quickSearchUsage
         let mode = QuickSearchEngine.mode(for: rawQuery)
+        let isDialogMode = (self.dialogTarget != nil)
 
         if mode == .favorites {
             homeCache.refresh(favorites: favorites, pinned: pinnedPaths) { [weak self] page in
-                self?.applySearch(mode: .favorites, items: page.items, hasConfigured: page.hasConfiguredFavorites,
+                let items = isDialogMode
+                    ? page.items.filter { FileDialogNavigation.shouldIncludeSearchItem($0, mode: .favorites) }
+                    : page.items
+                self?.applySearch(mode: .favorites, items: items, hasConfigured: page.hasConfiguredFavorites,
                                   generation: gen, indexRevision: 0, isIndexRefresh: isIndexRefresh)
             }
             return gen
@@ -1919,7 +1982,7 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
                 self?.isQueryCancelled(gen) ?? true
             }
             var usedIndexRevision = service.currentCommittedRevision
-            let standardApps = service.standardApps
+            let standardApps = isDialogMode ? [] : service.standardApps
             let usage = mode == .path ? QuickSearchUsage() : usageStore.snapshot()
             guard !isCancelled() else { return }
             let result = QuickSearchEngine.search(
@@ -1938,9 +2001,12 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
                 },
                 limit: 60
             )
+            let filteredItems = isDialogMode
+                ? result.items.filter { FileDialogNavigation.shouldIncludeSearchItem($0, mode: result.mode) }
+                : result.items
             guard !isCancelled() else { return }
             DispatchQueue.main.async { [weak self] in
-                self?.applySearch(mode: result.mode, items: result.items, hasConfigured: nil,
+                self?.applySearch(mode: result.mode, items: filteredItems, hasConfigured: nil,
                                   generation: gen, indexRevision: usedIndexRevision, isIndexRefresh: isIndexRefresh)
             }
         }
@@ -2035,6 +2101,26 @@ final class QuickSearchController: NSObject, NSWindowDelegate, QLPreviewPanelDat
     private func performAction(on item: QuickSearchResultItem, openDirectly: Bool) {
         if let interceptor = actionInterceptorForTesting {
             interceptor(item, openDirectly)
+            return
+        }
+        if let dialogTarget {
+            guard let resolved = FileDialogNavigation.target(
+                forPath: item.path,
+                in: dialogTarget.kind,
+                directoryOnly: openDirectly
+            ) else {
+                viewModel.statusBanner = QuickSearchStatus(
+                    kind: .failed,
+                    message: NSLocalizedString("目标文件已不存在或已被移动", comment: "")
+                )
+                updatePanelHeight(anchorTop: true)
+                return
+            }
+            recordUsage(resolved.url.path)
+            didSelectDialogTarget = true
+            self.dialogTarget = nil
+            close(restoreFocus: false)
+            dialogTarget.select(resolved)
             return
         }
         let url = URL(fileURLWithPath: item.path, isDirectory: item.isDirectory)
