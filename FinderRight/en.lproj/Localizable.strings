@@ -2109,3 +2109,11 @@
 "右键打印支持按毫米设置尺寸，按打印机可打印区域排版，并提供纸张类型和打印质量选项" = "Set print dimensions in millimeters, fit content to the printable area, and choose paper type and quality when supported by the printer.";
 "快速搜索打开更快，首页在置顶项后优先显示最近两项，再按使用频率和时间排序" = "Quick Search opens faster and shows the two most recent items after pins, then ranks the rest by frequency and recency.";
 "修复快速搜索刷新结果时打断拼音输入的问题" = "Fixed an issue where refreshing Quick Search results interrupted Pinyin input.";
+
+/* 文件对话框增强 */
+"文件对话框增强" = "File Dialog Navigation";
+"在系统打开和保存窗口旁显示访达已打开的文件夹，点击即可跳转。" = "Show open Finder folders beside system Open and Save dialogs. Click a folder to go there.";
+"访达窗口 · 打开" = "Finder Windows · Open";
+"访达窗口 · 保存" = "Finder Windows · Save";
+"请先在访达中打开文件夹" = "Open a folder in Finder first";
+"未能切换目录，请在文件窗口中手动选择" = "Couldn’t switch folders. Choose a folder in the dialog.";

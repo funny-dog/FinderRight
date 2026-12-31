@@ -697,6 +697,15 @@ final class FinderShortcutInterceptor {
         return ok
     }
 
+    /// 从后台队列读取每个窗口当前标签页的目录，跳过访达的虚拟位置。
+    func readFinderWindowDirectories() -> [URL] {
+        guard let app = activeFinderAXApp(),
+              let windows = app.copyAttribute(kAXWindowsAttribute) as? [AXUIElement] else { return [] }
+        return FileDialogNavigation.folders(documents: windows.compactMap {
+            $0.copyAttribute(kAXDocumentAttribute) as? String
+        })
+    }
+
     /// 仅在已有辅助功能权限时读取访达最前有效窗口的当前目录（AXDocument）。
     /// 虚拟位置（最近项目等）、无窗口、读取超时或无效目录返回 nil，绝不猜测其他目录。
     func readFrontFinderDirectory() -> URL? {

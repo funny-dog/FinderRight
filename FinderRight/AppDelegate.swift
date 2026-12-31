@@ -90,6 +90,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ScreenshotService.shared.start()
         PrinterService.shared.start()
         QuickLookInfoBarService.shared.start()
+        FileDialogNavigationService.shared.start()
         ServiceShortcutSync.run()
         ServicesProvider.register { [weak self] urls, caller in
             self?.quickSearchContextCoordinator.deliverService(urls: urls, callerBundleId: caller)
@@ -155,6 +156,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         FileSearchIndexService.shared.prepareForTermination()
         ClipboardHistoryService.shared.prepareForTermination()
         QuickLookInfoBarService.shared.prepareForTermination()
+        FileDialogNavigationService.shared.stop()
     }
 
     // MARK: - Reopen 响应（Spotlight / 启动台 / 访达重复打开）

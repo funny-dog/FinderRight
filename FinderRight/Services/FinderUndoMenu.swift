@@ -47,6 +47,22 @@ extension AXUIElement {
         return (value as! AXUIElement)
     }
 
+    var windowAXFrame: CGRect? {
+        guard let posVal = copyAttribute(kAXPositionAttribute),
+              let sizeVal = copyAttribute(kAXSizeAttribute),
+              CFGetTypeID(posVal) == AXValueGetTypeID(),
+              CFGetTypeID(sizeVal) == AXValueGetTypeID() else {
+            return nil
+        }
+        var origin = CGPoint.zero
+        var size = CGSize.zero
+        guard AXValueGetValue(posVal as! AXValue, .cgPoint, &origin),
+              AXValueGetValue(sizeVal as! AXValue, .cgSize, &size) else {
+            return nil
+        }
+        return CGRect(origin: origin, size: size)
+    }
+
     var children: [AXUIElement] {
         (copyAttribute(kAXChildrenAttribute) as? [AXUIElement]) ?? []
     }
