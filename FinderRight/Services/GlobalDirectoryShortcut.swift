@@ -17,6 +17,7 @@ final class GlobalDirectoryShortcut: ObservableObject {
     private var handler: EventHandlerRef?
     private var registeredChord: FinderKeyTakeover.KeyChord?
     private var isRecording = false
+    private var yieldingToDialog = false
     private var showPrompt: (() -> Void)?
 
     init(config: SharedConfig = .shared) {
@@ -44,6 +45,20 @@ final class GlobalDirectoryShortcut: ObservableObject {
         refresh()
     }
 
+    /// 原生文件面板也使用 ⇧⌘G。仅在组合键冲突时临时让出，不改变用户设置。
+    func yieldToDialog(keyCode: Int) {
+        guard let chord = registeredChord, chord.keyCode == keyCode,
+              Self.carbonModifiers(chord.modifiers) == UInt32(cmdKey | shiftKey) else { return }
+        yieldingToDialog = true
+        unregister()
+    }
+
+    func resumeAfterDialog() {
+        guard yieldingToDialog else { return }
+        yieldingToDialog = false
+        refresh()
+    }
+
     func refresh() {
         config.reload()
         let nextEnabled = config.globalOpenPathShortcut
@@ -57,7 +72,7 @@ final class GlobalDirectoryShortcut: ObservableObject {
             fail(NSLocalizedString("请先设置快速搜索的快捷键", comment: ""))
             return
         }
-        guard !isRecording else { unregister(); return }
+        guard !isRecording, !yieldingToDialog else { unregister(); return }
         guard let chord = FinderShortcutInterceptor.chord(for: shortcut) else {
             fail(NSLocalizedString("当前键盘布局无法使用这个快捷键，请重新录制", comment: ""))
             return

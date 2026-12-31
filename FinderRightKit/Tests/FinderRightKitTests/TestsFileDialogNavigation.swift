@@ -29,6 +29,19 @@ enum FileDialogNavigationTests {
             try assertTrue(!FileDialogNavigation.matchesPath("/tmp/目录 AB", directory: target))
             try assertTrue(!FileDialogNavigation.matchesPath(nil, directory: target))
         }
+        runTest("文件对话框：仅打开完整且一致的文件选区，拒绝保存、目录和部分匹配") {
+            let dir = URL(fileURLWithPath: "/tmp/test", isDirectory: true)
+            let a = dir.appendingPathComponent("a.txt"), b = dir.appendingPathComponent("b.txt")
+            let items = [a, b].map { FileDialogNavigation.Item(url: $0, folder: false) }
+            let target = FileDialogNavigation.Target(kind: .open, directory: dir, items: items, name: nil)
+            try assertEqual(target?.canOpen(in: .open, selection: [b, a]), true)
+            for selection: [URL?] in [[a], [a, a], [nil, b], [a, b, nil], [a, URL(fileURLWithPath: "/tmp/b.txt")]] {
+                try assertEqual(target?.canOpen(in: .open, selection: selection), false)
+            }
+            try assertEqual(target?.canOpen(in: .save, selection: [a, b]), false)
+            let folder = FileDialogNavigation.Target(kind: .open, directory: dir, items: [], name: nil)
+            try assertEqual(folder?.canOpen(in: .open, selection: []), false)
+        }
         runTest("文件对话框：覆盖副屏原窗口，紧凑保存框扩容且不超出屏幕") {
             let screen = CGRect(x: -1200, y: 0, width: 1200, height: 800)
             for dialog in [CGRect(x: -1190, y: 20, width: 450, height: 120),

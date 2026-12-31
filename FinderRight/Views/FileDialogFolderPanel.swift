@@ -95,7 +95,8 @@ final class FileDialogBrowser: ObservableObject {
     var canForward: Bool { !forward.isEmpty }
     var selected: [Item] { selection.isEmpty ? [] : rows.filter { selection.contains($0.id) } }
     var target: FileDialogNavigation.Target? {
-        guard !loading, !inaccessible, selection.isEmpty || !selected.isEmpty else { return nil }
+        let selected = self.selected
+        guard !loading, !inaccessible, selection.count == selected.count else { return nil }
         return FileDialogNavigation.Target(kind: kind, directory: directory, items: selected,
                                            name: kind == .save && name != originalName ? name : nil)
     }
@@ -279,7 +280,7 @@ private struct FileDialogBrowserView: View {
             guard let item = model.rows.first(where: { ids.contains($0.id) }) else { return }
             if item.folder { model.navigate(item.url) }
             else if saving { model.navigate(item.url.deletingLastPathComponent()); model.name = item.url.lastPathComponent }
-            else if let target = model.target, !target.files.isEmpty { accept(target) }
+            else if ids == model.selection, let target = model.target, !target.files.isEmpty { accept(target) }
         }
         .onChange(of: model.selection) { _ in
             if saving, model.selection.count == 1, let item = model.selected.first, !item.folder {
@@ -294,7 +295,9 @@ private struct FileDialogBrowserView: View {
     }
 
     private var footer: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        let target = model.target
+        let opensFiles = target?.files.isEmpty == false
+        return VStack(alignment: .leading, spacing: 9) {
             if saving {
                 HStack {
                     Text("文件名")
@@ -304,17 +307,17 @@ private struct FileDialogBrowserView: View {
             HStack(spacing: 12) {
                 Toggle("显示隐藏文件", isOn: $model.hidden).toggleStyle(.checkbox)
                 Spacer(minLength: 0)
-                if model.target == nil && !model.loading && !model.inaccessible {
+                if target == nil && !model.loading && !model.inaccessible {
                     Text(saving ? "请选择一个位置并检查文件名" : "请在同一目录内选择文件")
                         .font(.caption).foregroundStyle(.secondary)
-                } else {
+                } else if !opensFiles {
                     Text("回到系统窗口确认").font(.caption).foregroundStyle(.secondary)
                 }
                 Button {
-                    if let target = model.target { accept(target) }
+                    if let target { accept(target) }
                 } label: {
-                    Text(saving ? "继续保存" : (model.selection.isEmpty || model.selected.first?.folder == true ? "使用此文件夹" : "选择文件"))
-                }.buttonStyle(.borderedProminent).disabled(model.target == nil)
+                    Text(saving ? "继续保存" : (opensFiles ? "打开" : "使用此文件夹"))
+                }.buttonStyle(.borderedProminent).disabled(target == nil)
             }
         }.padding(.horizontal, 16).padding(.vertical, 12)
     }

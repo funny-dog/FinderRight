@@ -178,12 +178,14 @@ final class FileDialogNavigationService: ObservableObject {
         jumping = true
         returnToSystem()
         let round = session
-        let chord = FinderShortcutInterceptor.chord(for: ActionShortcut(key: "g", modifiers: 0))
+        let keyCode = FinderShortcutInterceptor.chord(for: ActionShortcut(key: "g", modifiers: 0))?.keyCode ?? kVK_ANSI_G
+        GlobalDirectoryShortcut.shared.yieldToDialog(keyCode: keyCode)
         queue.async {
-            let failure = dialog.apply(target, keyCode: chord?.keyCode ?? kVK_ANSI_G) {
+            let failure = dialog.apply(target, keyCode: keyCode) {
                 DispatchQueue.main.sync { self.session == round }
             }
             DispatchQueue.main.async {
+                GlobalDirectoryShortcut.shared.resumeAfterDialog()
                 self.jumping = false
                 if let failure, self.session == round {
                     ClipboardToast.show(message: failure, style: .failure)
@@ -228,20 +230,28 @@ private struct SystemFileDialog {
         AXIsProcessTrusted() && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
     }
 
-    // 直接投递给宿主进程，不向系统全局按键流发送快速搜索快捷键。
-    private func key(_ code: Int, modifiers: CGEventFlags = []) -> Bool {
-        let source = CGEventSource(stateID: .privateState)
+    private func focusedControl() -> AXUIElement? {
+        let app = Self.application(pid)
+        guard active, app.copyAttribute(kAXFrontmostAttribute) as? Bool == true,
+              let field = app.element(kAXFocusedUIElementAttribute),
+              field.copyAttribute(kAXFocusedAttribute) as? Bool == true,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return nil }
+        return field
+    }
+
+    // 进程定向按键无法可靠送到远程面板。只在系统焦点与宿主一致时投递导航按键。
+    private func key(_ code: Int, focus: AXUIElement, modifiers: CGEventFlags = []) -> Bool {
+        let source = CGEventSource(stateID: .combinedSessionState)
         guard let down = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(code), keyDown: true),
               let up = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(code), keyDown: false),
-              active else { return false }
-        // 向进程定向投递时补齐字符，否则部分宿主无法解析快捷键。
+              let current = focusedControl(), CFEqual(current, focus) else { return false }
         var unit: UniChar = code == kVK_Return ? 13 : 103
         for event in [down, up] {
             event.flags = modifiers
             event.keyboardSetUnicodeString(stringLength: 1, unicodeString: &unit)
         }
-        down.postToPid(pid)
-        up.postToPid(pid)
+        down.post(tap: .cgSessionEventTap)
+        up.post(tap: .cgSessionEventTap)
         return true
     }
 
@@ -264,15 +274,15 @@ private struct SystemFileDialog {
             if node.identifier == "GoToWindow" { goTo = node }
             ancestor = node.element(kAXParentAttribute)
         }
-        let focusedGoTo = window.identifier == "GoToWindow"
-        let linkedToWindow = field.element(kAXWindowAttribute).map { CFEqual(window, $0) } == true
-        let separateSheet = focusedGoTo && (goTo.map { CFEqual(window, $0) } == true || linkedToWindow)
-        guard separateSheet || (inside && (goTo != nil || pathControl != nil)) else { return nil }
+        guard inside, goTo != nil || pathControl != nil,
+              CFEqual(window, panel) || goTo.map({ CFEqual(window, $0) }) == true ||
+              panel.element(kAXWindowAttribute).map({ CFEqual(window, $0) }) == true else { return nil }
         return field
     }
 
-    private func navigate(to url: URL, keyCode: Int, valid: () -> Bool) -> String? {
-        guard valid(), key(keyCode, modifiers: [.maskCommand, .maskShift]) else {
+    private func navigate(to url: URL, isFile: Bool, keyCode: Int, valid: () -> Bool) -> String? {
+        guard valid(), let focus = focusedControl(), let current = Self.current(pid: pid),
+              CFEqual(current.panel, panel), key(keyCode, focus: focus, modifiers: [.maskCommand, .maskShift]) else {
             return NSLocalizedString("文件窗口焦点已变化，已停止切换", comment: "")
         }
         let app = Self.application(pid)
@@ -280,16 +290,15 @@ private struct SystemFileDialog {
         while valid() && ProcessInfo.processInfo.systemUptime < deadline {
             Thread.sleep(forTimeInterval: 0.04)
             guard let field = pathField(app) else { continue }
-            let path = url.path == "/" ? "/" : url.path + "/"
+            let path = isFile || url.path == "/" ? url.path : url.path + "/"
             guard valid(), AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString, path as CFString) == .success else {
                 return NSLocalizedString("系统路径框不可写，请手动选择目录", comment: "")
             }
             // 等待系统完成路径补全后，重新检查原始面板及路径框的身份和内容。
-            Thread.sleep(forTimeInterval: 0.15)
+            Thread.sleep(forTimeInterval: 0.22)
             guard valid(), let focused = pathField(app), CFEqual(field, focused),
                   FileDialogNavigation.matchesPath(field.copyAttribute(kAXValueAttribute) as? String, directory: url),
-                  let last = app.element(kAXFocusedUIElementAttribute), CFEqual(field, last),
-                  key(kVK_Return) else {
+                  key(kVK_Return, focus: field) else {
                 return NSLocalizedString("路径或焦点已变化，请在系统窗口中确认", comment: "")
             }
             return nil
@@ -301,30 +310,34 @@ private struct SystemFileDialog {
         func valid() -> Bool { active && stillCurrent() }
         func original() -> Bool {
             guard valid(), let current = Self.current(pid: pid) else { return false }
-            return CFEqual(current.panel, panel)
+            return CFEqual(current.panel, panel) && focusedControl() != nil
         }
         guard QuickSearchContextParser.directory(fromDocument: target.directory.absoluteString) != nil else {
             return NSLocalizedString("无法读取此目录", comment: "")
         }
         // 非激活浮窗关闭后，先等宿主拿回键盘焦点。
-        for _ in 0..<8 {
+        for _ in 0..<15 {
             if !valid() || original() { break }
             Thread.sleep(forTimeInterval: 0.04)
         }
         guard original() else { return NSLocalizedString("文件窗口焦点已变化，已停止切换", comment: "") }
-        if currentDirectory()?.standardizedFileURL.path != target.directory.standardizedFileURL.path {
-            if let failure = navigate(to: target.directory, keyCode: keyCode, valid: valid) { return failure }
+        let single = target.files.count == 1 ? target.files.first : nil
+        if single != nil || currentDirectory()?.standardizedFileURL.path != target.directory.standardizedFileURL.path {
+            if let failure = navigate(to: single ?? target.directory, isFile: single != nil,
+                                      keyCode: keyCode, valid: valid) { return failure }
             let deadline = ProcessInfo.processInfo.systemUptime + 1.4
             while valid() && ProcessInfo.processInfo.systemUptime < deadline {
                 Thread.sleep(forTimeInterval: 0.08)
                 guard original() else { continue }
+                if single != nil { break }
                 if let current = currentDirectory(), current.standardizedFileURL.path != target.directory.standardizedFileURL.path {
                     continue
                 }
                 break
             }
             guard original() else { return NSLocalizedString("请在系统窗口中确认目标目录", comment: "") }
-            if let current = currentDirectory(), current.standardizedFileURL.path != target.directory.standardizedFileURL.path {
+            if single == nil, let current = currentDirectory(),
+               current.standardizedFileURL.path != target.directory.standardizedFileURL.path {
                 return NSLocalizedString("请在系统窗口中确认目标目录", comment: "")
             }
         }
@@ -335,8 +348,28 @@ private struct SystemFileDialog {
                 return NSLocalizedString("请在系统窗口中填写文件名", comment: "")
             }
         }
-        if !target.files.isEmpty && !selectFiles(target.files, valid: original) {
-            return NSLocalizedString("请在系统窗口中核对并选择文件", comment: "")
+        if !target.files.isEmpty {
+            guard kind == .open, let list = selectFiles(target, valid: original) else {
+                return NSLocalizedString("请在系统窗口中核对并选择文件", comment: "")
+            }
+            guard let button = controls().first(where: { $0.role == "AXButton" && $0.identifier == "OKButton" }) else {
+                return NSLocalizedString("请在系统窗口中确认打开", comment: "")
+            }
+            // 应用可能异步校验类型。只触发一次，面板同步关闭时 AXPress 本身也可能返回错误。
+            for _ in 0..<6 {
+                if button.copyAttribute(kAXEnabledAttribute) as? Bool == true { break }
+                if !original() { return nil }
+                Thread.sleep(forTimeInterval: 0.05)
+            }
+            if original(), button.copyAttribute(kAXEnabledAttribute) as? Bool == true,
+               target.canOpen(in: kind, selection: list.selectedURLs), valid() {
+                AXUIElementPerformAction(button, kAXPressAction as CFString)
+                for _ in 0..<16 {
+                    Thread.sleep(forTimeInterval: 0.05)
+                    if !original() { return nil }
+                }
+            }
+            return NSLocalizedString("请在系统窗口中确认打开", comment: "")
         }
         return nil
     }
@@ -379,36 +412,42 @@ private extension SystemFileDialog {
         return nil
     }
 
-    func selectFiles(_ files: [URL], valid: () -> Bool) -> Bool {
-        let paths = Set(files.map { $0.standardizedFileURL.path })
+    func selectFiles(_ target: FileDialogNavigation.Target, valid: () -> Bool) -> AXUIElement? {
+        let paths = Set(target.files.map { $0.standardizedFileURL.path })
         let deadline = ProcessInfo.processInfo.systemUptime + 1.4
         repeat {
-            guard valid() else { return false }
+            guard valid() else { return nil }
             for list in controls().reversed() where list.isFileList {
+                if target.canOpen(in: kind, selection: list.selectedURLs) { return list }
+                // 单文件使用完整路径定位，等待系统完成选中，不遍历大目录。
+                guard paths.count > 1 else { continue }
                 var matches = [AXUIElement]()
                 var remaining = paths
                 for row in list.fileRows(limit: 500) {
-                    if ProcessInfo.processInfo.systemUptime > deadline { return false }
-                    guard let path = row.itemURL()?.standardizedFileURL.path, remaining.remove(path) != nil else { continue }
+                    if ProcessInfo.processInfo.systemUptime > deadline { return nil }
+                    guard let path = row.itemURL(requireEnabled: true)?.standardizedFileURL.path,
+                          remaining.remove(path) != nil else { continue }
                     matches.append(row)
                     if remaining.isEmpty { break }
                 }
                 guard remaining.isEmpty, valid() else { continue }
-                let key = (list.role == "AXList" ? kAXSelectedChildrenAttribute : kAXSelectedRowsAttribute) as CFString
-                if AXUIElementSetAttributeValue(list, key, matches as CFArray) == .success,
-                   let selected = list.copyAttribute(key as String) as? [AXUIElement],
-                   Set(selected.compactMap { $0.itemURL()?.standardizedFileURL.path }) == paths {
-                    return true
-                }
-                return false
+                guard AXUIElementSetAttributeValue(list, list.selectionKey as CFString, matches as CFArray) == .success else { return nil }
+                return target.canOpen(in: kind, selection: list.selectedURLs) ? list : nil
             }
             Thread.sleep(forTimeInterval: 0.1)
         } while ProcessInfo.processInfo.systemUptime < deadline
-        return false
+        return nil
     }
 }
 
 private extension AXUIElement {
+    var selectionKey: String { role == "AXList" ? kAXSelectedChildrenAttribute : kAXSelectedRowsAttribute }
+
+    var selectedURLs: [URL?] {
+        let rows = copyAttribute(selectionKey) as? [AXUIElement] ?? []
+        return rows.map { $0.itemURL(requireEnabled: true) }
+    }
+
     var isFileList: Bool {
         switch role {
         case "AXList", "AXTable": return true
@@ -431,17 +470,21 @@ private extension AXUIElement {
     }
 
     /// 图标视图的路径通常在组内图像上，列表视图则在名称单元格中。不能只凭文件名选中。
-    func itemURL(depth: Int = 0) -> URL? {
+    func itemURL(requireEnabled: Bool = false, depth: Int = 0) -> URL? {
+        // 图标外层的 AXGroup 始终禁用。检查实际携带路径的文件控件，原生按钮可能仍然可按。
+        func selectable() -> Bool { !requireEnabled || copyAttribute(kAXEnabledAttribute) as? Bool == true }
         let value = copyAttribute(kAXURLAttribute)
         if let url = (value as? URL) ?? (value as? String).flatMap(URL.init(string:)), url.isFileURL {
+            guard selectable() else { return nil }
             return (url as NSURL).filePathURL ?? url
         }
         if let path = copyAttribute(kAXFilenameAttribute) as? String, path.hasPrefix("/") {
+            guard selectable() else { return nil }
             return URL(fileURLWithPath: path)
         }
         if depth < 3 {
             for child in children.prefix(3) {
-                if let url = child.itemURL(depth: depth + 1) { return url }
+                if let url = child.itemURL(requireEnabled: requireEnabled, depth: depth + 1) { return url }
             }
         }
         return nil

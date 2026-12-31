@@ -2115,7 +2115,7 @@
 "允许读取访达标签页…" = "Allow Finder Tab Access…";
 "在系统设置中允许访问访达…" = "Allow Finder in Settings…";
 "未读取到可用的访达目录" = "No accessible Finder folders";
-"用 FinderRight 浏览和搜索文件，回到系统窗口确认。按 Esc 返回原生窗口。" = "Browse and search with FinderRight, then confirm in the system dialog. Press Esc to switch back.";
+"双击文件或点「打开」交给原应用。保存仍需系统确认，按 Esc 返回系统窗口。" = "Double-click a file or click Open to send it to the original app. Confirm saves in the system dialog. Press Esc to switch back.";
 "使用系统窗口" = "Use System Dialog";
 "返回系统窗口（Esc）" = "Return to the system dialog (Esc)";
 "访达窗口" = "Finder Windows";
@@ -2130,7 +2130,7 @@
 "回到系统窗口确认" = "Confirm in the system dialog";
 "继续保存" = "Continue Saving";
 "使用此文件夹" = "Use This Folder";
-"选择文件" = "Select Files";
+"请在系统窗口中确认打开" = "Confirm Open in the system dialog.";
 "文件窗口焦点已变化，已停止切换" = "The file dialog lost focus. Navigation stopped.";
 "系统路径框不可写，请手动选择目录" = "The path field is not editable. Choose a folder manually.";
 "路径或焦点已变化，请在系统窗口中确认" = "The path or focus changed. Check the system dialog.";

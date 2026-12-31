@@ -93,7 +93,8 @@ public enum FileDialogNavigation {
             let files = items.filter { !$0.folder }.map(\.url)
             let destination = folders.first?.url ?? files.first?.deletingLastPathComponent() ?? directory
             guard destination.isFileURL, destination.path.rangeOfCharacter(from: .controlCharacters) == nil,
-                  files.allSatisfy({ $0.deletingLastPathComponent().path == destination.path }) else { return nil }
+                  files.allSatisfy({ $0.isFileURL && $0.path.rangeOfCharacter(from: .controlCharacters) == nil &&
+                      $0.deletingLastPathComponent().path == destination.path }) else { return nil }
             if let name {
                 guard kind == .save, !name.isEmpty, name != ".", name != "..", !name.contains("/"),
                       name.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
@@ -101,6 +102,16 @@ public enum FileDialogNavigation {
             self.directory = destination
             self.files = kind == .open ? files : []
             self.name = name
+        }
+
+        /// 每个选中项都必须能读回完整路径，不能忽略无法识别的额外选区。
+        public func canOpen(in kind: Kind, selection: [URL?]) -> Bool {
+            guard kind == .open, !files.isEmpty, files.count == selection.count else { return false }
+            var remaining = Set(files.map { $0.standardizedFileURL.path })
+            return selection.allSatisfy { url in
+                guard let url, url.isFileURL else { return false }
+                return remaining.remove(url.standardizedFileURL.path) != nil
+            }
         }
     }
 }
