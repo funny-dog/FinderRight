@@ -647,6 +647,21 @@ enum MiscTests {
             try assertTrue(buildUpgrade.isAppUpdated, "构建号变化视为更新")
         }
 
+        runTest("AppUpdateTracker：新年贺卡仅从旧版升级到 1.16.0 时展示一次") {
+            let suite = "NewYearCardTests." + UUID().uuidString
+            let defaults = UserDefaults(suiteName: suite)!
+            defer { defaults.removePersistentDomain(forName: suite) }
+            func claim(_ previous: String?, _ current: String = "1.16.0") -> Bool {
+                AppUpdateTracker.claimNewYearCard(
+                    previousVersion: previous, currentVersion: current, defaults: defaults)
+            }
+            try assertTrue(!claim(nil) && !claim(""), "全新安装不弹出")
+            try assertTrue(!claim("1.16.0") && !claim("1.16.1"), "同版换构建或降级不弹出")
+            try assertTrue(!claim("1.15.6", "1.16.1"), "跳过 1.16.0 不补弹")
+            try assertTrue(claim("1.15.6"), "旧版升级时弹出")
+            try assertTrue(!claim("1.16.0") && !claim("1.15.6"), "重启和回退再升级不重复")
+        }
+
         runTest("AppUpdateTracker：更新日志 New 徽章判定") {
             let freshInstall = AppUpdateTracker.shouldMarkChangelogUnread(
                 lastRecordedVersion: nil,

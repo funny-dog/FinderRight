@@ -120,6 +120,8 @@ xattr -dr com.apple.quarantine /Applications/FinderRight.app
 
 ### 🔄 升级
 
+从旧版升级到 1.16.0 后，首次启动会收到一张新年贺卡，只显示一次。
+
 在「设置 → 关于」检查更新，或在「设置 → 通用」开启自动更新；Homebrew 用户也可以 `brew upgrade --cask --greedy funny-dog/tap/finderright`。**升级后请重启访达**，否则右键菜单可能还是旧版：
 
 ```bash
@@ -371,6 +373,8 @@ If the main site is slow or unreachable, try the [standalone mirror](https://fin
 Follow the onboarding to enable the Finder extension and grant Full Disk Access and Accessibility. Opening Full Disk Access or Accessibility shows a side guide card with a draggable FinderRight.app icon (you can also use the "+" button or reveal the app in Finder) and updates status automatically once granted; some macOS versions open the top-level Privacy & Security pane first or require reopening the app for Full Disk Access to take effect.
 
 ### 🔄 Upgrading
+
+A New Year card appears once, on your first launch after upgrading to 1.16.0.
 
 Check for updates in Settings → About, or turn on automatic updates in Settings → General; Homebrew users can also run `brew upgrade --cask --greedy funny-dog/tap/finderright`. **Restart Finder after upgrading**, or the context menu may stay on the old version:
 

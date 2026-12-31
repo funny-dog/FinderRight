@@ -2,6 +2,19 @@ import Foundation
 
 /// 应用更新检测与启动追踪（纯数据与纯逻辑，可独立单测）。
 public enum AppUpdateTracker {
+    /// 仅在从旧版升级到 1.16.0 时领取一次，独立记录以免回退后再次弹出。
+    public static func claimNewYearCard(
+        previousVersion: String?, currentVersion: String, defaults: UserDefaults
+    ) -> Bool {
+        let key = "FinderRight.newYearCard2027Shown"
+        guard currentVersion == "1.16.0", let previousVersion,
+              previousVersion.first?.isNumber == true,
+              VersionComparator.compareVersions(currentVersion, previousVersion) == .orderedDescending,
+              !defaults.bool(forKey: key) else { return false }
+        defaults.set(true, forKey: key)
+        return true
+    }
+
     public struct Decision: Equatable {
         /// 是否为全新首次安装启动
         public let isFirstLaunch: Bool

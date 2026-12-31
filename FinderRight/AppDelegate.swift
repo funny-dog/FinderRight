@@ -7,6 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     var statusItem: NSStatusItem?
     var onboardingWindow: NSWindow?
+    var newYearCard: NSPanel?
     var settingsWindow: NSWindow?
     var receivedLaunchURL = false
     var quickSearchController: QuickSearchController?
@@ -68,6 +69,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         RecentOperations.shared.setCapacity(UserDefaults.standard.object(forKey: RecentOperations.capacityKey) as? Int ?? 100)
         TransferProgressController.shared.install()
+        // 在更新日志和 Finder 扩展注册写入新版本前读取，包含自动更新后的后台重启。
+        let previousVersion = UserDefaults.standard.string(forKey: FinderRestarter.lastVersionKey)
+            ?? UserDefaults.standard.string(forKey: ChangelogBadgeStore.lastChangelogVersionKey)
         ChangelogBadgeStore.shared.evaluateOnLaunch(
             hasCompletedOnboarding: UserDefaults.standard.bool(forKey: "hasCompletedOnboarding")
         )
@@ -128,6 +132,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             name: .openOnboarding, object: nil)
 
         UpdateChecker.shared.configureAutomaticUpdates()
+
+        // 设置和引导也会排到主队列；把贺卡排在它们后面，后台启动同样会执行。
+        defer {
+            if AppUpdateTracker.claimNewYearCard(
+                previousVersion: previousVersion,
+                currentVersion: UpdateChecker.shared.currentAppVersion,
+                defaults: .standard
+            ) {
+                DispatchQueue.main.async { [weak self] in
+                    self?.newYearCard = NewYearCardPanel.present()
+                }
+            }
+        }
 
         let showSettings = LaunchPresentation.shouldShowSettings(
             isDefaultLaunch: notification.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool ?? false,

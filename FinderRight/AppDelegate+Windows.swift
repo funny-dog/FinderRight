@@ -152,6 +152,10 @@ extension AppDelegate {
     /// 标准窗口关闭后统一恢复来源应用与 Dock 状态；临时窗口 delegate 也会登记，管理器会去重。
     @objc func windowWillClose(_ note: Notification) {
         guard let closing = note.object as? NSWindow else { return }
+        if closing === newYearCard {
+            newYearCard = nil
+            return
+        }
         if closing === settingsWindow {
             SettingsPresentation.shared.detach(from: closing)
             // 关闭后 AppKit 可能仍持有窗口，释放保存名称供下次创建恢复。

@@ -2122,3 +2122,14 @@
 "已移出常用目录：%@" = "Removed from Favorite Folders: %@";
 "「%@」已不在常用目录中" = "“%@” is no longer in Favorite Folders";
 "目录不存在：%@" = "Folder does not exist: %@";
+
+/* 2027 新年贺卡 */
+"新年快乐" = "Happy New Year";
+"所愿" = "Wishes";
+"皆成" = "Granted";
+"愿所有的文件都有归处，" = "May every file find its home,";
+"所有的努力都有回音。" = "and every effort be rewarded.";
+"收下祝福" = "Here's to 2027!";
+"2,027 颗星，送给你" = "2,027 stars for you";
+"已点亮 %d 颗星" = "%d stars lit";
+"新的一年，所愿皆成。" = "May your wishes come true in 2027.";
