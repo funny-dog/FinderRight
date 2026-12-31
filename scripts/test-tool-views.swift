@@ -128,7 +128,8 @@ struct ToolViewChecks {
         try Data(repeating: 66, count: 512).write(to: sub.appendingPathComponent("small.bin"))
 
         FinderRightService.recordedBreakdowns = 0
-        let model = DiskUsageModel()
+        let sharedCache = DiskUsageBreakdownCache()
+        let model = DiskUsageModel(breakdownCache: sharedCache)
         model.open(at: dir)
         waitUntil(timeout: 5) { !model.isLoading }
 
@@ -137,26 +138,76 @@ struct ToolViewChecks {
         precondition(model.breakdown?.items.count == 2, "应包含 2 个直接子项")
         precondition(model.volumeInfo != nil, "应读取到卷容量信息")
         precondition(FinderRightService.recordedBreakdowns >= 1, "应回填磁盘缓存")
+        guard let initialDirUpdatedAt = model.lastUpdatedAt else {
+            preconditionFailure("扫描完成后应记录上次刷新时间")
+        }
 
         model.enterDirectory(sub)
         waitUntil(timeout: 5) { !model.isLoading }
         precondition(model.canGoBack && model.targetURL == sub, "进入子目录后应记录上一级")
         precondition(model.breakdown?.items.count == 1, "子目录应包含 1 个子项")
 
+        // 返回上一级应直接命中会话缓存，不重新扫描并保留原刷新时间
+        let recordedBeforeBack = FinderRightService.recordedBreakdowns
         model.goBack()
-        waitUntil(timeout: 5) { !model.isLoading }
+        precondition(!model.isLoading, "返回已查看的根目录应命中缓存秒开")
         precondition(!model.canGoBack && model.targetURL == dir, "返回上一级后应回到根目录")
         precondition(model.breakdown?.items.count == 2, "回到根目录应恢复 2 个子项")
-        guard let firstUpdatedAt = model.lastUpdatedAt else {
-            preconditionFailure("扫描完成后应记录上次刷新时间")
-        }
+        precondition(model.lastUpdatedAt == initialDirUpdatedAt, "命中缓存应保留上次刷新时间")
+        precondition(FinderRightService.recordedBreakdowns == recordedBeforeBack, "命中缓存不应触发重新扫描")
 
+        // 关闭窗口后重新打开同一目录同样应复用会话缓存
+        let reopened = DiskUsageModel(breakdownCache: sharedCache)
+        reopened.open(at: dir)
+        precondition(!reopened.isLoading && reopened.breakdown?.items.count == 2, "重开同一目录应复用会话缓存")
+        precondition(reopened.lastUpdatedAt == initialDirUpdatedAt, "重开同一目录应保留原刷新时间")
+
+        // 手动刷新应绕过缓存强制重新扫描并更新刷新时间
+        try Data(repeating: 67, count: 1024).write(to: dir.appendingPathComponent("extra.bin"))
         model.refresh()
         waitUntil(timeout: 5) { !model.isLoading }
         guard let refreshedAt = model.lastUpdatedAt else {
             preconditionFailure("刷新完成后应更新上次刷新时间")
         }
-        precondition(refreshedAt >= firstUpdatedAt, "刷新后时间不应早于上一次")
+        precondition(refreshedAt >= initialDirUpdatedAt, "刷新后时间不应早于上一次")
+        precondition(model.breakdown?.items.count == 3, "手动刷新应反映目录最新文件")
+
+        // 目录被删除后再次打开应自动失效缓存并报错
+        let ephemeral = root.appendingPathComponent("ephemeral-dir", isDirectory: true)
+        try FileManager.default.createDirectory(at: ephemeral, withIntermediateDirectories: true)
+        model.open(at: ephemeral)
+        waitUntil(timeout: 5) { !model.isLoading }
+        precondition(model.error == nil && sharedCache.entry(for: ephemeral) != nil, "临时目录扫描后应进入缓存")
+        try FileManager.default.removeItem(at: ephemeral)
+        model.open(at: ephemeral)
+        waitUntil(timeout: 5) { !model.isLoading }
+        precondition(model.error != nil && sharedCache.entry(for: ephemeral) == nil, "目录删除后再次打开应清理缓存并报错")
+
+        // 缓存双重上限（目录数 + 总条目数）LRU 淘汰验证
+        let cappedCache = DiskUsageBreakdownCache(maxDirectories: 2, maxTotalItems: 4)
+        func makeBreakdown(name: String, itemCount: Int) -> DiskUsageBreakdown {
+            let folder = root.appendingPathComponent("cache-\(name)", isDirectory: true)
+            let items = (0..<itemCount).map { idx in
+                DiskUsageItem(name: "f\(idx)", path: folder.appendingPathComponent("f\(idx)").path, isDirectory: false, bytes: 100, totalBytes: Int64(itemCount * 100))
+            }
+            return DiskUsageBreakdown(directoryURL: folder, totalBytes: Int64(itemCount * 100), items: items, directDirectoryCount: 0, directFileCount: itemCount)
+        }
+        let b1 = makeBreakdown(name: "one", itemCount: 2)
+        let b2 = makeBreakdown(name: "two", itemCount: 2)
+        let b3 = makeBreakdown(name: "three", itemCount: 2)
+        let bHuge = makeBreakdown(name: "huge", itemCount: 5)
+        cappedCache.store(b1, updatedAt: Date())
+        cappedCache.store(b2, updatedAt: Date())
+        _ = cappedCache.entry(for: b1.directoryURL) // 访问 b1，使 b2 成为最久未用
+        cappedCache.store(b3, updatedAt: Date())
+        precondition(cappedCache.entry(for: b1.directoryURL) != nil && cappedCache.entry(for: b3.directoryURL) != nil,
+                     "最近访问与最新写入的目录应保留在缓存中")
+        precondition(cappedCache.entry(for: b2.directoryURL) == nil, "超过目录上限时应淘汰最久未用的目录")
+        cappedCache.store(bHuge, updatedAt: Date())
+        precondition(cappedCache.entry(for: bHuge.directoryURL) == nil, "单个超过条目上限的超巨目录不应进入缓存")
+
+        model.open(at: dir)
+        precondition(!model.isLoading && model.breakdown?.items.count == 3, "重新打开已刷新目录应复用最新缓存")
 
         // 更新时间格式化：1 小时内显示相对时间，超过 1 小时按当天/跨天同年/跨年显示时刻
         var utcCalendar = Calendar(identifier: .gregorian)
@@ -214,7 +265,7 @@ struct ToolViewChecks {
         try FileManager.default.createDirectory(at: otherDir, withIntermediateDirectories: true)
         try Data(repeating: 1, count: 4096).write(to: otherDir.appendingPathComponent("o.bin"))
 
-        let streamModel = DiskUsageModel()
+        let streamModel = DiskUsageModel(breakdownCache: DiskUsageBreakdownCache())
         streamModel.progressMergeInterval = 0
         let enteredSlow = DispatchSemaphore(value: 0)
         let releaseSlow = DispatchSemaphore(value: 0)
@@ -302,9 +353,9 @@ struct ToolViewChecks {
         precondition(!streamModel.isLoading && streamModel.breakdown == expectedFinal && streamModel.partialItems.isEmpty,
                      "终态后的迟到增量批次不得覆盖终态")
 
-        // 切换目录后旧扫描取消，不得写缓存或覆盖新目录
+        // 刷新进行中切换目录后旧扫描取消，不得写缓存或覆盖新目录
         let recordedBeforeSwitch = FinderRightService.recordedBreakdowns
-        streamModel.open(at: streamDir)
+        streamModel.refresh()
         precondition(enteredSlow.wait(timeout: .now() + 5) == .success)
         streamModel.open(at: otherDir)
         releaseSlow.signal()
@@ -313,7 +364,7 @@ struct ToolViewChecks {
         streamModel.cancel()
 
         // 同一轮两条进度反序到达：不丢唯一完成项、不重复、累计字节与枚举完成标记不倒退、已完成目录不复活为待处理
-        let reorderModel = DiskUsageModel()
+        let reorderModel = DiskUsageModel(breakdownCache: DiskUsageBreakdownCache())
         reorderModel.progressMergeInterval = 0
         let dirAURL = streamDir.appendingPathComponent("dir-a", isDirectory: true)
         let dirBURL = streamDir.appendingPathComponent("dir-b", isDirectory: true)

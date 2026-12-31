@@ -299,6 +299,53 @@ enum DeveloperTests {
             try assertTrue(cache.value(for: path, ttl: 60) != nil, "应写入缓存")
         }
 
+        runTest("磁盘占用在途任务：提供明细回调时一次扫描同时产出总大小与直接子项明细") {
+            let root = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: root) }
+
+            let sub = root.appendingPathComponent("sub", isDirectory: true)
+            try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+            try Data(repeating: 0x11, count: 8192).write(to: root.appendingPathComponent("a.bin"))
+            try Data(repeating: 0x22, count: 4096).write(to: sub.appendingPathComponent("b.bin"))
+            DiskUsageJob.resetForTesting()
+
+            let cache = DiskUsageCache()
+            let path = DiskUsage.canonicalPath(for: root)
+            var captured: DiskUsageBreakdown?
+            let bytes = DiskUsageJob.run(
+                url: root,
+                path: path,
+                scanDeadline: nil,
+                waitTimeout: 5,
+                cache: cache,
+                cacheTTL: 60,
+                onBreakdown: { breakdown, _, _ in
+                    captured = breakdown
+                }
+            )
+            try assertTrue(bytes != nil, "应返回总大小")
+            try assertTrue(captured != nil, "返回前应已通过 onBreakdown 产出明细")
+            try assertEqual(bytes, captured?.totalBytes, "总大小应与明细 totalBytes 一致")
+            try assertEqual(captured?.items.count, 2, "应包含 2 个直接子项")
+
+            // 即使总字节缓存已命中，forceBreakdown 为 true 时仍应补产明细
+            var forced: DiskUsageBreakdown?
+            let bytesForced = DiskUsageJob.run(
+                url: root,
+                path: path,
+                scanDeadline: nil,
+                waitTimeout: 5,
+                cache: cache,
+                cacheTTL: 60,
+                forceBreakdown: true,
+                onBreakdown: { breakdown, _, _ in
+                    forced = breakdown
+                }
+            )
+            try assertEqual(bytesForced, bytes, "forceBreakdown 应返回相同总大小")
+            try assertEqual(forced?.items.count, 2, "forceBreakdown 应产出完整直接子项明细")
+        }
+
         runTest("磁盘占用 大小文案带单位且稳定") {
             try assertEqual(DiskUsage.formatted(0), "Zero KB")
             try assertTrue(DiskUsage.formatted(1024).contains("KB"), "1 KB 应使用 KB 单位")

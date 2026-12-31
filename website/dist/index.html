@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="给 Mac 的 Finder 加上右键新建文件、查看磁盘占用、打开终端和剪切粘贴——免费开源，文件操作在本地完成。">
-  <meta name="theme-color" content="#0e1522">
+  <meta name="theme-color" content="#f7f6f1">
   <meta property="og:title" content="FinderRight — 让 Finder 更顺手">
   <meta property="og:description" content="给 Mac 的 Finder 加上右键新建文件、查看磁盘占用、打开终端和剪切粘贴——免费开源，文件操作在本地完成。">
   <meta property="og:type" content="website">
@@ -35,152 +35,379 @@
   <header class="site-header">
     <div class="container header-inner">
       <a class="brand" href="#top" aria-label="FinderRight"><img src="assets/icon.png" alt="" width="30" height="30"><span>FinderRight</span></a>
-      <nav class="site-nav" aria-label="Main navigation">
-        <a href="#features" data-en="Features">功能</a>
-        <a href="#install" data-en="Installation">安装指南</a>
-        <a href="#faq" data-en="FAQ">常见问题</a>
+      <nav class="site-nav" aria-label="主导航" data-en-label="Main navigation">
+        <a href="#install" data-en="Download">下载</a>
+        <a href="#manual" data-en="Manual">操作手册</a>
+        <a href="#sponsor" data-en="Sponsor">赞助</a>
       </nav>
       <div class="header-actions">
         <button class="icon-btn theme" id="theme" type="button" hidden aria-label="切换到浅色模式"><svg class="ico-sun" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4m11.4-11.4 1.4-1.4"/></svg><svg class="ico-moon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5Z"/></svg></button>
-        <button class="icon-btn lang" id="language" type="button" hidden aria-label="Switch to English">EN <span aria-hidden="true">↔</span></button>
-        <a class="button button-primary button-small" href="/download/FinderRight.dmg" data-en="Download">免费下载</a>
+        <button class="icon-btn lang" id="language" type="button" hidden aria-label="Switch to English">EN</button>
+        <a class="icon-btn github" href="https://github.com/funny-dog/FinderRight" target="_blank" rel="noopener noreferrer" aria-label="GitHub" title="GitHub"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8a8 8 0 0 0 5.47 7.59c.4.07.55-.17.55-.38l-.01-1.49c-2.23.49-2.7-.95-2.7-.95-.36-.93-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.22 1.88.87 2.34.66.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.96 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.22 2.2.82a7.7 7.7 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.08-1.88 3.75-3.66 3.95.29.25.54.74.54 1.49l-.01 2.2c0 .21.15.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
       </div>
     </div>
   </header>
 
-  <main id="main">
-    <section class="hero" id="top">
-      <div class="container hero-grid">
+  <main id="main" tabindex="-1">
+    <section class="hero" id="top" data-page="home">
+      <div class="container">
         <div class="hero-copy">
-          <p class="meta-line" data-en="macOS 13+ · Apple Silicon · Free &amp; open source">macOS 13+ · Apple Silicon · 免费开源</p>
-          <h1 class="display" data-en="Finder. A little <span class='accent'>better</span>.">Finder，再<span class="accent">顺手</span>一点。</h1>
-          <p class="hero-lede" data-en="Create files, inspect folder disk usage with incremental streaming, open a terminal, and cut &amp; paste from Finder’s right-click menu.">右键新建文件、逐批查看文件和文件夹磁盘占用、打开终端、剪切粘贴。</p>
+          <p class="meta-line">macOS 13+ · Apple Silicon</p>
+          <h1 class="display" data-en="A better right-click in Finder">让访达的右键更顺手</h1>
+          <p class="hero-lede" data-en="Create files, cut and paste, check disk usage or open a terminal right in Finder. FinderRight is free, open source and runs locally on your Mac.">FinderRight 让你在访达里右键新建文件、剪切粘贴、查看磁盘占用，或在当前目录打开终端。免费开源，文件操作都在本机完成。</p>
           <div class="hero-actions">
-            <a class="button button-primary" href="/download/FinderRight.dmg"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg><span data-en="Download for Mac">下载 Mac 版</span></a>
-            <a class="button button-ghost" href="https://github.com/funny-dog/FinderRight" target="_blank" rel="noopener noreferrer" data-en="Go to GitHub to star">前往 GitHub 点 Star</a>
+            <a class="button button-primary" href="/download/FinderRight.dmg" data-en="Download for Mac">下载 Mac 版</a>
+            <a class="button button-ghost" href="#install" data-install-jump="brew" data-en="Homebrew">Homebrew 安装</a>
           </div>
-          <p class="hero-alt"><span data-en="Or ">或通过 </span><a class="text-link" href="#install" data-install-jump="brew" data-en="install with Homebrew">Homebrew 安装</a><span data-en=" (no manual unblock needed)">（免手动移除隔离属性）</span></p>
         </div>
-        <figure class="hero-visual is-mock">
-          <div class="mock mock-menu" role="img" aria-label="示意图：在访达里右键 README.md，FinderRight 的菜单显示大小 12.4 KB，以及新建文件、复制路径、复制文件名、复制文件内容、快速搜索、打开终端、打开编辑器、剪切、粘贴、移动到、复制到和切换隐藏文件显示" data-en-label="Illustration: right-clicking README.md in Finder shows Size: 12.4 KB, New File, Copy Path, Copy File Name, Copy File Content, Quick Search, Open in Terminal, Open in Editor, Cut, Paste, Move To, Copy To and Toggle Hidden Files">
-  <div class="mock-canvas" style="--ar: 36 / 24.8">
-    <div class="m-window" style="left: 0; top: 0; width: 32em; height: 20em">
-      <span class="m-traffic"><i></i><i></i><i></i></span>
-      <aside class="m-sidebar">
-        <span class="m-side-head" data-en="Favorites">个人收藏</span>
-        <span class="m-side-item"><svg><use href="assets/icons.svg#i-clock"/></svg><span data-en="Recents">最近使用</span></span>
-        <span class="m-side-item"><svg><use href="assets/icons.svg#i-download"/></svg><span data-en="Downloads">下载</span></span>
-        <span class="m-side-item"><svg><use href="assets/icons.svg#i-desktop"/></svg><span data-en="Desktop">桌面</span></span>
-        <span class="m-side-item is-current"><svg><use href="assets/icons.svg#i-folder"/></svg><span data-en="Projects">项目</span></span>
-        <span class="m-side-item"><svg><use href="assets/icons.svg#i-doc-text"/></svg><span data-en="Documents">文稿</span></span>
-      </aside>
-      <div class="m-main">
-        <div class="m-toolbar">
-          <svg><use href="assets/icons.svg#i-chevron-left"/></svg><svg><use href="assets/icons.svg#i-chevron-right"/></svg>
-          <b data-en="Projects">项目</b>
-          <span class="m-tools"><svg><use href="assets/icons.svg#i-grid"/></svg><svg><use href="assets/icons.svg#i-list"/></svg><svg><use href="assets/icons.svg#i-search"/></svg></span>
-        </div>
-        <div class="m-icons" style="--cols: 4">
-          <span class="m-file"><span class="m-thumb"><svg class="m-folder"><use href="assets/icons.svg#i-folder-fill"/></svg></span><span class="m-name" data-en="Designs">设计稿</span></span>
-          <span class="m-file is-selected"><span class="m-thumb"><span class="m-doc"><b>MD</b></span></span><span class="m-name">README.md</span></span>
-          <span class="m-file"><span class="m-thumb"><span class="m-doc" style="--doc-tag: #3a78c2"><b>PY</b></span></span><span class="m-name">main.py</span></span>
-          <span class="m-file"><span class="m-thumb"><span class="m-image"></span></span><span class="m-name" data-en="cover.png">封面.png</span></span>
-          <span class="m-file"><span class="m-thumb"><span class="m-doc" style="--doc-tag: #2f9b54"><b>CSV</b></span></span><span class="m-name">data.csv</span></span>
-          <span class="m-file"><span class="m-thumb"><svg class="m-folder"><use href="assets/icons.svg#i-folder-fill"/></svg></span><span class="m-name" data-en="Assets">素材</span></span>
-        </div>
-      </div>
-    </div>
-
-    <!-- 一级菜单按应用默认顺序；撤销只在可撤销时出现，压缩/解压默认关闭，这里都不画 -->
-    <div class="m-menu" style="left: 18.2em; top: 4.6em">
-      <span class="m-item t-blue"><svg><use href="assets/icons.svg#i-info"/></svg><span data-en="Size: 12.4 KB">大小：12.4 KB</span></span>
-      <span class="m-item t-blue"><svg><use href="assets/icons.svg#i-doc-plus"/></svg><span data-en="New File">新建文件</span><svg class="m-chev"><use href="assets/icons.svg#i-chevron-right"/></svg></span>
-      <span class="m-item is-active t-indigo"><svg><use href="assets/icons.svg#i-link"/></svg><span data-en="Copy Path">复制路径</span></span>
-      <span class="m-item t-indigo"><svg><use href="assets/icons.svg#i-char-cursor"/></svg><span data-en="Copy File Name">复制文件名</span></span>
-      <span class="m-item t-teal"><svg><use href="assets/icons.svg#i-doc-text"/></svg><span data-en="Copy File Content">复制文件内容</span></span>
-      <span class="m-item t-cyan"><svg><use href="assets/icons.svg#i-search"/></svg><span data-en="Quick Search…">快速搜索…</span></span>
-      <span class="m-item t-graphite"><svg><use href="assets/icons.svg#i-terminal"/></svg><span data-en="Open in Terminal">打开终端</span><svg class="m-chev"><use href="assets/icons.svg#i-chevron-right"/></svg></span>
-      <span class="m-item t-purple"><svg><use href="assets/icons.svg#i-braces"/></svg><span data-en="Open in Editor">打开编辑器</span><svg class="m-chev"><use href="assets/icons.svg#i-chevron-right"/></svg></span>
-      <span class="m-item t-orange"><svg><use href="assets/icons.svg#i-scissors"/></svg><span data-en="Cut">剪切</span></span>
-      <span class="m-item is-disabled t-orange"><svg><use href="assets/icons.svg#i-clipboard"/></svg><span data-en="Paste">粘贴</span></span>
-      <span class="m-item t-green"><svg><use href="assets/icons.svg#i-move"/></svg><span data-en="Move To">移动到</span><svg class="m-chev"><use href="assets/icons.svg#i-chevron-right"/></svg></span>
-      <span class="m-item t-green"><svg><use href="assets/icons.svg#i-copy-to"/></svg><span data-en="Copy To">复制到</span><svg class="m-chev"><use href="assets/icons.svg#i-chevron-right"/></svg></span>
-      <span class="m-item t-pink"><svg><use href="assets/icons.svg#i-eye"/></svg><span data-en="Toggle Hidden Files">切换隐藏文件显示</span></span>
-    </div>
-
-    <svg class="m-cursor" style="left: 19.6em; top: 6.4em"><use href="assets/icons.svg#i-cursor"/></svg>
-  </div>
-</div>
+        <figure class="hero-visual">
+          <div class="mock mock-menu" role="group" aria-label="访达试用，点击文件、文件夹或菜单" data-en-label="Try Finder by clicking a file, folder or menu item">
+            <div class="mock-canvas">
+              <div class="m-window">
+                <span class="m-traffic"><i></i><i></i><i></i></span>
+                <aside class="m-sidebar">
+                  <span class="m-side-head" data-en="Favorites">个人收藏</span>
+                  <span class="m-side-item"><svg><use href="assets/icons.svg#i-clock"/></svg><span data-en="Recents">最近使用</span></span>
+                  <span class="m-side-item"><svg><use href="assets/icons.svg#i-download"/></svg><span data-en="Downloads">下载</span></span>
+                  <span class="m-side-item"><svg><use href="assets/icons.svg#i-desktop"/></svg><span data-en="Desktop">桌面</span></span>
+                  <span class="m-side-item is-current"><svg><use href="assets/icons.svg#i-folder"/></svg><span data-en="Projects">项目</span></span>
+                  <span class="m-side-item"><svg><use href="assets/icons.svg#i-doc-text"/></svg><span data-en="Documents">文稿</span></span>
+                  <span class="m-side-head">iCloud</span>
+                  <span class="m-side-item"><svg><use href="assets/icons.svg#i-folder"/></svg>iCloud Drive</span>
+                  <span class="m-side-head" data-en="Tags">标签</span>
+                  <span class="m-side-item"><i class="tag-dot t-orange"></i><span data-en="In progress">进行中</span></span>
+                  <span class="m-side-item"><i class="tag-dot t-green"></i><span data-en="Done">已完成</span></span>
+                </aside>
+                <div class="m-main">
+                  <div class="m-toolbar">
+                    <svg><use href="assets/icons.svg#i-chevron-left"/></svg><svg><use href="assets/icons.svg#i-chevron-right"/></svg>
+                    <b data-en="Projects">项目</b>
+                    <span class="m-tools"><svg><use href="assets/icons.svg#i-grid"/></svg><svg><use href="assets/icons.svg#i-list"/></svg><svg><use href="assets/icons.svg#i-disclosure"/></svg><svg><use href="assets/icons.svg#i-search"/></svg></span>
+                  </div>
+                  <div class="m-icons">
+                    <button type="button" class="m-file demo-folder"><span class="m-thumb"><svg class="m-folder"><use href="assets/icons.svg#i-folder-fill"/></svg></span><span class="m-name"><span data-en="Designs">设计稿</span></span></button>
+                    <button type="button" class="m-file"><span class="m-thumb"><svg class="m-folder"><use href="assets/icons.svg#i-folder-fill"/></svg></span><span class="m-name"><span data-en="Assets">素材</span></span></button>
+                    <button type="button" class="m-file"><span class="m-thumb"><svg class="m-folder"><use href="assets/icons.svg#i-folder-fill"/></svg></span><span class="m-name"><span data-en="Website">网站</span></span></button>
+                    <button type="button" class="m-file"><span class="m-thumb"><svg class="m-folder"><use href="assets/icons.svg#i-folder-fill"/></svg></span><span class="m-name"><span data-en="Docs">文档</span></span></button>
+                    <button type="button" class="m-file"><span class="m-thumb"><svg class="m-folder"><use href="assets/icons.svg#i-folder-fill"/></svg></span><span class="m-name"><span data-en="Scripts">脚本</span></span></button>
+                    <button type="button" class="m-file"><span class="m-thumb"><svg class="m-folder"><use href="assets/icons.svg#i-folder-fill"/></svg></span><span class="m-name"><span data-en="Archive">归档</span></span></button>
+                    <button type="button" class="m-file demo-file"><span class="m-thumb"><span class="m-doc t-indigo"><b>MD</b></span></span><span class="m-name">README.md</span></button>
+                    <button type="button" class="m-file"><span class="m-thumb"><span class="m-image art"></span></span><span class="m-name"><span data-en="Cover.png">封面.png</span></span></button>
+                    <button type="button" class="m-file"><span class="m-thumb"><span class="m-doc t-gray"><b>TXT</b></span></span><span class="m-name"><span data-en="Notes.txt">笔记.txt</span></span></button>
+                    <button type="button" class="m-file"><span class="m-thumb"><span class="m-doc t-orange"><b>HTML</b></span></span><span class="m-name">index.html</span></button>
+                    <button type="button" class="m-file"><span class="m-thumb"><span class="m-doc t-blue"><b>CSS</b></span></span><span class="m-name">style.css</span></button>
+                    <button type="button" class="m-file"><span class="m-thumb"><span class="m-doc t-green"><b>CSV</b></span></span><span class="m-name">data.csv</span></button>
+                    <button type="button" class="m-file"><span class="m-thumb"><span class="m-doc t-red"><b>PDF</b></span></span><span class="m-name"><span data-en="Guide.pdf">手册.pdf</span></span></button>
+                    <button type="button" class="m-file"><span class="m-thumb"><img src="assets/icon.png" width="64" height="64" alt=""></span><span class="m-name">icon.png</span></button>
+                    <button type="button" class="m-file"><span class="m-thumb"><span class="m-doc t-gray m-zip"><b>ZIP</b></span></span><span class="m-name"><span data-en="Assets.zip">资源.zip</span></span></button>
+                    <button type="button" class="m-file"><span class="m-thumb"><span class="m-doc t-yellow"><b>JS</b></span></span><span class="m-name">script.js</span></button>
+                    <button type="button" class="m-file"><span class="m-thumb"><span class="m-doc t-gray"><b>JSON</b></span></span><span class="m-name">config.json</span></button>
+                    <button type="button" class="m-file"><span class="m-thumb"><span class="m-image art dusk"></span></span><span class="m-name"><span data-en="Dusk.jpg">日落.jpg</span></span></button>
+                    <button type="button" class="m-file hidden-sample" hidden><span class="m-thumb"><span class="m-doc"><b>TXT</b></span></span><span class="m-name">.gitignore</span></button>
+                    <button type="button" class="m-file created" hidden></button>
+                  </div>
+                  <div class="finder-path"><svg><use href="assets/icons.svg#i-desktop"/></svg> Mac <svg><use href="assets/icons.svg#i-chevron-right"/></svg> <svg><use href="assets/icons.svg#i-folder-fill"/></svg> <span data-en="Projects">项目</span></div>
+                </div>
+              </div>
+              <div class="m-menu finder-actions">
+                <button type="button" data-action="folder" class="m-item on-blank"><svg><use href="assets/icons.svg#i-folder"/></svg><span data-en="New Folder">新建文件夹</span></button>
+                <button type="button" data-action="open" class="m-item on-item"><svg><use href="assets/icons.svg#i-doc-text"/></svg><span data-en="Open">打开</span></button>
+                <button type="button" data-action="info" class="m-item"><svg><use href="assets/icons.svg#i-info"/></svg><span data-en="Get Info">显示简介</span></button>
+                <span class="m-sep"></span>
+                <button type="button" data-action="new" aria-expanded="true" class="m-item t-blue on-blank"><svg><use href="assets/icons.svg#i-doc-plus"/></svg><span data-en="New File">新建文件</span><svg class="m-chev"><use href="assets/icons.svg#i-chevron-right"/></svg></button>
+                <button type="button" data-action="path" class="m-item t-indigo copy-path on-item"><svg><use href="assets/icons.svg#i-link"/></svg><span data-en="Copy Path">复制路径</span></button>
+                <button type="button" data-action="name" class="m-item t-indigo on-item"><svg><use href="assets/icons.svg#i-char-cursor"/></svg><span data-en="Copy File Name">复制文件名</span></button>
+                <button type="button" data-action="search" class="m-item t-cyan on-blank"><svg><use href="assets/icons.svg#i-search"/></svg><span data-en="Quick Search…">快速搜索…</span></button>
+                <button type="button" data-action="terminal" aria-expanded="false" class="m-item t-graphite terminal-action"><svg><use href="assets/icons.svg#i-terminal"/></svg><span data-en="Open in Terminal">打开终端</span><svg class="m-chev"><use href="assets/icons.svg#i-chevron-right"/></svg></button>
+                <button type="button" data-action="hidden" aria-pressed="false" class="m-item t-pink on-blank"><svg><use href="assets/icons.svg#i-eye"/></svg><span data-en="Toggle Hidden Files">切换隐藏文件显示</span></button>
+              </div>
+              <div class="m-menu finder-templates">
+                <button type="button" data-action="create" data-ext="txt" class="m-item t-gray"><svg><use href="assets/icons.svg#i-doc-text"/></svg><span data-en="Text File (.txt)">文本文件 (.txt)</span></button>
+                <button type="button" data-action="create" data-ext="md" class="m-item t-indigo is-active"><svg><use href="assets/icons.svg#i-hash"/></svg>Markdown (.md)</button>
+                <button type="button" data-action="create" data-ext="html" class="m-item t-orange"><svg><use href="assets/icons.svg#i-code"/></svg>HTML (.html)</button>
+                <button type="button" data-action="create" data-ext="py" class="m-item t-blue"><svg><use href="assets/icons.svg#i-p-square"/></svg>Python (.py)</button>
+                <button type="button" data-action="create" data-ext="csv" class="m-item t-green"><svg><use href="assets/icons.svg#i-table"/></svg>CSV (.csv)</button>
+                <button type="button" data-action="create" data-ext="docx" class="m-item t-blue"><svg><use href="assets/icons.svg#i-doc-rich"/></svg><span data-en="Word (.docx)">Word 文档 (.docx)</span></button>
+              </div>
+              <div class="m-menu finder-terminals" hidden>
+                <button type="button" data-action="launch" class="m-item t-graphite"><svg><use href="assets/icons.svg#i-terminal"/></svg><span data-en="Terminal">终端</span></button>
+                <button type="button" data-action="launch" class="m-item t-graphite is-active"><svg><use href="assets/icons.svg#i-terminal"/></svg>Ghostty</button>
+                <button type="button" data-action="launch" class="m-item t-graphite"><svg><use href="assets/icons.svg#i-terminal"/></svg>iTerm2</button>
+                <button type="button" data-action="launch" class="m-item t-graphite"><svg><use href="assets/icons.svg#i-terminal"/></svg>Warp</button>
+              </div>
+              <div class="trial-result" hidden>
+                <div class="trial-output" role="status"></div>
+                <button type="button" data-action="reset" data-en="Try again">继续试用</button>
+              </div>
+              <svg class="m-cursor"><use href="assets/icons.svg#i-cursor"/></svg>
+            </div>
+          </div>
+          <figcaption class="scene-picker" role="group" aria-label="切换右键菜单示例" data-en-label="Switch Finder menu examples">
+            <label><input type="radio" name="scene" value="blank" checked><svg><use href="assets/icons.svg#i-doc-plus"/></svg><span data-en="New file">新建文件</span></label>
+            <label><input type="radio" name="scene" value="file"><svg><use href="assets/icons.svg#i-link"/></svg><span data-en="Copy path">复制路径</span></label>
+            <label><input type="radio" name="scene" value="folder"><svg><use href="assets/icons.svg#i-terminal"/></svg><span data-en="Terminal">打开终端</span></label>
+          </figcaption>
+          <p class="trial-hint" data-en="Click a menu item or right-click a file to try it. This demo only uses sample files.">点选菜单，或在窗口里右键试试。演示只使用示例文件。</p>
         </figure>
       </div>
     </section>
 
-    <section class="section" id="features">
+    <section class="section" id="play" data-page="home" aria-label="互动示例" data-en-label="Interactive examples">
       <div class="container">
-        <div class="section-head split">
-          <div>
-            <p class="eyebrow" data-en="01 / Features">01 / 功能</p>
-            <h2 class="section-title" data-en="Fewer detours.<br>More flow.">少几次切换，<br>多一点专注。</h2>
-          </div>
-          <p class="section-lede" data-en="Open any card to see it in Finder.">点开任意一张卡片，看看它在访达里的样子。</p>
+        <div class="examples-head">
+          <h2 class="section-title" data-en="Try FinderRight in your browser">在这里试试 FinderRight</h2>
+          <p data-en="These interactive windows use sample data. Your files and clipboard stay untouched.">下面的窗口可以直接操作。示例数据仅用于演示，不会读写你的文件或剪贴板。</p>
         </div>
-        <div class="feature-grid" data-showcase>
-          <article class="feature">
-            <div class="feature-top"><span class="feature-index">01</span><span class="feature-icon"><svg aria-hidden="true"><use href="assets/icons.svg#i-doc-plus"/></svg></span></div>
-            <h3><button class="feature-toggle" type="button" aria-expanded="false" aria-controls="panel-new-file" data-en="New file">新建文件</button></h3>
-            <p data-en="Create text, Markdown, code or blank Office documents right in the current folder, or save clipboard text and images as files.">在当前文件夹直接新建文本、Markdown、代码或空白 Office 文档，也可将剪贴板文字或图片存为文件。</p>
-            <ul class="tags"><li>.md</li><li>.py</li><li>.json</li><li>.docx</li></ul>
+        <div class="examples">
+          <article class="example usage">
+            <div class="scene">
+              <div class="app-window">
+                <div class="win-title"><span class="m-traffic" aria-hidden="true"><i></i><i></i><i></i></span><span data-en="Disk Usage">磁盘空间占用</span></div>
+                <div class="disk-top">
+                  <button class="up" aria-label="返回上一级" data-en-label="Go up" hidden><svg aria-hidden="true"><use href="assets/icons.svg#i-chevron-left"/></svg></button>
+                  <span class="drive"><svg aria-hidden="true"><use href="assets/icons.svg#i-folder-fill"/></svg></span>
+                  <div class="disk-path"><strong>Projects</strong><code>/Volumes/Workspace/Projects</code></div>
+                  <div class="disk-size"><span data-en="Folder total">文件夹合计</span><b id="amount"></b></div>
+                  <button class="rescan" aria-label="重新统计" data-en-label="Rescan">↻</button>
+                </div>
+                <div class="volume"><span data-en="Workspace · 1.73 GB free of 2.15 GB">Workspace · 剩余 1.73 GB / 2.15 GB</span><span data-en="Just updated">刚刚更新</span></div>
+                <div class="disk-row table-head"><span data-en="Name">名称</span><span data-en="Share">占比</span><span data-en="Size">大小</span></div>
+                <div class="disk-rows"></div>
+                <div class="win-foot" aria-live="polite"></div>
+              </div>
+            </div>
+            <div class="caption">
+              <h3><span>01</span> <span data-en="Folder disk usage">查看文件夹占用</span></h3>
+              <p data-en="Open a folder such as videos to find large files. Use the back arrow to go up.">点开 videos 等文件夹，查找占空间的文件。点左上角返回上一级。</p>
+            </div>
           </article>
-          <article class="feature">
-            <div class="feature-top"><span class="feature-index">02</span><span class="feature-icon"><svg aria-hidden="true"><use href="assets/icons.svg#i-scissors"/></svg></span></div>
-            <h3><button class="feature-toggle" type="button" aria-expanded="false" aria-controls="panel-cut" data-en="Cut &amp; paste">剪切与粘贴</button></h3>
-            <p data-en="The cut Finder never had — files move only when you paste, so changing your mind loses nothing.">补上访达缺少的剪切，粘贴时才真正移动，中途改主意也不会丢文件。</p>
-            <ul class="tags"><li data-en="Badge">角标</li><li>⌘X</li><li>⌘V</li></ul>
+          <article class="example lookup">
+            <div class="scene">
+              <div class="app-window">
+                <div class="search-caption"><i></i><svg aria-hidden="true"><use href="assets/icons.svg#i-search"/></svg><span data-en="Quick Search">快速搜索</span><b></b><small><svg aria-hidden="true"><use href="assets/icons.svg#i-folder-fill"/></svg> FinderRight</small></div>
+                <label class="lookup-field"><svg aria-hidden="true"><use href="assets/icons.svg#i-search"/></svg><input type="search" aria-label="搜索示例文件" data-en-label="Search sample files" placeholder="搜索示例文件" autocomplete="off" spellcheck="false"></label>
+                <div class="hits"></div>
+                <div class="win-foot"><span data-en="↑ ↓ Select · Space to preview">↑ ↓ 选择 · 空格预览</span><button class="peek" data-en="Quick Look">快速查看</button></div>
+                <div class="peek-panel" hidden><button aria-label="关闭预览" data-en-label="Close preview">×</button><strong></strong><pre></pre></div>
+              </div>
+            </div>
+            <div class="caption">
+              <h3><span>02</span> <span data-en="Quick Search">快速搜索</span></h3>
+              <p data-en="Type pr, md or sj, select a result and press Space to preview.">输入 pr、md 或拼音首字母 sj，点选结果，按空格预览。</p>
+            </div>
           </article>
-          <article class="feature">
-            <div class="feature-top"><span class="feature-index">03</span><span class="feature-icon"><svg aria-hidden="true"><use href="assets/icons.svg#i-terminal"/></svg></span></div>
-            <h3><button class="feature-toggle" type="button" aria-expanded="false" aria-controls="panel-terminal" data-en="Terminal &amp; editor">终端与编辑器</button></h3>
-            <p data-en="Open a terminal or editor right in the current folder — no more cd.">在当前文件夹打开终端或编辑器，不用再手动 cd。</p>
-            <ul class="tags"><li>cmux</li><li>iTerm2</li><li>VS Code</li><li>Cursor</li></ul>
+          <article class="example transfer compact">
+            <div class="scene">
+              <div class="app-window">
+                <div class="win-title"><span class="m-traffic" aria-hidden="true"><i></i><i></i><i></i></span><span data-en="Downloads">下载</span></div>
+                <div class="cut-view">
+                  <span class="cut-file"><span class="m-thumb"><span class="m-doc"><b>MD</b></span><span class="m-badge"><svg aria-hidden="true"><use href="assets/icons.svg#i-scissors"/></svg></span></span><span>Notes.md</span></span>
+                  <span class="destination"><svg class="m-folder" aria-hidden="true"><use href="assets/icons.svg#i-folder-fill"/></svg>Archive</span>
+                </div>
+                <div class="move-keys">
+                  <button data-key="x"><span data-en="Cut">剪切</span> ⌘X</button>
+                  <button data-key="v" disabled><span data-en="Paste">粘贴</span> ⌘V</button>
+                  <button data-key="z" disabled><span data-en="Undo">撤销</span> ⌘Z</button>
+                </div>
+              </div>
+            </div>
+            <div class="caption">
+              <h3><span>03</span> <span data-en="Cut and paste">剪切与粘贴</span></h3>
+              <p data-en="Cut the file, paste it into Archive, then undo the move.">点 ⌘X 看剪刀角标，再粘贴到 Archive。⌘Z 可撤销。</p>
+            </div>
           </article>
-          <article class="feature">
-            <div class="feature-top"><span class="feature-index">04</span><span class="feature-icon"><svg aria-hidden="true"><use href="assets/icons.svg#i-link"/></svg></span></div>
-            <h3><button class="feature-toggle" type="button" aria-expanded="false" aria-controls="panel-path" data-en="Copy path">复制路径</button></h3>
-            <p data-en="Copy a path, file name, text content, or optional adaptive file link (⌃H) that stays valid after moving or renaming, plus optional developer tools.">按你需要的格式复制路径、文件名、文本全文，还可选开启移动改名后仍有效的适应性链接（⌃H）及哈希、文件对比与 Git 等开发者工具。</p>
-            <ul class="tags"><li>~</li><li>URL</li><li>shell</li></ul>
+          <article class="example archive compact">
+            <div class="scene">
+              <div class="app-window">
+                <div class="win-title"><span class="m-traffic" aria-hidden="true"><i></i><i></i><i></i></span><span data-en="Project.zip">Project.zip</span></div>
+                <div class="list-line table-head"><span data-en="Name">名称</span><span data-en="Size">大小</span></div>
+                <div class="tree">
+                  <details open>
+                    <summary><svg aria-hidden="true"><use href="assets/icons.svg#i-disclosure"/></svg><svg aria-hidden="true"><use href="assets/icons.svg#i-folder-fill"/></svg>docs</summary>
+                    <div class="list-line"><span><svg aria-hidden="true"><use href="assets/icons.svg#i-hash"/></svg>Guide.md</span><small>8 KB</small></div>
+                    <div class="list-line"><span><svg aria-hidden="true"><use href="assets/icons.svg#i-doc-text"/></svg>Notes.txt</span><small>2 KB</small></div>
+                  </details>
+                  <details>
+                    <summary><svg aria-hidden="true"><use href="assets/icons.svg#i-disclosure"/></svg><svg aria-hidden="true"><use href="assets/icons.svg#i-folder-fill"/></svg>src</summary>
+                    <div class="list-line"><span><svg aria-hidden="true"><use href="assets/icons.svg#i-code"/></svg>app.swift</span><small>6 KB</small></div>
+                  </details>
+                  <div class="list-line"><span><svg aria-hidden="true"><use href="assets/icons.svg#i-hash"/></svg>README.md</span><small>4 KB</small></div>
+                </div>
+                <div class="win-foot"><span data-en="4 files · 20 KB uncompressed">4 个文件 · 解压后 20 KB</span></div>
+              </div>
+            </div>
+            <div class="caption">
+              <h3><span>04</span> <span data-en="Look inside ZIPs">压缩包快速查看</span></h3>
+              <p data-en="Expand folders to browse an archive without extracting it.">点开目录查看压缩包里的文件，无需先解压。</p>
+            </div>
           </article>
-          <article class="feature">
-            <div class="feature-top"><span class="feature-index">05</span><span class="feature-icon"><svg aria-hidden="true"><use href="assets/icons.svg#i-move"/></svg></span></div>
-            <h3><button class="feature-toggle" type="button" aria-expanded="false" aria-controls="panel-move" data-en="Move · Copy · Compress">移动 · 复制 · 压缩</button></h3>
-            <p data-en="Move or copy to a favorite folder in one click, batch rename with character-level diff preview, convert or scale images, or make and extract ZIPs in place. Preview prints, choose from your printer’s paper sizes, media types and quality settings, set dimensions in millimeters, and fit content to the printable area.">一键移动或复制到常用目录，支持带字符级差异预览的批量重命名、转换与缩放图片，也能压缩为 ZIP、解压到当前文件夹。右键打印可实时预览、按毫米设置尺寸，并按可打印区域排版。纸张大小、类型和质量选项随打印机变化。</p>
-            <ul class="tags"><li data-en="Favorites">常用目录</li><li>ZIP</li><li data-en="Image tools">图片</li></ul>
+          <article class="example visibility compact">
+            <div class="scene">
+              <div class="app-window">
+                <div class="win-title"><span class="m-traffic" aria-hidden="true"><i></i><i></i><i></i></span><span data-en="Website">Website</span></div>
+                <div class="list-line table-head"><span data-en="Name">名称</span><span data-en="Kind">种类</span></div>
+                <div class="file-list">
+                  <div class="list-line dotfile"><span><svg aria-hidden="true"><use href="assets/icons.svg#i-folder-fill"/></svg>.git</span><span data-en="Folder">文件夹</span></div>
+                  <div class="list-line dotfile"><span><svg aria-hidden="true"><use href="assets/icons.svg#i-doc-text"/></svg>.gitignore</span><span data-en="Document">文稿</span></div>
+                  <div class="list-line"><span><svg aria-hidden="true"><use href="assets/icons.svg#i-folder-fill"/></svg>assets</span><span data-en="Folder">文件夹</span></div>
+                  <div class="list-line"><span><svg aria-hidden="true"><use href="assets/icons.svg#i-code"/></svg>index.html</span>HTML</div>
+                  <div class="list-line"><span><svg aria-hidden="true"><use href="assets/icons.svg#i-doc-text"/></svg>style.css</span>CSS</div>
+                </div>
+                <div class="win-foot"><button aria-pressed="false"><span data-en="Toggle hidden files">切换隐藏文件显示</span> ⇧⌘.</button></div>
+              </div>
+            </div>
+            <div class="caption">
+              <h3><span>05</span> <span data-en="Show hidden files">显示隐藏文件</span></h3>
+              <p data-en="Toggle hidden files to reveal dotfiles in a project folder.">切换显示状态，看看项目目录里的隐藏文件。</p>
+            </div>
           </article>
-          <article class="feature">
-            <div class="feature-top"><span class="feature-index">06</span><span class="feature-icon"><svg aria-hidden="true"><use href="assets/icons.svg#i-eye"/></svg></span></div>
-            <h3><button class="feature-toggle" type="button" aria-expanded="false" aria-controls="panel-hidden" data-en="Hidden files">隐藏文件</button></h3>
-            <p data-en="Show or hide hidden files any time. Finder isn’t restarted, so windows and copies carry on.">随时显示或隐藏隐藏文件，访达不重启，窗口和拷贝都不受影响。</p>
-            <ul class="tags"><li data-en="No restart">免重启</li><li>⇧⌘.</li></ul>
+          <article class="example rename">
+            <div class="scene">
+              <div class="app-window">
+                <div class="win-title"><span class="m-traffic" aria-hidden="true"><i></i><i></i><i></i></span><span data-en="Batch Rename">批量重命名</span></div>
+                <div class="rule-picker">
+                  <button data-rule="replace" aria-pressed="false" data-en="Find and replace">查找替换</button>
+                  <button data-rule="affix" aria-pressed="true" data-en="Affixes">前后缀</button>
+                  <button data-rule="sequence" aria-pressed="false" data-en="Sequence">序号</button>
+                </div>
+                <div class="rule-fields">
+                  <label><span></span><input maxlength="14" autocomplete="off" spellcheck="false"></label>
+                  <label><span></span><input maxlength="14" autocomplete="off" spellcheck="false"></label>
+                </div>
+                <div class="names"></div>
+                <div class="win-foot"><span aria-live="polite"></span><button class="reset-names" data-en="Reset">重置</button><button class="apply" data-en="Rename">重命名</button></div>
+              </div>
+            </div>
+            <div class="caption">
+              <h3><span>06</span> <span data-en="Batch rename">批量重命名</span></h3>
+              <p data-en="Edit the prefix or suffix, or try find and replace. Check changes before applying.">改前缀或后缀，核对高亮的改动。也可以试试查找替换。</p>
+            </div>
           </article>
-          <article class="feature">
-            <div class="feature-top"><span class="feature-index">07</span><span class="feature-icon"><svg aria-hidden="true"><use href="assets/icons.svg#i-preview"/></svg></span></div>
-            <h3><button class="feature-toggle" type="button" aria-expanded="false" aria-controls="panel-quicklook" data-en="Quick Look">快速查看</button></h3>
-            <p data-en="Press Space to browse folders and ZIP, TAR, 7z or RAR archives, and preview configuration files, CSV / TSV, plist, SQLite or Notebooks.">按空格浏览文件夹与 ZIP、TAR、7z、RAR 压缩包，也能查看配置文件、CSV / TSV、plist、SQLite 和 Notebook。</p>
-            <ul class="tags"><li data-en="Space">空格</li><li>7z / RAR</li><li>SQLite</li></ul>
+          <article class="example clips">
+            <div class="scene">
+              <div class="app-window">
+                <div class="win-title"><span class="m-traffic" aria-hidden="true"><i></i><i></i><i></i></span><span data-en="Clipboard">剪贴板</span><small><span data-en="4 items">4 条</span></small></div>
+                <div class="clip-split">
+                  <div class="clip-list">
+                    <button aria-pressed="true"><img src="assets/disk-usage.jpg" loading="lazy" alt=""><span data-en="Image">图片</span> (1024×826)</button>
+                    <button aria-pressed="false"><svg aria-hidden="true"><use href="assets/icons.svg#i-doc-text"/></svg><span>/Volumes/Workspace/Projects</span></button>
+                    <button aria-pressed="false"><img src="assets/icon.png" loading="lazy" alt="">icon.png</button>
+                    <button aria-pressed="false"><svg aria-hidden="true"><use href="assets/icons.svg#i-doc-text"/></svg><span>brew install --cask funny-dog/tap/finderright</span></button>
+                  </div>
+                  <div class="clip-detail">
+                    <div class="clip-content"><img src="assets/disk-usage.jpg" loading="lazy" alt="Projects" width="1024" height="826"></div>
+                    <strong data-en="Info">信息</strong>
+                    <div class="clip-info"><span data-en="Type">类型</span><b></b></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="caption">
+              <h3><span>07</span> <span data-en="Clipboard history">剪贴板历史</span></h3>
+              <p data-en="Select an entry to preview an image, a file path or plain text.">选一条历史记录，预览图片、文件路径或文字。</p>
+            </div>
           </article>
-          <article class="feature">
-            <div class="feature-top"><span class="feature-index">08</span><span class="feature-icon"><svg aria-hidden="true"><use href="assets/icons.svg#i-undo"/></svg></span></div>
-            <h3><button class="feature-toggle" type="button" aria-expanded="false" aria-controls="panel-undo" data-en="Undo &amp; history">撤销与历史</button></h3>
-            <p data-en="Undo the last move, copy, paste or new file. Deletions always go to the Trash.">撤销上一次移动、复制、粘贴或新建；删除一律进废纸篓。</p>
-            <ul class="tags"><li>⌘Z</li><li data-en="On this Mac">本机记录</li></ul>
+          <article class="example compare">
+            <div class="scene">
+              <div class="app-window">
+                <div class="win-title"><span class="m-traffic" aria-hidden="true"><i></i><i></i><i></i></span><span data-en="Compare Files">文件对比</span></div>
+                <div class="compare-head"><span></span><button aria-label="交换左右文件" data-en-label="Swap files">⇄</button><span></span></div>
+                <div class="diff-status"><b></b><b></b></div>
+                <div class="diff-text"></div>
+              </div>
+            </div>
+            <div class="caption">
+              <h3><span>08</span> <span data-en="Compare files">文件对比</span></h3>
+              <p data-en="Swap the files to reverse the comparison and see which lines changed.">点中间的箭头交换左右文件，查看增删行的变化。</p>
+            </div>
           </article>
-          <article class="feature">
-            <div class="feature-top"><span class="feature-index">09</span><span class="feature-icon"><svg aria-hidden="true"><use href="assets/icons.svg#i-keyboard"/></svg></span></div>
-            <h3><button class="feature-toggle" type="button" aria-expanded="false" aria-controls="panel-shortcuts" data-en="Shortcuts">快捷键</button></h3>
-            <p data-en="Bind shortcuts to common actions and press them on selected files — no menu needed.">常用操作绑定快捷键，选中文件直接按，不用展开菜单。</p>
-            <ul class="tags"><li>⌘X</li><li>⌘V</li><li>⇧⌘.</li></ul>
+          <article class="example printing">
+            <div class="scene">
+              <div class="app-window">
+                <div class="win-title"><span class="m-traffic" aria-hidden="true"><i></i><i></i><i></i></span><span data-en="Print Options">打印选项</span></div>
+                <div class="print-layout">
+                  <div class="paper-bed">
+                    <div class="paper"><img src="assets/icon.png" alt="FinderRight"></div>
+                    <small>A4</small>
+                  </div>
+                  <div class="print-controls">
+                    <label><span data-en="Orientation">方向</span><select><option value="portrait" data-en="Portrait">纵向</option><option value="landscape" data-en="Landscape">横向</option></select></label>
+                    <label><span data-en="Scale">缩放</span><output>60%</output><input type="range" min="20" max="100" step="5" value="60"></label>
+                    <div><span data-en="Position">页面位置</span><div class="alignment"></div></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="caption">
+              <h3><span>09</span> <span data-en="Print preview">打印预览</span></h3>
+              <p data-en="Change orientation, adjust the scale or use the grid to position the image.">切换纸张方向、调整缩放，或用九宫格移动图片。</p>
+            </div>
           </article>
-          <div class="feature-panel" id="panel-new-file" role="region" aria-label="新建文件：示意图与用法" data-en-label="New file: illustration and how to use it" hidden>
-            <div class="panel-mock"><div class="mock mock-templates" role="img" aria-label="示意图：FinderRight 设置的文件模板页，可开关每种文件类型、拖动排序，并添加自定义模板" data-en-label="Illustration: the File Templates page in FinderRight settings, where each file type can be switched on or off, dragged to reorder, and custom templates added">
+          <article class="example configure">
+            <div class="scene">
+              <div class="app-window">
+                <div class="win-title"><span class="m-traffic" aria-hidden="true"><i></i><i></i><i></i></span><span data-en="Context Menu">右键菜单</span></div>
+                <div class="pref-split">
+                  <div class="checks">
+                    <strong data-en="All features">全部功能</strong>
+                    <label data-for="blank"><svg aria-hidden="true"><use href="assets/icons.svg#i-doc-plus"/></svg><span data-en="New File">新建文件</span><input type="checkbox" checked></label>
+                <label data-for="file"><svg aria-hidden="true"><use href="assets/icons.svg#i-link"/></svg><span data-en="Copy Path">复制路径</span><input type="checkbox" checked></label>
+                <label data-for="file"><svg aria-hidden="true"><use href="assets/icons.svg#i-char-cursor"/></svg><span data-en="Copy File Name">复制文件名</span><input type="checkbox" checked></label>
+                <label data-for="blank"><svg aria-hidden="true"><use href="assets/icons.svg#i-search"/></svg><span data-en="Quick Search…">快速搜索…</span><input type="checkbox" checked></label>
+                <label data-for="both"><svg aria-hidden="true"><use href="assets/icons.svg#i-terminal"/></svg><span data-en="Open in Terminal">打开终端</span><input type="checkbox" checked></label>
+                <label data-for="file"><svg aria-hidden="true"><use href="assets/icons.svg#i-braces"/></svg><span data-en="Open in Editor">打开编辑器</span><input type="checkbox" checked></label>
+                <label data-for="blank"><svg aria-hidden="true"><use href="assets/icons.svg#i-eye"/></svg><span data-en="Toggle Hidden Files">切换隐藏文件显示</span><input type="checkbox" checked></label>
+                  </div>
+                  <div class="pref-preview">
+                    <strong data-en="Scene preview">场景预览</strong>
+                    <div class="rule-picker">
+                      <button data-scene="blank" aria-pressed="true" data-en="Empty space">空白处</button>
+                      <button data-scene="file" aria-pressed="false" data-en="Selected file">选中文件</button>
+                    </div>
+                    <div class="preview-items" aria-live="polite"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="caption">
+              <h3><span>10</span> <span data-en="Customize the context menu">自定义右键菜单</span></h3>
+              <p data-en="Toggle actions, then switch between empty space and a selected file to see the resulting menu.">开关左侧的菜单项，再切换空白处和选中文件两种场景，看哪些命令会出现。</p>
+            </div>
+          </article>
+        </div>
+        <div class="example-foot"><a class="text-link" href="#manual" data-en="Read the manual →">查看操作手册 →</a></div>
+      </div>
+    </section>
+
+    <section id="manual" data-page="manual" class="subpage">
+      <div class="container manual-layout">
+        <aside class="contents">
+          <h1 data-en="Manual">操作手册</h1>
+          <label class="book-search"><svg aria-hidden="true"><use href="assets/icons.svg#i-search"/></svg><input type="search" aria-label="搜索手册" data-en-label="Search manual" placeholder="搜索手册" autocomplete="off"></label>
+          <nav aria-label="章节" data-en-label="Chapters">
+            <a href="#install" data-en="Download and install">下载与安装</a>
+            <a href="#panel-new-file" data-en="New file">新建文件</a>
+            <a href="#panel-cut" data-en="Cut &amp; paste">剪切与粘贴</a>
+            <a href="#panel-terminal" data-en="Terminal &amp; editor">终端与编辑器</a>
+            <a href="#panel-path" data-en="Copy path">复制路径</a>
+            <a href="#panel-move" data-en="Move · Copy · Compress">移动 · 复制 · 压缩</a>
+            <a href="#panel-hidden" data-en="Hidden files">隐藏文件</a>
+            <a href="#panel-quicklook" data-en="Quick Look">快速查看</a>
+            <a href="#panel-undo" data-en="Undo &amp; history">撤销与历史</a>
+            <a href="#panel-shortcuts" data-en="Shortcuts">快捷键</a>
+            <a href="#panel-search" data-en="Quick Search">快速搜索</a>
+            <a href="#panel-usage" data-en="Disk usage">磁盘占用</a>
+            <a href="#panel-rename" data-en="Batch rename">批量重命名</a>
+            <a href="#panel-extras" data-en="More settings">更多设置</a>
+            <a href="#faq" data-en="FAQ">常见问题</a>
+          </nav>
+          <p class="no-match" hidden data-en="No matching chapters">未找到相关章节</p>
+        </aside>
+        <div class="chapters">
+            <article id="panel-new-file" class="chapter">
+              <h2 class="section-title" data-en="New file">新建文件</h2>
+              <p data-en="Create text, Markdown, code or blank Office documents right in the current folder, or save clipboard text and images as files.">在当前文件夹直接新建文本、Markdown、代码或空白 Office 文档，也可将剪贴板文字或图片存为文件。</p>
+              <div class="panel-mock"><div class="mock mock-templates" role="img" aria-label="示意图：FinderRight 设置的文件模板页，可开关每种文件类型、拖动排序，并添加自定义模板" data-en-label="Illustration: the File Templates page in FinderRight settings, where each file type can be switched on or off, dragged to reorder, and custom templates added">
   <div class="mock-canvas" style="--ar: 36 / 27">
     <div class="m-window m-settings" style="left: 0.4em; top: 0; width: 35.2em; height: 25.8em">
       <span class="m-traffic"><i></i><i></i><i></i></span>
@@ -219,14 +446,12 @@
     </div>
   </div>
 </div></div>
-            <div class="panel-side">
-              <p class="eyebrow"><span>01</span> <span data-en="New file">新建文件</span></p>
               <ol class="panel-steps"><li><span class="step-n">1</span><span data-en="Right-click empty space in Finder and choose New File. To create files alongside selected items, enable “Show Some Background Actions When Items Are Selected” in Settings → Context Menu (off by default).">在访达空白处右键「新建文件」。也可在「设置 → 右键菜单」开启「选中项目时也显示部分空白处菜单」（默认关闭），在选中项同级新建文件。</span></li><li><span class="step-n">2</span><span data-en="With a single template enabled, the file is created directly — no submenu.">只启用一种模板时直接创建，不再展开子菜单。</span></li><li><span class="step-n">3</span><span data-en="In File Templates, switch types on or off, drag to reorder, or add custom templates.">在「文件模板」里开关类型、拖动排序，或添加自定义模板。</span></li></ol>
-            </div>
-            <button class="panel-close icon-btn" type="button" aria-label="收起示意图" data-en-label="Close illustration"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
-          </div>
-          <div class="feature-panel" id="panel-cut" role="region" aria-label="剪切与粘贴：示意图与用法" data-en-label="Cut & paste: illustration and how to use it" hidden>
-            <div class="panel-mock"><div class="mock mock-cut" role="img" aria-label="示意图：下载文件夹中剪切的 Notes.md 和 Hello.py 带剪刀角标；在 Project 窗口右键，选择「粘贴 (已剪切 2 项)」" data-en-label="Illustration: Notes.md and Hello.py in Downloads carry a scissors badge after cutting; right-clicking the Project window offers “Paste (2 Item(s) Cut)”">
+            </article>
+            <article id="panel-cut" class="chapter">
+              <h2 class="section-title" data-en="Cut &amp; paste">剪切与粘贴</h2>
+              <p data-en="The cut Finder never had — files move only when you paste, so changing your mind loses nothing.">补上访达缺少的剪切，粘贴时才真正移动，中途改主意也不会丢文件。</p>
+              <div class="panel-mock"><div class="mock mock-cut" role="img" aria-label="示意图：下载文件夹中剪切的 Notes.md 和 Hello.py 带剪刀角标；在 Project 窗口右键，选择「粘贴 (已剪切 2 项)」" data-en-label="Illustration: Notes.md and Hello.py in Downloads carry a scissors badge after cutting; right-clicking the Project window offers “Paste (2 Item(s) Cut)”">
   <div class="mock-canvas" style="--ar: 36 / 19.5">
     <div class="m-window is-compact is-back" style="left: 0; top: 0; width: 21em; height: 12.6em">
       <span class="m-traffic"><i></i><i></i><i></i></span>
@@ -262,14 +487,12 @@
     <svg class="m-cursor" style="left: 31.2em; top: 16.2em"><use href="assets/icons.svg#i-cursor"/></svg>
   </div>
 </div></div>
-            <div class="panel-side">
-              <p class="eyebrow"><span>02</span> <span data-en="Cut &amp; paste">剪切与粘贴</span></p>
               <ol class="panel-steps"><li><span class="step-n">1</span><span data-en="Select files, then choose Cut or press ⌘X.">选中文件，右键「剪切」或按 ⌘X。</span></li><li><span class="step-n">2</span><span data-en="A scissors badge marks what’s waiting to move.">文件带上剪刀角标，待移动的一眼可见。</span></li><li><span class="step-n">3</span><span data-en="In the destination, choose Paste or press ⌘V. Files move only then.">在目标窗口右键「粘贴」或按 ⌘V，这时才真正移动。</span></li></ol>
-            </div>
-            <button class="panel-close icon-btn" type="button" aria-label="收起示意图" data-en-label="Close illustration"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
-          </div>
-          <div class="feature-panel" id="panel-terminal" role="region" aria-label="终端与编辑器：示意图与用法" data-en-label="Terminal & editor: illustration and how to use it" hidden>
-            <div class="panel-mock"><div class="mock mock-terminal" role="img" aria-label="示意图：在 Project 文件夹上右键，打开终端子菜单列出终端、Ghostty、iTerm2 和 Warp" data-en-label="Illustration: right-clicking the Project folder opens the Open in Terminal submenu listing Terminal, Ghostty, iTerm2 and Warp">
+            </article>
+            <article id="panel-terminal" class="chapter">
+              <h2 class="section-title" data-en="Terminal &amp; editor">终端与编辑器</h2>
+              <p data-en="Open a terminal or editor right in the current folder — no more cd.">在当前文件夹打开终端或编辑器，不用再手动 cd。</p>
+              <div class="panel-mock"><div class="mock mock-terminal" role="img" aria-label="示意图：在 Project 文件夹上右键，打开终端子菜单列出终端、Ghostty、iTerm2 和 Warp" data-en-label="Illustration: right-clicking the Project folder opens the Open in Terminal submenu listing Terminal, Ghostty, iTerm2 and Warp">
   <div class="mock-canvas" style="--ar: 36 / 25">
     <div class="m-window" style="left: 0; top: 0; width: 31.5em; height: 18em">
       <span class="m-traffic"><i></i><i></i><i></i></span>
@@ -311,14 +534,12 @@
     <svg class="m-cursor" style="left: 27.6em; top: 16.4em"><use href="assets/icons.svg#i-cursor"/></svg>
   </div>
 </div></div>
-            <div class="panel-side">
-              <p class="eyebrow"><span>03</span> <span data-en="Terminal &amp; editor">终端与编辑器</span></p>
               <ol class="panel-steps"><li><span class="step-n">1</span><span data-en="Right-click a folder or empty space, then choose Open in Terminal or Open in Editor.">在文件夹或窗口空白处右键，选择「打开终端」或「打开编辑器」。</span></li><li><span class="step-n">2</span><span data-en="With a single option, it opens directly — no submenu.">只有一个选项时直接打开，不再展开子菜单。</span></li><li><span class="step-n">3</span><span data-en="In Terminal and Editor settings, choose which apps appear, add custom apps, and drag to reorder.">在终端和编辑器设置中选择显示哪些应用、手动添加应用，或拖动调整顺序。</span></li></ol>
-            </div>
-            <button class="panel-close icon-btn" type="button" aria-label="收起示意图" data-en-label="Close illustration"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
-          </div>
-          <div class="feature-panel" id="panel-path" role="region" aria-label="复制路径：示意图与用法" data-en-label="Copy path: illustration and how to use it" hidden>
-            <div class="panel-mock"><div class="mock mock-path" role="img" aria-label="示意图：在季度报告.pdf 上右键选择复制路径，屏幕上出现「已复制到剪贴板」提示" data-en-label="Illustration: choosing Copy Path on report.pdf shows a “Copied to clipboard” notice">
+            </article>
+            <article id="panel-path" class="chapter">
+              <h2 class="section-title" data-en="Copy path">复制路径</h2>
+              <p data-en="Copy a path, file name, text content, or optional adaptive file link (⌃H) that stays valid after moving or renaming, plus optional developer tools.">按你需要的格式复制路径、文件名、文本全文，还可选开启移动改名后仍有效的适应性链接（⌃H）及哈希、文件对比与 Git 等开发者工具。</p>
+              <div class="panel-mock"><div class="mock mock-path" role="img" aria-label="示意图：在季度报告.pdf 上右键选择复制路径，屏幕上出现「已复制到剪贴板」提示" data-en-label="Illustration: choosing Copy Path on report.pdf shows a “Copied to clipboard” notice">
   <div class="mock-canvas" style="--ar: 36 / 24">
     <div class="m-window" style="left: 0; top: 0; width: 33em; height: 19.5em">
       <span class="m-traffic"><i></i><i></i><i></i></span>
@@ -356,14 +577,12 @@
     <span class="m-toast" style="left: 9.5em; top: 20.4em"><svg><use href="assets/icons.svg#i-check"/></svg><span data-en="Copied to clipboard">已复制到剪贴板</span></span>
   </div>
 </div></div>
-            <div class="panel-side">
-              <p class="eyebrow"><span>04</span> <span data-en="Copy path">复制路径</span></p>
-              <ol class="panel-steps"><li><span class="step-n">1</span><span data-en="Right-click a file and choose Copy Path, Copy File Name, or (when enabled) Copy Adaptive Link (⌃H) to paste clickable UTF-8 links into Obsidian or Apple Notes that keep working after moving or renaming.">选中文件右键「复制路径」「复制文件名」，或按需开启「复制适应性链接」（默认 ⌃H），粘贴到 Obsidian、Apple 备忘录后移动或改名仍可点击打开。</span></li><li><span class="step-n">2</span><span data-en="In Settings → Context Menu → Copy Information, click an item to choose the path format (absolute, ~, shell-escaped, or URL) and whether file names include extensions. Copy File Content works with one text file at a time (default limit 1 MB) and is hidden for binary formats such as PNG.">在「设置 → 右键菜单 → 复制信息」中点击相应菜单项，选择路径格式（绝对路径、~ 路径、终端转义或文件 URL）及文件名是否带扩展名。「复制文件内容」仅支持单个文本文件，大小上限默认为 1 MB。选中 PNG 等二进制文件时会隐藏此项。</span></li><li><span class="step-n">3</span><span data-en="Use Quick Search… with tiered ranking (pinned > apps > visible files > hidden contents), a boost for recently and frequently opened or revealed items within each unpinned tier, Chinese pinyin and initials matching, localized app names and acronyms with Return-to-launch, and ⌘D or right-click pinning. Press Space to preview, drag files straight out, type > for Finder actions, or press ⌘K on any result. Even with filename indexing off, Quick Search finds apps in standard Applications folders and updates the list after you install or remove apps. Quick Search shows pinned items first, then up to two recent items. Frequency and recency fill any remaining slots up to eight, followed by favorite folders. Right-click to pin or remove them from Recents.">用「快速搜索…」分层查找文件与应用（置顶 &gt; 应用 &gt; 可见文件 &gt; 隐藏内容），除置顶外，同层优先显示近期常打开或定位的项目。支持中文拼音与首字母检索、应用中文名/缩写直搜并回车启动、⌘D 或右键置顶及路径定位；选中后按空格预览、或直接拖出到访达与编辑器；输入 &gt; 对当前访达目标执行动作，按 ⌘K 或右键「更多动作…」操作结果。关闭文件名索引后，仍可搜索标准应用目录中的应用。安装或移除应用后，列表也会更新。首页先列出置顶项目，再保留最近使用的两项，剩余位置按使用频率和时间补足 8 项，下方显示常用目录。右键可置顶或从最近使用中移除。</span></li></ol>
-            </div>
-            <button class="panel-close icon-btn" type="button" aria-label="收起示意图" data-en-label="Close illustration"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
-          </div>
-          <div class="feature-panel" id="panel-move" role="region" aria-label="移动 · 复制 · 压缩：示意图与用法" data-en-label="Move · Copy · Compress: illustration and how to use it" hidden>
-            <div class="panel-mock"><div class="mock mock-move" role="img" aria-label="示意图：选中两份文件右键，移动到子菜单列出常用目录文稿、项目、归档和桌面，末尾是管理常用目录" data-en-label="Illustration: with two files selected, the Move To submenu lists the favorite folders Documents, Projects, Archive and Desktop, followed by Manage Favorite Folders">
+              <ol class="panel-steps"><li><span class="step-n">1</span><span data-en="Right-click a file and choose Copy Path, Copy File Name, or (when enabled) Copy Adaptive Link (⌃H) to paste clickable UTF-8 links into Obsidian or Apple Notes that keep working after moving or renaming.">选中文件右键「复制路径」「复制文件名」，或按需开启「复制适应性链接」（默认 ⌃H），粘贴到 Obsidian、Apple 备忘录后移动或改名仍可点击打开。</span></li><li><span class="step-n">2</span><span data-en="In Settings → Context Menu → Copy Information, click an item to choose the path format (absolute, ~, shell-escaped, or URL) and whether file names include extensions. Copy File Content works with one text file at a time (default limit 1 MB) and is hidden for binary formats such as PNG.">在「设置 → 右键菜单 → 复制信息」中点击相应菜单项，选择路径格式（绝对路径、~ 路径、终端转义或文件 URL）及文件名是否带扩展名。「复制文件内容」仅支持单个文本文件，大小上限默认为 1 MB。选中 PNG 等二进制文件时会隐藏此项。</span></li></ol>
+            </article>
+            <article id="panel-move" class="chapter">
+              <h2 class="section-title" data-en="Move · Copy · Compress">移动 · 复制 · 压缩</h2>
+              <p data-en="Move or copy to a favorite folder in one click, batch rename with character-level diff preview, convert or scale images, or make and extract ZIPs in place.">一键移动或复制到常用目录，支持带字符级差异预览的批量重命名、转换与缩放图片，也能压缩为 ZIP、解压到当前文件夹。</p>
+              <div class="panel-mock"><div class="mock mock-move" role="img" aria-label="示意图：选中两份文件右键，移动到子菜单列出常用目录文稿、项目、归档和桌面，末尾是管理常用目录" data-en-label="Illustration: with two files selected, the Move To submenu lists the favorite folders Documents, Projects, Archive and Desktop, followed by Manage Favorite Folders">
   <div class="mock-canvas" style="--ar: 36 / 25">
     <div class="m-window" style="left: 0; top: 0; width: 31.5em; height: 18em">
       <span class="m-traffic"><i></i><i></i><i></i></span>
@@ -408,14 +627,12 @@
     <svg class="m-cursor" style="left: 24.5em; top: 19.5em"><use href="assets/icons.svg#i-cursor"/></svg>
   </div>
 </div></div>
-            <div class="panel-side">
-              <p class="eyebrow"><span>05</span> <span data-en="Move · Copy · Compress">移动 · 复制 · 压缩</span></p>
               <ol class="panel-steps"><li><span class="step-n">1</span><span data-en="Select files, choose Move To or Copy To, then pick a favorite folder or choose any folder directly. Longer transfers show live byte and item progress, support mid-way cancellation with automatic cleanup, and let you undo completed items.">选中文件右键「移动到」或「复制到」，选一个常用目录或直接选择其他文件夹；耗时传输会实时显示字节与项目进度，支持中途取消并清理半成品，已完成项可直接撤销。</span></li><li><span class="step-n">2</span><span data-en="Add and reorder folders in Favorite Folders with optional recent-first sorting, or enable Add to Favorite Folders in Settings → Context Menu to add or remove folders on right-click.">在「常用目录」里添加文件夹、调整顺序并支持按最近使用优先排列；也可在「设置 → 右键菜单」开启文件夹右键添加或移出常用目录。</span></li><li><span class="step-n">3</span><span data-en="Compress and extract are off by default; turn them on in Settings → Context Menu for UTF-8 ZIPs without garbled Chinese names on Windows, with progress and mid-extraction cancellation.">压缩和解压默认关闭，可在「设置 → 右键菜单」中打开，生成的 UTF-8 ZIP 在 Windows 上中文名不乱码，大包解压支持查看进度与中途取消。</span></li></ol>
-            </div>
-            <button class="panel-close icon-btn" type="button" aria-label="收起示意图" data-en-label="Close illustration"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
-          </div>
-          <div class="feature-panel" id="panel-hidden" role="region" aria-label="隐藏文件：示意图与用法" data-en-label="Hidden files: illustration and how to use it" hidden>
-            <div class="panel-mock"><div class="mock mock-hidden" role="img" aria-label="示意图：按 ⇧⌘. 后，访达窗口里的 .git、.env 等隐藏文件以半透明显示，窗口无需重新打开" data-en-label="Illustration: after pressing ⇧⌘., hidden items such as .git and .env appear semi-transparent in the Finder window, without reopening it">
+            </article>
+            <article id="panel-hidden" class="chapter">
+              <h2 class="section-title" data-en="Hidden files">隐藏文件</h2>
+              <p data-en="Show or hide hidden files any time. Finder isn’t restarted, so windows and copies carry on.">一键切换隐藏文件的显示状态。无需重启访达，也不会打断正在进行的拷贝。</p>
+              <div class="panel-mock"><div class="mock mock-hidden" role="img" aria-label="示意图：按 ⇧⌘. 后，访达窗口里的 .git、.env 等隐藏文件以半透明显示，窗口无需重新打开" data-en-label="Illustration: after pressing ⇧⌘., hidden items such as .git and .env appear semi-transparent in the Finder window, without reopening it">
   <div class="mock-canvas" style="--ar: 36 / 23">
     <div class="m-window" style="left: 0; top: 0; width: 34em; height: 21.5em">
       <span class="m-traffic"><i></i><i></i><i></i></span>
@@ -442,14 +659,12 @@
     <div class="m-keys" style="right: 0.6em; bottom: 0.2em"><kbd>⇧</kbd><kbd>⌘</kbd><kbd>.</kbd></div>
   </div>
 </div></div>
-            <div class="panel-side">
-              <p class="eyebrow"><span>06</span> <span data-en="Hidden files">隐藏文件</span></p>
               <ol class="panel-steps"><li><span class="step-n">1</span><span data-en="Choose Toggle Hidden Files, or press ⇧⌘..">右键「切换隐藏文件显示」，或按 ⇧⌘.。</span></li><li><span class="step-n">2</span><span data-en="Do it again to hide them.">再操作一次即恢复隐藏。</span></li><li><span class="step-n">3</span><span data-en="Requires Accessibility permission in System Settings.">需要在系统设置里授予「辅助功能」权限。</span></li></ol>
-            </div>
-            <button class="panel-close icon-btn" type="button" aria-label="收起示意图" data-en-label="Close illustration"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
-          </div>
-          <div class="feature-panel" id="panel-quicklook" role="region" aria-label="快速查看：示意图与用法" data-en-label="Quick Look: illustration and how to use it" hidden>
-            <div class="panel-mock"><div class="mock mock-quicklook" role="img" aria-label="示意图：选中 Project.zip 按空格，快速查看窗口按名称、修改日期、大小、种类列出压缩包内的文件，可展开子目录" data-en-label="Illustration: pressing Space on Project.zip opens Quick Look, listing the archive’s contents by name, date modified, size and kind, with expandable folders">
+            </article>
+            <article id="panel-quicklook" class="chapter">
+              <h2 class="section-title" data-en="Quick Look">快速查看</h2>
+              <p data-en="Press Space to browse folders and ZIP, TAR, 7z or RAR archives, and preview configuration files, CSV / TSV, plist, SQLite or Notebooks.">按空格浏览文件夹与 ZIP、TAR、7z、RAR 压缩包，也能查看配置文件、CSV / TSV、plist、SQLite 和 Notebook。</p>
+              <div class="panel-mock"><div class="mock mock-quicklook" role="img" aria-label="示意图：选中 Project.zip 按空格，快速查看窗口按名称、修改日期、大小、种类列出压缩包内的文件，可展开子目录" data-en-label="Illustration: pressing Space on Project.zip opens Quick Look, listing the archive’s contents by name, date modified, size and kind, with expandable folders">
   <div class="mock-canvas" style="--ar: 36 / 23">
     <div class="m-window m-ql" style="left: 0.4em; top: 0; width: 35.2em; height: 20.5em">
       <span class="m-traffic"><i></i><i></i><i></i></span>
@@ -470,14 +685,12 @@
     <div class="m-keys" style="right: 0.4em; bottom: 0"><kbd data-en="Space">空格</kbd></div>
   </div>
 </div></div>
-            <div class="panel-side">
-              <p class="eyebrow"><span>07</span> <span data-en="Quick Look">快速查看</span></p>
               <ol class="panel-steps"><li><span class="step-n">1</span><span data-en="Select a folder, archive, installer, or code, config, JSON, Markdown, CSV, SQLite or Notebook file, then press Space.">选中文件夹、压缩包、安装包或各类源码、配置、JSON、Markdown、CSV、SQLite、Notebook 文件，按空格。</span></li><li><span class="step-n">2</span><span data-en="Expand and sort listings with archive file counts and uncompressed sizes; preview documents with Markdown rendering, syntax highlighting, minified JSON formatting and table views.">目录列表支持展开、排序与压缩包总大小汇总，文档支持 Markdown 渲染、语法高亮、单行 JSON 格式化与表格浏览。</span></li><li><span class="step-n">3</span><span data-en="Document footers show line counts, word counts or table dimensions. With Accessibility permission, the Quick Look Info Bar shows file size, modification time, image dimensions or video duration beside system previews.">文档底栏按类型显示行数、字数或表格行列数。授予辅助功能权限后，系统预览旁的悬浮信息条可显示文件大小、修改时间、图片尺寸或视频时长。</span></li></ol>
-            </div>
-            <button class="panel-close icon-btn" type="button" aria-label="收起示意图" data-en-label="Close illustration"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
-          </div>
-          <div class="feature-panel" id="panel-undo" role="region" aria-label="撤销与历史：示意图与用法" data-en-label="Undo & history: illustration and how to use it" hidden>
-            <div class="panel-mock"><div class="mock mock-undo" role="img" aria-label="示意图：移动文件后右键，菜单顶部出现「撤销移动到“归档”（2 项）」，也可以按 ⌘Z" data-en-label="Illustration: after moving files, the menu starts with “Undo Move to “Archive” (2 items)”, also available with ⌘Z">
+            </article>
+            <article id="panel-undo" class="chapter">
+              <h2 class="section-title" data-en="Undo &amp; history">撤销与历史</h2>
+              <p data-en="Undo the last move, copy, paste or new file. Deletions always go to the Trash.">撤销上一次移动、复制、粘贴或新建；删除一律进废纸篓。</p>
+              <div class="panel-mock"><div class="mock mock-undo" role="img" aria-label="示意图：移动文件后右键，菜单顶部出现「撤销移动到“归档”（2 项）」，也可以按 ⌘Z" data-en-label="Illustration: after moving files, the menu starts with “Undo Move to “Archive” (2 items)”, also available with ⌘Z">
   <div class="mock-canvas" style="--ar: 36 / 25">
     <div class="m-window" style="left: 0; top: 0; width: 31.5em; height: 18em">
       <span class="m-traffic"><i></i><i></i><i></i></span>
@@ -510,14 +723,12 @@
     <div class="m-keys" style="right: 0.6em; bottom: 0.3em"><kbd>⌘</kbd><kbd>Z</kbd></div>
   </div>
 </div></div>
-            <div class="panel-side">
-              <p class="eyebrow"><span>08</span> <span data-en="Undo &amp; history">撤销与历史</span></p>
               <ol class="panel-steps"><li><span class="step-n">1</span><span data-en="After an action, Undo… appears at the top of the menu; ⌘Z works too.">操作完成后，右键菜单顶部会出现「撤销…」，也可以按 ⌘Z。</span></li><li><span class="step-n">2</span><span data-en="Review results and failure details by date in Settings → Operation History.">在设置「操作历史」里按日期查看结果与失败原因。</span></li></ol>
-            </div>
-            <button class="panel-close icon-btn" type="button" aria-label="收起示意图" data-en-label="Close illustration"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
-          </div>
-          <div class="feature-panel" id="panel-shortcuts" role="region" aria-label="快捷键：示意图与用法" data-en-label="Shortcuts: illustration and how to use it" hidden>
-            <div class="panel-mock"><div class="mock mock-shortcuts" role="img" aria-label="示意图：FinderRight 设置的快捷键页面，剪切 ⌘X、粘贴 ⌘V、切换隐藏文件 ⇧⌘.，正在为打开终端录制快捷键" data-en-label="Illustration: FinderRight shortcut settings with Cut ⌘X, Paste ⌘V and Toggle Hidden Files ⇧⌘., while recording a shortcut for Open in Terminal">
+            </article>
+            <article id="panel-shortcuts" class="chapter">
+              <h2 class="section-title" data-en="Shortcuts">快捷键</h2>
+              <p data-en="Bind shortcuts to common actions and press them on selected files — no menu needed.">常用操作绑定快捷键，选中文件直接按，不用展开菜单。</p>
+              <div class="panel-mock"><div class="mock mock-shortcuts" role="img" aria-label="示意图：FinderRight 设置的快捷键页面，剪切 ⌘X、粘贴 ⌘V、切换隐藏文件 ⇧⌘.，正在为打开终端录制快捷键" data-en-label="Illustration: FinderRight shortcut settings with Cut ⌘X, Paste ⌘V and Toggle Hidden Files ⇧⌘., while recording a shortcut for Open in Terminal">
   <div class="mock-canvas" style="--ar: 36 / 27">
     <div class="m-window m-settings" style="left: 0.4em; top: 0; width: 35.2em; height: 25.8em">
       <span class="m-traffic"><i></i><i></i><i></i></span>
@@ -550,22 +761,54 @@
     </div>
   </div>
 </div></div>
-            <div class="panel-side">
-              <p class="eyebrow"><span>09</span> <span data-en="Shortcuts">快捷键</span></p>
               <ol class="panel-steps"><li><span class="step-n">1</span><span data-en="Set a key combination in Settings → Shortcuts. To show it beside the action, enable shortcut labels in Settings → Context Menu (off by default).">在「设置 → 快捷键」中录制组合键。想在菜单项旁看到按键，可在「设置 → 右键菜单」中开启快捷键显示，默认关闭。</span></li><li><span class="step-n">2</span><span data-en="Defaults match Finder: Cut ⌘X, Paste ⌘V, Toggle Hidden Files ⇧⌘., Quick Search ⇧⌘G (replaces Go to Folder in Finder). Press the same shortcut again to close Quick Search or Clipboard, or to cancel a FinderRight snapshot.">默认与访达一致：剪切 ⌘X、粘贴 ⌘V、切换隐藏文件 ⇧⌘.；快速搜索 ⇧⌘G，替代访达「前往文件夹」。再按一次各自的快捷键可关闭快速搜索或剪贴板，或取消瞬时快照。</span></li><li><span class="step-n">3</span><span data-en="Requires Accessibility. Apart from Cut, Paste, Toggle Hidden Files and Quick Search, select files first.">需要「辅助功能」权限；除剪切、粘贴、切换隐藏文件和快速搜索外，需先选中文件。</span></li></ol>
-            </div>
-            <button class="panel-close icon-btn" type="button" aria-label="收起示意图" data-en-label="Close illustration"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
-          </div>
+            </article>
+            <article id="panel-search" class="chapter">
+              <h2 class="section-title" data-en="Quick Search">快速搜索</h2>
+              <p data-en="Press ⇧⌘G in Finder to search by name, pinyin or initials. Press again to dismiss.">在访达按 ⇧⌘G，输入名称、拼音或首字母查找文件与应用。再按一次即可关闭。</p>
+
+              <ol class="panel-steps">
+                <li><span class="step-n">1</span><span data-en="Search for an app by its localized name or initials and press Return to launch. Standard Applications folders stay up to date even when file indexing is off.">输入应用中文名或缩写，按回车启动。关闭文件名索引后，标准应用目录中的应用仍可搜索，安装或移除后列表也会更新。</span></li>
+                <li><span class="step-n">2</span><span data-en="Press Space to preview, drag a file out, or use ⌘K for more actions. Type &gt; to act on the current Finder selection.">选中结果后按空格预览，或拖到访达、编辑器里。按 ⌘K 或右键选「更多动作…」可定位文件。输入 &gt; 可对当前访达目标执行操作。</span></li>
+                <li><span class="step-n">3</span><span data-en="Use ⌘D or right-click to pin. Results prioritize pinned items, apps, visible files, then hidden files. Each unpinned group favors frequent and recent items.">按 ⌘D 或右键置顶。搜索结果依次显示置顶项目、应用、可见文件和隐藏内容。除置顶项目外，同层优先显示近期常打开或定位的项目。</span></li>
+                <li><span class="step-n">4</span><span data-en="The start screen puts pinned items first, then up to two recent items. Frequency and recency fill remaining slots up to eight, followed by favorite folders. Right-click to remove an item from Recents.">首页先列出置顶项目，再保留最近使用的两项，剩余位置按使用频率和时间补足 8 项，下方显示常用目录。右键可从最近使用中移除。</span></li>
+              </ol>
+            </article>
+            <article id="panel-usage" class="chapter">
+              <h2 class="section-title" data-en="Disk usage">磁盘占用</h2>
+              <p data-en="See what is taking up space without leaving Finder.">在访达里逐级查看哪些文件夹占用空间最多。</p>
+
+              <ol class="panel-steps"><li><span class="step-n">1</span><span data-en="Right-click a file or folder and click its size at the top of the menu.">右键文件或文件夹，点击菜单顶部的大小。</span></li><li><span class="step-n">2</span><span data-en="Results appear as the scan progresses. Open a subfolder to inspect it or go back up a level.">扫描时会逐批列出结果。点进子目录查看明细，或返回上一级。</span></li><li><span class="step-n">3</span><span data-en="Check the last refresh time and press ⌘R to rescan after changes.">查看顶栏的刷新时间。文件有变化时按 ⌘R 重新统计。</span></li></ol>
+            </article>
+            <article id="panel-rename" class="chapter">
+              <h2 class="section-title" data-en="Batch rename">批量重命名</h2>
+              <p data-en="Preview changes to a group of file names before you apply them.">一次整理多个文件名，先预览，再确认。</p>
+
+              <ol class="panel-steps"><li><span class="step-n">1</span><span data-en="Select multiple files in Finder, then choose Batch Rename from the context menu.">在访达里选中多个文件，右键选择「批量重命名」。</span></li><li><span class="step-n">2</span><span data-en="Choose a prefix, suffix, replacement, number, date or case rule. Check the highlighted differences.">选择前后缀、查找替换、序号、日期或大小写规则，核对高亮的改动。</span></li><li><span class="step-n">3</span><span data-en="Apply the change. Press ⌘Z to undo the last operation.">确认后执行。需要恢复时按 ⌘Z 撤销上一次操作。</span></li></ol>
+            </article>
+            <article id="panel-extras" class="chapter">
+              <h2 class="section-title" data-en="More settings">更多设置</h2>
+
+
+              <ul class="extras">
+            <li data-en="Preview prints, choose from your printer’s paper sizes, media types and quality settings, set dimensions in millimeters, and fit content to the printable area.">右键打印可实时预览、按毫米设置尺寸，并按可打印区域排版。纸张大小、类型和质量选项随打印机变化。</li>
+            <li data-en="Search, reorder and preview menu items. Configure terminals and editors under Open With.">搜索、排序和预览右键菜单。在「打开方式」中设置终端和编辑器。</li>
+            <li data-en="Optionally enable Hide &amp; Unhide for selected items (flag only, no encryption) and restore them in Settings → Extras → Finder Enhancements">按需开启「隐藏与取消隐藏」（仅设标记、不加密），并在「设置 → 扩展功能 → 访达增强」中找回</li>
+            <li data-en="Enable File Dialog Navigation in Extras → Finder Enhancements (requires Accessibility) to show open Finder windows, favorite folders, and inline Quick Search beside system Open and Save dialogs to locate folders or files.">在「扩展功能 → 访达增强」开启文件对话框增强（需辅助功能权限），在系统打开和保存窗口旁显示访达窗口、常用目录与内嵌快速搜索，直接定位目录或文件。</li>
+            <li data-en="Manage indexing, clipboard, screenshots and Quick Look in Settings → Extras">在「扩展功能」中管理搜索索引、剪贴板、截图与快速查看</li>
+            <li data-en="Optional automatic checks and installation">可选自动检查与安装更新</li>
+            <li data-en="Chinese &amp; English">中英文双语</li>
+          </ul>
+            </article>
         </div>
-        <ul class="extras"><li data-en="Search, reorder and preview menu items. Configure terminals and editors under Open With.">搜索、排序和预览右键菜单。在「打开方式」中设置终端和编辑器。</li><li data-en="Optionally enable Hide &amp; Unhide for selected items (flag only, no encryption) and restore them in Settings → Extras → Finder Enhancements">按需开启「隐藏与取消隐藏」（仅设标记、不加密），并在「设置 → 扩展功能 → 访达增强」中找回</li><li data-en="Enable File Dialog Navigation in Extras → Finder Enhancements (requires Accessibility) to show open Finder windows, favorite folders, and inline Quick Search beside system Open and Save dialogs to locate folders or files.">在「扩展功能 → 访达增强」开启文件对话框增强（需辅助功能权限），在系统打开和保存窗口旁显示访达窗口、常用目录与内嵌快速搜索，直接定位目录或文件。</li><li data-en="Manage indexing, clipboard, screenshots and Quick Look in Settings → Extras">在「扩展功能」中管理搜索索引、剪贴板、截图与快速查看</li><li data-en="Optional automatic checks and installation">可选自动检查与安装更新</li><li data-en="Chinese &amp; English">中英文双语</li></ul>
       </div>
     </section>
 
-    <section class="section band" id="local">
+    <section class="section" id="local" data-page="home">
       <div class="container">
         <div class="section-head">
-            <p class="eyebrow" data-en="02 / Local &amp; open source">02 / 本地与开源</p>
-            <h2 class="section-title" data-en="Your files.<br>Your Mac.">你的文件，<br>就在你的 Mac 上。</h2>
+            <p class="eyebrow" data-en="Local &amp; open source">本地与开源</p>
+            <h2 class="section-title" data-en="Your files stay on your Mac">文件留在你的 Mac 上</h2>
           </div>
         <dl class="trio">
           <div><dt data-en="File operations">文件操作</dt><dd data-en="Run locally">本地执行</dd></div>
@@ -576,22 +819,25 @@
       </div>
     </section>
 
-    <section class="section" id="install">
+    <section class="subpage" id="install" data-page="install">
       <div class="container">
-        <div class="section-head split">
-          <div>
-            <p class="eyebrow" data-en="03 / Install">03 / 安装</p>
-            <h2 class="section-title" data-en="A few steps.<br>A smoother Finder.">几步安装，<br>让顺手成为日常。</h2>
+        <div class="page-intro">
+          <img width="74" height="74" alt="" src="assets/icon.png">
+          <h1 data-en="Download FinderRight">下载 FinderRight</h1>
+          <p class="section-lede" data-en="For Apple Silicon Macs running macOS 13 or later. Intel Macs are not supported.">适用于 macOS 13 及以上的 Apple Silicon 机型，暂不支持 Intel Mac。</p>
+          <div class="hero-actions">
+            <a class="button button-primary" href="/download/FinderRight.dmg" data-en="Download DMG">下载 DMG</a>
+            <a class="button button-ghost" href="https://github.com/funny-dog/FinderRight/releases" target="_blank" rel="noopener noreferrer" data-en="Release notes ↗">更新日志 ↗</a>
           </div>
-          <p class="section-lede" data-en="macOS 13 or later · Apple Silicon. Intel Macs are not currently supported.">适用于 macOS 13 及以上、Apple Silicon。目前暂不支持 Intel Mac。</p>
         </div>
+        <h2 class="section-title" data-en="Installation">安装指南</h2>
         <div class="install-tabs" role="tablist" aria-label="安装方式" data-en-label="Installation method">
           <button class="install-tab is-active" type="button" role="tab" id="tab-brew" aria-selected="true" aria-controls="panel-install-brew" data-install-tab="brew"><span data-en="Homebrew">Homebrew</span><span class="tab-badge" data-en="Recommended">推荐</span></button>
           <button class="install-tab" type="button" role="tab" id="tab-dmg" aria-selected="false" aria-controls="panel-install-dmg" data-install-tab="dmg"><span data-en="Download DMG">下载 DMG</span></button>
         </div>
         <div class="install-grid" id="panel-install-brew" role="tabpanel" aria-labelledby="tab-brew">
           <ol class="install-steps">
-            <li><span class="step-n">1</span><div><h3 data-en="Install with one command">终端一行安装</h3><p data-en="Run the command on the right. Homebrew removes the quarantine attribute automatically.">运行右侧命令安装，Homebrew 会自动移除隔离属性，无需额外放行。</p></div></li>
+            <li><span class="step-n">1</span><div><h3 data-en="Install with one command">终端一行安装</h3><p data-en="Run the installation command. Homebrew removes the quarantine attribute automatically.">在终端运行安装命令，Homebrew 会自动移除隔离属性，无需额外放行。</p></div></li>
             <li><span class="step-n">2</span><div><h3 data-en="Enable the extension and permissions">启用扩展，完成授权</h3><p data-en="Open FinderRight, enable the Finder extension, then grant Full Disk Access and Accessibility—drag FinderRight.app from the side guide card into the list (or add it with &quot;+&quot;), and reopen the app if macOS prompts.">打开 FinderRight，按应用引导启用访达扩展，再授予完全磁盘访问和辅助功能权限；打开权限设置后可将旁边的 FinderRight.app 引导卡拖入列表（或点「+」手动添加），若系统提示则重新打开应用即可。</p></div></li>
           </ol>
           <aside class="term">
@@ -608,7 +854,7 @@
         <div class="install-grid" id="panel-install-dmg" role="tabpanel" aria-labelledby="tab-dmg" hidden>
           <ol class="install-steps">
             <li><span class="step-n">1</span><div><h3 data-en="Drag into Applications">拖入「应用程序」</h3><p data-en="Open the downloaded FinderRight.dmg and drag FinderRight into Applications.">打开下载好的 FinderRight.dmg，把 FinderRight 拖进「应用程序」文件夹。</p></div></li>
-            <li><span class="step-n">2</span><div><h3><span data-en="Remove quarantine attribute">移除隔离属性</span><span class="step-badge" data-en="Required">必做</span></h3><p data-en="The app is self-signed and not notarized by Apple. Run the command on the right in Terminal before opening it, or macOS will block launch.">应用使用自签名证书且未经 Apple 公证，首次打开前必须在终端执行右侧命令，否则会被 macOS 拦截。</p></div></li>
+            <li><span class="step-n">2</span><div><h3><span data-en="Remove quarantine attribute">移除隔离属性</span><span class="step-badge" data-en="Required">必做</span></h3><p data-en="The app is self-signed and not notarized by Apple. Run the xattr command in Terminal before opening it, or macOS will block launch.">应用使用自签名证书且未经 Apple 公证，首次打开前必须在终端执行 xattr 命令，否则会被 macOS 拦截。</p></div></li>
             <li><span class="step-n">3</span><div><h3 data-en="Enable the extension and permissions">启用扩展，完成授权</h3><p data-en="Open FinderRight, enable the Finder extension, then grant Full Disk Access and Accessibility—drag FinderRight.app from the side guide card into the list (or add it with &quot;+&quot;), and reopen the app if macOS prompts.">打开 FinderRight，按应用引导启用访达扩展，再授予完全磁盘访问和辅助功能权限；打开权限设置后可将旁边的 FinderRight.app 引导卡拖入列表（或点「+」手动添加），若系统提示则重新打开应用即可。</p></div></li>
           </ol>
           <aside class="term">
@@ -625,17 +871,17 @@
       </div>
     </section>
 
-    <section class="section band" id="faq">
+    <section class="section" id="faq" data-page="manual">
       <div class="container faq-grid">
         <div class="faq-head">
-          <p class="eyebrow" data-en="04 / FAQ">04 / 常见问题</p>
-          <h2 class="section-title" data-en="A few things to know.">你可能还想知道。</h2>
+          <p class="eyebrow" data-en="Help">帮助</p>
+          <h2 class="section-title" data-en="Frequently asked questions">常见问题</h2>
           <p class="section-foot"><a class="text-link" href="https://github.com/funny-dog/FinderRight/issues" target="_blank" rel="noopener noreferrer" data-en="Ask on GitHub ↗">在 GitHub 提问 ↗</a></p>
         </div>
         <div class="qa">
           <details><summary><span data-en="Why does macOS block the first launch?">为什么首次打开会被系统拦截？</span><span class="plus" aria-hidden="true">＋</span></summary><p data-en="The current release uses a self-signed certificate and has not been notarized by Apple. Both the project’s Homebrew tap and the DMG install the official release. Homebrew removes the app’s quarantine attribute automatically; with a DMG install, drag the app into Applications and run the xattr command from the installation guide in Terminal before opening it, then enable the Finder extension and required permissions.">当前版本使用自签名证书，尚未经过 Apple 公证。项目 Homebrew Tap 和 DMG 均安装正式发布的 App；Homebrew 会自动移除隔离属性，无需额外操作；通过 DMG 安装则必须在拖入「应用程序」后，在终端执行安装指南中的 xattr 命令移除隔离属性，再打开应用并启用 Finder 扩展与必要权限。</p></details>
           <details><summary><span data-en="Why is the menu missing in cloud folders?">为什么云盘里没有右键菜单？</span><span class="plus" aria-hidden="true">＋</span></summary><p data-en="macOS File Provider folders (such as iCloud Drive and Google Drive) and read-only disks restrict third-party Finder menus. FinderRight offers its actions in the right-click Services submenu instead, which is off by default and can be enabled in Settings → General.">iCloud Drive、Google Drive 等云盘目录及只读磁盘受系统限制，不显示第三方 Finder 扩展菜单；在这些位置可通过「右键 → 服务」子菜单使用 FinderRight（默认关闭，可在「设置 → 通用」中开启）。</p></details>
-          <details><summary><span data-en="How do I refresh disk usage?">如何刷新磁盘占用？</span><span class="plus" aria-hidden="true">＋</span></summary><p data-en="The disk usage window shows the last updated time below the total size. Click the refresh button or press ⌘R anytime to rescan.">磁盘占用详情窗顶栏会显示上次刷新时间，随时点击右上角刷新按钮或按 ⌘R 即可重新统计。</p></details>
+          <details><summary><span data-en="How do I refresh disk usage?">如何刷新磁盘占用？</span><span class="plus" aria-hidden="true">＋</span></summary><p data-en="The disk usage window reuses recently viewed folders during the current session and shows the last updated time below the total size. Click the refresh button or press ⌘R anytime to rescan.">磁盘占用详情窗会在本次会话内复用已查看目录的结果，并在顶栏显示上次刷新时间，再次打开或返回上一级无需重算；随时点击右上角刷新按钮或按 ⌘R 即可重新统计。</p></details>
           <details><summary><span data-en="What are the limitations of the image tools?">图片转换与缩放有什么限制？</span><span class="plus" aria-hidden="true">＋</span></summary><p data-en="Images at or below the target size stay unchanged, with a not-performed notice explaining that resizing only reduces images. WebP images can be converted to PNG/JPEG/HEIC, but direct scaling export to WebP is not supported due to system format limitations. For ultra-large images over 40 million pixels, please use the scale feature to reduce dimensions before converting.">达到或小于目标尺寸的图片保持原样，以未执行提示说明只缩小、不放大的原因。WebP 格式仅支持作为源格式转换为 PNG/JPEG/HEIC，受系统只读限制不支持直接缩放输出为 WebP；超过 4,000 万像素的图片，在格式转换前请先使用缩放功能减小尺寸。</p></details>
           <details><summary><span data-en="How do in-app updates choose a download source?">应用内更新如何选择下载线路？</span><span class="plus" aria-hidden="true">＋</span></summary><p data-en="Update checks query the website and GitHub at the same time, pick the faster available source, fall back to the alternate source on failure, and verify SHA-256 and code signatures before installing.">检查更新会同时请求官网和 GitHub，优先选用更快可用的线路，下载异常时自动切换备用源，并在校验 SHA-256 与代码签名后完成更新。</p></details>
           <details><summary><span data-en="Will the New Year card appear again?">新年贺卡会重复出现吗？</span><span class="plus" aria-hidden="true">＋</span></summary><p data-en="The card appears only once, on your first launch after upgrading to 1.16.0.">贺卡仅在从旧版升级到 1.16.0 后首次启动时显示一次。</p></details>
@@ -645,15 +891,41 @@
         </div>
       </div>
     </section>
+    <section class="subpage" id="sponsor" data-page="sponsor">
+      <div class="container">
+        <div class="page-intro">
+          <p class="eyebrow" data-en="Sponsorship">赞助</p>
+          <h1 data-en="Support FinderRight">支持 FinderRight</h1>
+          <p class="section-lede" data-en="FinderRight is free and open source. Thank you for supporting its development and maintenance.">FinderRight 免费开源。谢谢你愿意支持它的开发和维护。</p>
+        </div>
+        <div class="support">
+          <div class="support-copy">
+            <h2 class="section-title" data-en="One-time support">单次赞助</h2>
+            <p data-en="Preview only. Payments are disabled.">当前为演示页面，暂未开放收款。</p>
+            <div class="pay-picker">
+              <label><input type="radio" name="pay" checked value="wechat"><span data-en="WeChat Pay">微信赞赏</span></label>
+              <label><input type="radio" name="pay" value="alipay"><span data-en="Alipay">支付宝</span></label>
+            </div>
+          </div>
+          <div class="pay-preview">
+            <div class="sample-code" aria-hidden="true"><img src="assets/icon.png" width="56" height="56" alt=""></div>
+            <span class="wechat" data-en="WeChat Pay · Demo">微信赞赏 · 示例</span>
+            <span class="alipay" data-en="Alipay · Demo">支付宝 · 示例</span>
+          </div>
+        </div>
+        <p class="other-support"><a class="text-link" href="https://github.com/funny-dog/FinderRight" data-en="Star on GitHub ↗">在 GitHub 上点 Star ↗</a><a class="text-link" href="https://github.com/funny-dog/FinderRight/issues" data-en="Send feedback ↗">反馈问题 ↗</a></p>
+      </div>
+    </section>
   </main>
 
   <footer class="site-footer">
     <div class="container">
-      <div class="footer-cta">
+      <div class="footer-cta" data-page="home">
         <div>
-          <h2 class="section-title" data-en="Your next right-click<br>could be a better one.">下一次右键，<br>可以更顺手。</h2>
+          <h2 class="section-title" data-en="Get FinderRight for Mac">下载 FinderRight</h2>
+          <p class="section-lede">macOS 13+ · Apple Silicon</p>
         </div>
-        <div class="footer-actions"><a class="button button-primary" href="/download/FinderRight.dmg" data-en="Download FinderRight">免费下载 FinderRight</a><a class="button button-ghost" href="https://github.com/funny-dog/FinderRight" target="_blank" rel="noopener noreferrer" data-en="Go to GitHub to star">前往 GitHub 点 Star</a></div>
+        <div class="footer-actions"><a class="button button-primary" href="/download/FinderRight.dmg" data-en="Download FinderRight">免费下载 FinderRight</a><a class="button button-ghost" href="https://github.com/funny-dog/FinderRight" target="_blank" rel="noopener noreferrer" data-en="View on GitHub ↗">在 GitHub 查看 ↗</a></div>
       </div>
       <div class="footer-row">
         <a class="brand" href="#top"><img src="assets/icon.png" alt="" width="24" height="24"><span>FinderRight</span></a>

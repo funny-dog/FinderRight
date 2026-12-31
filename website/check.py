@@ -39,9 +39,11 @@ class PageCheck(HTMLParser):
             image = ROOT / urlsplit(attrs.get("src", "")).path
             if image.is_file():
                 assert image.stat().st_size <= 100 * 1024, f"Image too large: {attrs['src']}"
-        if "mock" in attrs.get("class", "").split():
-            # 产品示意图用 HTML/CSS 绘制，读屏只能靠中英文描述
-            assert attrs.get("role") == "img", "Mock needs role=img"
+        classes = attrs.get("class", "").split()
+        if "mock" in classes:
+            # 首屏试用保留按钮语义，手册中的静态示意图按图片朗读。
+            role = "group" if "mock-menu" in classes else "img"
+            assert attrs.get("role") == role, f"Mock needs role={role}"
             assert attrs.get("aria-label") and attrs.get("data-en-label"), "Mock needs both labels"
             self.mocks += 1
         if tag == "use":
@@ -70,7 +72,7 @@ if __name__ == "__main__":
     page = PageCheck()
     page.feed((ROOT / "index.html").read_text())
     assert set(page.fragments) <= page.ids, "Broken section link"
-    # 顶栏、首屏、页尾三个下载按钮；安装指南不再重复下载入口
+    # 首页首屏、页尾、下载页各有一个直接下载入口。
     assert page.downloads == 3, page.downloads
     # 首屏菜单加九张功能示意图
     assert page.mocks >= 10, page.mocks

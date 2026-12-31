@@ -2,6 +2,90 @@ import SwiftUI
 import AppKit
 import FinderRightKit
 
+// MARK: - 会话内明细缓存
+
+/// 会话内磁盘占用明细缓存（纯内存 LRU，受目录数与总条目数双上限约束，避免大扁平目录撑大内存）。
+final class DiskUsageBreakdownCache {
+    struct Entry {
+        let breakdown: DiskUsageBreakdown
+        let updatedAt: Date
+    }
+
+    static let shared = DiskUsageBreakdownCache()
+
+    private let lock = NSLock()
+    private let maxDirectories: Int
+    private let maxTotalItems: Int
+    private var entries: [String: Entry] = [:]
+    private var accessOrder: [String] = []
+    private var totalItems = 0
+
+    init(maxDirectories: Int = 24, maxTotalItems: Int = 10_000) {
+        self.maxDirectories = max(1, maxDirectories)
+        self.maxTotalItems = max(1, maxTotalItems)
+    }
+
+    func entry(for url: URL) -> Entry? {
+        let key = DiskUsage.canonicalPath(for: url)
+        lock.lock()
+        defer { lock.unlock() }
+        guard let existing = entries[key] else { return nil }
+        touchLocked(key)
+        return existing
+    }
+
+    func store(_ breakdown: DiskUsageBreakdown, updatedAt: Date) {
+        let key = DiskUsage.canonicalPath(for: breakdown.directoryURL)
+        let itemCount = breakdown.items.count
+        lock.lock()
+        defer { lock.unlock() }
+
+        removeLocked(key)
+        guard itemCount <= maxTotalItems else { return }
+
+        entries[key] = Entry(breakdown: breakdown, updatedAt: updatedAt)
+        accessOrder.append(key)
+        totalItems += itemCount
+
+        while (entries.count > maxDirectories || totalItems > maxTotalItems),
+              accessOrder.count > 1,
+              let oldest = accessOrder.first {
+            removeLocked(oldest)
+        }
+    }
+
+    func remove(for url: URL) {
+        let key = DiskUsage.canonicalPath(for: url)
+        lock.lock()
+        defer { lock.unlock() }
+        removeLocked(key)
+    }
+
+    func removeAll() {
+        lock.lock()
+        defer { lock.unlock() }
+        entries.removeAll(keepingCapacity: false)
+        accessOrder.removeAll(keepingCapacity: false)
+        totalItems = 0
+    }
+
+    private func touchLocked(_ key: String) {
+        if let idx = accessOrder.firstIndex(of: key) {
+            accessOrder.remove(at: idx)
+        }
+        accessOrder.append(key)
+    }
+
+    private func removeLocked(_ key: String) {
+        if let removed = entries.removeValue(forKey: key) {
+            totalItems -= removed.breakdown.items.count
+        }
+        if let idx = accessOrder.firstIndex(of: key) {
+            accessOrder.remove(at: idx)
+        }
+    }
+}
+
 // MARK: - 数据模型
 
 final class DiskUsageModel: ObservableObject {
@@ -35,11 +119,16 @@ final class DiskUsageModel: ObservableObject {
     /// 可选扫描注入点（供无头测试以确定性同步点验证流式交付与迟到回调防护）
     var scannerForTesting: ((URL, @escaping () -> Bool, @escaping (DiskUsageProgress) -> Void) -> DiskUsageBreakdown?)?
 
+    private let breakdownCache: DiskUsageBreakdownCache
     private let queue = DispatchQueue(label: "com.finderright.app.disk-usage-scan", qos: .userInitiated)
     private let mergeQueue = DispatchQueue(label: "com.finderright.app.disk-usage-merge", qos: .userInitiated)
     private var scanRevision = 0
     private var completedRevision = 0
     private var scanOperation: BlockOperation?
+
+    init(breakdownCache: DiskUsageBreakdownCache = .shared) {
+        self.breakdownCache = breakdownCache
+    }
 
     // 仅在 mergeQueue 串行访问，避免持锁触发 UI 或整表拷贝排序
     private var activeMergeRevision = 0
@@ -133,6 +222,26 @@ final class DiskUsageModel: ObservableObject {
 
     private func navigate(to url: URL) {
         targetURL = url
+        var isDirectory: ObjCBool = false
+        let existsAsDirectory = FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory)
+            && isDirectory.boolValue
+        if existsAsDirectory, let cached = breakdownCache.entry(for: url) {
+            scanRevision += 1
+            completedRevision = scanRevision
+            scanOperation?.cancel()
+            scanOperation = nil
+            resetMergeState(for: 0)
+            resetPartialState()
+            isLoading = false
+            error = nil
+            breakdown = cached.breakdown
+            lastUpdatedAt = cached.updatedAt
+            updateVolumeInfo(for: url)
+            return
+        }
+        if !existsAsDirectory {
+            breakdownCache.remove(for: url)
+        }
         breakdown = nil
         resetPartialState()
         error = nil
@@ -203,10 +312,13 @@ final class DiskUsageModel: ObservableObject {
                 self.isLoading = false
                 self.resetPartialState()
                 if let breakdown {
+                    let updatedAt = Date()
                     self.breakdown = breakdown
-                    self.lastUpdatedAt = Date()
+                    self.lastUpdatedAt = updatedAt
+                    self.breakdownCache.store(breakdown, updatedAt: updatedAt)
                     self.scheduleFinalSettlingHighlight(settlingPaths, revision: revision)
                 } else {
+                    self.breakdownCache.remove(for: url)
                     self.error = NSLocalizedString("无法统计该目录的磁盘占用，请检查读取权限", comment: "")
                 }
             }

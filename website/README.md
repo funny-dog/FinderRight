@@ -1,6 +1,6 @@
 # FinderRight 宣传网站
 
-FinderRight 官网源码，与应用在同一仓库维护，独立部署到 Cloudflare Workers。使用静态 HTML/CSS/JavaScript，产品图是用 HTML/CSS 绘制的 macOS 界面示意图（不用截图），无需构建工具或后端；`dist/` 中的文件就是可直接编辑和发布的源码。
+FinderRight 官网源码，与应用在同一仓库维护，独立部署到 Cloudflare Workers。使用静态 HTML/CSS/JavaScript 绘制可操作的窗口，无需构建工具或后端。`dist/` 中的文件就是可直接编辑和发布的源码。剪贴板的示例图片 `dist/assets/disk-usage.jpg` 来自仓库的 `docs/images/disk-usage.jpg`。
 
 ## 本地预览
 
@@ -21,7 +21,9 @@ node --check worker/index.js
 node worker/test.mjs
 ```
 
-中文内容在 `dist/index.html`；对应英文在 `data-en` 属性。`dist/script.js` 处理语言切换、深浅色主题切换、功能卡片展开示意图和安装命令复制，`dist/style.css` 处理桌面与手机布局。
+中文内容在 `dist/index.html`，对应英文在 `data-en` 属性。`dist/script.js` 处理页面切换、手册搜索、互动示例和安装命令复制，`dist/style.css` 处理桌面与手机布局。
+
+下载、操作手册和赞助共用静态文档，入口为 `#install`、`#manual`、`#sponsor`。手册章节可通过各自的 `#panel-*` 链接直达。首页访达试用只操作示例数据，不读取本机文件或剪贴板。赞助页暂为演示，无真实付款入口。
 
 深浅色主题由 `<html data-theme>` 控制：`dist/index.html` 的内联脚本在首次绘制前按本地记录或系统偏好设置主题；默认跟随系统并实时响应系统切换，手动选择只在与系统不同时记住，切回与系统一致即恢复跟随。颜色全部定义为 `dist/style.css` 顶部的 CSS 变量，新增颜色时两套主题都要补齐。
 

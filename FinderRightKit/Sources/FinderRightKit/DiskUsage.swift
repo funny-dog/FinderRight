@@ -1566,7 +1566,9 @@ public final class DiskUsageJob {
     ///   - stamp: 扫描前采集的目录元数据快照，用于缓存校验
     ///   - scanDeadline: 任务自身的计算截止时间
     ///   - waitTimeout: 调用方愿意等待的时间
+    ///   - forceBreakdown: 为 true 时即使总字节缓存已命中也补算一次直接子项明细（仍复用在途任务）
     ///   - onStore: 结果成功写入缓存后的回调（例如同步 FSEvents 监听根目录）
+    ///   - onBreakdown: 当调用方提供此回调时改走 `inspectDirectChildren`，一次扫描同时产出总大小与直接子项明细
     public static func run(
         url: URL,
         path: String,
@@ -1576,10 +1578,15 @@ public final class DiskUsageJob {
         cache: DiskUsageCache,
         cacheTTL: TimeInterval,
         queue: DispatchQueue = .global(qos: .userInitiated),
-        onStore: (() -> Void)? = nil
+        forceBreakdown: Bool = false,
+        onStore: (() -> Void)? = nil,
+        onBreakdown: ((DiskUsageBreakdown, DiskUsageStamp?, UInt64) -> Void)? = nil
     ) -> Int64? {
         let key = DiskUsage.trimTrailingSlash(path)
-        if let cached = cache.value(for: key, ttl: cacheTTL, currentStamp: stamp) { return cached }
+        if !forceBreakdown,
+           let cached = cache.value(for: key, ttl: cacheTTL, currentStamp: stamp) {
+            return cached
+        }
 
         let mySignal = DispatchSemaphore(value: 0)
         var isNewTask = false
@@ -1603,7 +1610,15 @@ public final class DiskUsageJob {
             queue.async {
                 let startRevision = cache.currentRevision()
                 let scanStamp = stamp ?? DiskUsageStamp.captureDirectory(atPath: url.path)
-                let bytes = DiskUsage.allocatedBytes(at: url, deadline: scanDeadline)
+                let breakdown: DiskUsageBreakdown?
+                let bytes: Int64?
+                if onBreakdown != nil {
+                    breakdown = DiskUsage.inspectDirectChildren(at: url, deadline: scanDeadline)
+                    bytes = breakdown?.totalBytes
+                } else {
+                    breakdown = nil
+                    bytes = DiskUsage.allocatedBytes(at: url, deadline: scanDeadline)
+                }
                 var stored = false
                 if let bytes {
                     let finalStamp = DiskUsageStamp.captureDirectory(atPath: url.path) ?? scanStamp
@@ -1614,11 +1629,14 @@ public final class DiskUsageJob {
                         ifNotInvalidatedSince: startRevision
                     )
                 }
-                // 先记录结果并摘掉在途登记，再唤醒全部等待者
+                // 先记录结果并摘掉在途登记，写入明细回调后再唤醒等待者，确保菜单刚拿到数字时详情窗缓存已就绪
                 lock.lock()
                 task.resultBytes = bytes
                 let waiters = inFlight.removeValue(forKey: key)?.waiters ?? []
                 lock.unlock()
+                if let breakdown {
+                    onBreakdown?(breakdown, scanStamp, startRevision)
+                }
                 for waiter in waiters { waiter.signal() }
                 if stored { onStore?() }
             }

@@ -448,8 +448,8 @@ final class FinderRightService {
                 return IPCResponse(id: req.id, success: true, message: String(cached))
             }
 
-            // 菜单最多等 diskUsageResponseWait；等不到就返回失败，但**后台继续算到底**并写入缓存，
-            // 这样大目录下次右键就能立刻命中缓存（否则每次都在同一处超时，永远算不出来）。
+            // 菜单最多等 diskUsageResponseWait；等不到就返回失败，但**后台继续算到底**并写入总大小与明细缓存，
+            // 这样大目录下次右键立刻命中，且点击「磁盘占用」详情窗也直接秒开，不必从 0 重算。
             let scanDeadline = Date().addingTimeInterval(Self.diskUsageScanTimeout)
             let outcome = DiskUsageJob.run(
                 url: url,
@@ -459,7 +459,15 @@ final class FinderRightService {
                 waitTimeout: Self.diskUsageResponseWait,
                 cache: Self.diskUsageCache,
                 cacheTTL: Self.diskUsageCacheTTL,
-                onStore: { Self.scheduleDiskUsageWatcherSync() }
+                onStore: { Self.scheduleDiskUsageWatcherSync() },
+                onBreakdown: { breakdown, rootStamp, startRevision in
+                    DiskUsageBreakdownCache.shared.store(breakdown, updatedAt: Date())
+                    Self.recordDiskUsageBreakdown(
+                        breakdown,
+                        rootStamp: rootStamp,
+                        since: startRevision
+                    )
+                }
             )
             guard let outcome else {
                 ServicesProvider.trace("diskUsage 超时返回 path=\((normalized as NSString).lastPathComponent)")
@@ -469,10 +477,10 @@ final class FinderRightService {
         }
     }
 
-    /// 预热一个目录下各子目录的占用：供扩展在用户「进入目录」时调用。
+    /// 预热当前目录及其直接子项的占用：供扩展在用户「进入目录」时调用。
     ///
-    /// 必须在后台做且立刻返回：用户浏览目录时会被频繁调用，不能占住 IPC 队列。
-    /// 只预热直接子目录（常规文件实时 lstat 不缓存）、数量有上限，避免浏览超大目录时把机器拖慢。
+    /// 通过 DiskUsageJob 复用在途任务，一次扫描同时产出根目录总大小、所有直接子目录大小和详情窗明细，
+    /// 避免先逐个预热子目录再重扫一遍父目录的双重 IO，也让菜单算出大小后点击详情窗直接秒开。
     private func prefetchDiskUsage(_ req: IPCRequest) -> IPCResponse {
         guard let raw = req.payload["directory"]?.stringValue else {
             return IPCResponse(id: req.id, success: false, message: nil)
@@ -482,52 +490,41 @@ final class FinderRightService {
             return IPCResponse(id: req.id, success: false, message: "无法读取目录")
         }
 
-        guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else {
-            return IPCResponse(id: req.id, success: false, message: "无法读取目录")
-        }
         let normalizedDir = DiskUsage.canonicalPath(for: directory)
-        let paths = names.prefix(Self.prefetchItemLimit).map { directory.appendingPathComponent($0).path }
-        guard !paths.isEmpty else {
-            if Self.diskUsageCache.store(0, for: normalizedDir, stamp: dirStamp) {
-                Self.scheduleDiskUsageWatcherSync()
-            }
-            return IPCResponse(id: req.id, success: true, message: "空目录")
+        let hasTotalCached = Self.diskUsageCache.value(
+            for: normalizedDir,
+            ttl: Self.diskUsageCacheTTL,
+            currentStamp: dirStamp
+        ) != nil
+        let hasBreakdownCached = DiskUsageBreakdownCache.shared.entry(for: directory) != nil
+        if hasTotalCached && hasBreakdownCached {
+            return IPCResponse(id: req.id, success: true, message: "cached")
         }
 
-        // 排队预热：单个任务串行跑，避免用户快速切换目录时同时开一堆扫描抢 IO
-        for path in paths {
-            let itemURL = URL(fileURLWithPath: path)
-            Self.diskUsageQueueForPrefetch.async {
-                guard case .directory(let stamp) = DiskUsage.probe(atPath: itemURL.path) else { return }
-                let normalized = DiskUsage.canonicalPath(for: itemURL)
-                if Self.diskUsageCache.value(for: normalized, ttl: Self.diskUsageCacheTTL, currentStamp: stamp) != nil {
-                    return
-                }
-                let startRevision = Self.diskUsageCache.currentRevision()
-                if let bytes = DiskUsage.allocatedBytes(at: itemURL),
-                   Self.diskUsageCache.store(bytes, for: normalized, stamp: stamp, ifNotInvalidatedSince: startRevision) {
-                    Self.scheduleDiskUsageWatcherSync()
-                }
+        // 后台异步发起扫描（waitTimeout = 0 立即返回不阻塞 IPC），并与右键实时查询共享在途去重
+        let scanDeadline = Date().addingTimeInterval(Self.diskUsageScanTimeout)
+        _ = DiskUsageJob.run(
+            url: directory,
+            path: normalizedDir,
+            stamp: dirStamp,
+            scanDeadline: scanDeadline,
+            waitTimeout: 0,
+            cache: Self.diskUsageCache,
+            cacheTTL: Self.diskUsageCacheTTL,
+            queue: Self.diskUsageQueueForPrefetch,
+            forceBreakdown: !hasBreakdownCached,
+            onStore: { Self.scheduleDiskUsageWatcherSync() },
+            onBreakdown: { breakdown, rootStamp, startRevision in
+                DiskUsageBreakdownCache.shared.store(breakdown, updatedAt: Date())
+                Self.recordDiskUsageBreakdown(
+                    breakdown,
+                    rootStamp: rootStamp,
+                    since: startRevision
+                )
             }
-        }
-
-        // 预热目录本身：方便用户在空白处右键时直接命中缓存
-        Self.diskUsageQueueForPrefetch.async {
-            guard case .directory(let currentStamp) = DiskUsage.probe(atPath: directory.path) else { return }
-            if Self.diskUsageCache.value(for: normalizedDir, ttl: Self.diskUsageCacheTTL, currentStamp: currentStamp) != nil {
-                return
-            }
-            let startRevision = Self.diskUsageCache.currentRevision()
-            if let bytes = DiskUsage.allocatedBytes(at: directory),
-               Self.diskUsageCache.store(bytes, for: normalizedDir, stamp: currentStamp, ifNotInvalidatedSince: startRevision) {
-                Self.scheduleDiskUsageWatcherSync()
-            }
-        }
-        return IPCResponse(id: req.id, success: true, message: "\(paths.count)")
+        )
+        return IPCResponse(id: req.id, success: true, message: "scheduled")
     }
-
-    /// 预热时每个目录最多处理多少个子项（目录里项目很多时没必要全部预热）
-    static let prefetchItemLimit = 80
 
     /// 预热专用串行队列：与右键时的实时请求分开，避免互相排队
     static let diskUsageQueueForPrefetch = DispatchQueue(
