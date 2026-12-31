@@ -2112,10 +2112,29 @@
 
 /* 文件对话框增强 */
 "文件对话框增强" = "File Dialog Navigation";
-"在系统打开和保存窗口旁显示访达已打开的文件夹，点击即可跳转。" = "Show open Finder folders beside system Open and Save dialogs. Click a folder to go there.";
-"访达窗口 · 打开" = "Finder Windows · Open";
-"访达窗口 · 保存" = "Finder Windows · Save";
 "允许读取访达标签页…" = "Allow Finder Tab Access…";
 "在系统设置中允许访问访达…" = "Allow Finder in Settings…";
 "未读取到可用的访达目录" = "No accessible Finder folders";
-"未能切换目录，请在文件窗口中手动选择" = "Couldn’t switch folders. Choose a folder in the dialog.";
+"用 FinderRight 浏览和搜索文件，回到系统窗口确认。按 Esc 返回原生窗口。" = "Browse and search with FinderRight, then confirm in the system dialog. Press Esc to switch back.";
+"使用系统窗口" = "Use System Dialog";
+"返回系统窗口（Esc）" = "Return to the system dialog (Esc)";
+"访达窗口" = "Finder Windows";
+"位置" = "Locations";
+"上一级目录" = "Parent Folder";
+"搜索文件或文件夹" = "Search files or folders";
+"无法读取此目录" = "Can’t read this folder";
+"没有可显示的项目" = "No items to show";
+"保留系统文件名" = "Keep the original file name";
+"请选择一个位置并检查文件名" = "Select one location and check the file name";
+"请在同一目录内选择文件" = "Select files in one folder";
+"回到系统窗口确认" = "Confirm in the system dialog";
+"继续保存" = "Continue Saving";
+"使用此文件夹" = "Use This Folder";
+"选择文件" = "Select Files";
+"文件窗口焦点已变化，已停止切换" = "The file dialog lost focus. Navigation stopped.";
+"系统路径框不可写，请手动选择目录" = "The path field is not editable. Choose a folder manually.";
+"路径或焦点已变化，请在系统窗口中确认" = "The path or focus changed. Check the system dialog.";
+"未识别到系统路径框，请手动选择目录" = "Couldn’t locate the path field. Choose a folder manually.";
+"请在系统窗口中确认目标目录" = "Check the destination in the system dialog.";
+"请在系统窗口中填写文件名" = "Enter the file name in the system dialog.";
+"请在系统窗口中核对并选择文件" = "Check and select the files in the system dialog.";

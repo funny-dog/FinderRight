@@ -197,7 +197,7 @@ struct FeaturesTab: View {
     private var enhancementsSection: some View {
         section("访达增强", icon: "macwindow") {
             FRRow(title: Text("文件对话框增强"),
-                  subtitle: Text("在系统打开和保存窗口旁显示访达已打开的文件夹，点击即可跳转。")) {
+                  subtitle: Text("用 FinderRight 浏览和搜索文件，回到系统窗口确认。按 Esc 返回原生窗口。")) {
                 FRSwitch(label: "文件对话框增强", isOn: Binding(
                     get: { fileDialog.isEnabled },
                     set: { fileDialog.setEnabled($0) }

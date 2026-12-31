@@ -29,19 +29,33 @@ enum FileDialogNavigationTests {
             try assertTrue(!FileDialogNavigation.matchesPath("/tmp/目录 AB", directory: target))
             try assertTrue(!FileDialogNavigation.matchesPath(nil, directory: target))
         }
-        runTest("文件对话框：副屏左右换边，窄屏上下避让，保持在可见范围") {
+        runTest("文件对话框：覆盖副屏原窗口，紧凑保存框扩容且不超出屏幕") {
             let screen = CGRect(x: -1200, y: 0, width: 1200, height: 800)
-            let size = CGSize(width: 224, height: 111)
-            for x in [-1170, -860] {
-                let dialog = CGRect(x: x, y: 100, width: 780, height: 450)
-                let box = FileDialogNavigation.frame(dialog: dialog, visible: screen, size: size)
-                try assertTrue(screen.contains(box) && !box.intersects(dialog) && box.maxY == dialog.maxY)
+            for dialog in [CGRect(x: -1190, y: 20, width: 450, height: 120),
+                           CGRect(x: -970, y: 100, width: 970, height: 640)] {
+                let box = FileDialogNavigation.frame(dialog: dialog, visible: screen)
+                try assertTrue(screen.contains(box) && box.contains(dialog) && box.height >= 510)
             }
-            for y in [10, 300] {
-                let dialog = CGRect(x: -1100, y: y, width: 1000, height: 440)
-                let box = FileDialogNavigation.frame(dialog: dialog, visible: screen, size: size)
-                try assertTrue(screen.contains(box) && !box.intersects(dialog))
+        }
+        runTest("文件对话框：切换目录、当前目录筛选、隐藏文件和同目录多选") {
+            let root = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let sub = root.appendingPathComponent("资料", isDirectory: true)
+            try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: false)
+            for name in ["文档 2.txt", "文档 10.txt", ".hidden"] {
+                try Data().write(to: sub.appendingPathComponent(name))
             }
+            let items = try FileDialogNavigation.contents(of: sub, query: "文档", includeHidden: false) { _ in [] }
+            try assertEqual(items.map { $0.url.lastPathComponent }, ["文档 2.txt", "文档 10.txt"])
+            let all = try FileDialogNavigation.contents(of: sub, query: "", includeHidden: true) { _ in [] }
+            try assertEqual(all.count, 3)
+            let target = FileDialogNavigation.Target(kind: .open, directory: root, items: items, name: nil)
+            try assertEqual(target?.files.count, 2)
+            try assertEqual(target?.directory.resolvingSymlinksInPath().path, sub.resolvingSymlinksInPath().path)
+            let other = FileDialogNavigation.Item(url: root.appendingPathComponent("a"), folder: false)
+            try assertNil(FileDialogNavigation.Target(kind: .open, directory: root, items: items + [other], name: nil))
+            try assertNil(FileDialogNavigation.Target(kind: .save, directory: root, items: [], name: "../a"))
+            try assertEqual(FileDialogNavigation.Target(kind: .save, directory: root, items: [], name: "草稿.txt")?.name, "草稿.txt")
         }
     }
 }
