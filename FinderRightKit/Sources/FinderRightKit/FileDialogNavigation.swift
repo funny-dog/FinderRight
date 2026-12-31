@@ -120,6 +120,36 @@ public enum FileDialogNavigation {
         mode == .path || !item.isApplication
     }
 
+    /// 供文件对话框贴边悬浮窗复用的轻量快速搜索：跳过应用优先分层并过滤 `.app`。
+    public static func search(
+        query rawInput: String,
+        home: String,
+        favoriteDirectories: [String],
+        pinnedPaths: [String] = [],
+        usage: QuickSearchUsage = QuickSearchUsage(),
+        now: Date = Date(),
+        recallScope: FileSearchIndexPolicy.PathMatcher? = nil,
+        isCancelled: () -> Bool = { false },
+        indexSearch: (_ query: String, _ limit: Int) -> [FileSearchMatch],
+        limit: Int = 30
+    ) -> (mode: QuickSearchMode, items: [QuickSearchResultItem]) {
+        let result = QuickSearchEngine.search(
+            query: rawInput,
+            home: home,
+            favoriteDirectories: favoriteDirectories,
+            pinnedPaths: pinnedPaths,
+            standardApps: [],
+            usage: usage,
+            now: now,
+            recallScope: recallScope,
+            isCancelled: isCancelled,
+            indexSearch: indexSearch,
+            limit: limit
+        )
+        let filtered = result.items.filter { shouldIncludeSearchItem($0, mode: result.mode) }
+        return (result.mode, filtered)
+    }
+
     public static func matchesPath(_ value: String?, directory: URL) -> Bool {
         matchesPath(value, target: .directory(directory))
     }

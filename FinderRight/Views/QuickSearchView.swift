@@ -31,16 +31,10 @@ struct QuickSearchStatus: Equatable {
     let message: String
 }
 
-struct QuickSearchDialogContext: Equatable {
-    let kind: FileDialogNavigation.Kind
-    let appName: String
-}
-
 // MARK: - 视图模型
 
 final class QuickSearchViewModel: ObservableObject {
     @Published var layer: QuickSearchLayer = .search
-    @Published var dialogContext: QuickSearchDialogContext? = nil
     @Published var query: String = ""
     @Published var mode: QuickSearchMode = .favorites
     @Published var items: [QuickSearchResultItem] = []
@@ -101,19 +95,6 @@ final class QuickSearchViewModel: ObservableObject {
         if let errorMessage, !errorMessage.isEmpty {
             self.statusBanner = QuickSearchStatus(kind: .failed, message: errorMessage)
         }
-    }
-
-    var isDialogMode: Bool {
-        dialogContext != nil
-    }
-
-    var showsTargetBanner: Bool {
-        layer != .search || dialogContext != nil
-    }
-
-    var dialogCanSelectFileDirectly: Bool {
-        guard dialogContext?.kind == .open, let item = selectedItem else { return false }
-        return !(item.isDirectory && !item.isPackage)
     }
 
     var showsFullDiskWarning: Bool {
@@ -321,7 +302,6 @@ struct QuickSearchView: View {
     let onEnableIncludeHiddenDirectories: () -> Void
     let onRebuildIndex: () -> Void
     let onTogglePin: () -> Void
-    let onExitDialogMode: () -> Void
     let onGrantFullDiskAccess: () -> Void
 
     @AppStorage(FRThemeID.storageKey) private var themeRaw = FRThemeID.midnight.rawValue
@@ -343,11 +323,6 @@ struct QuickSearchView: View {
     private var inputPlaceholder: String {
         switch viewModel.layer {
         case .search:
-            if let dialog = viewModel.dialogContext {
-                return dialog.kind == .open
-                    ? NSLocalizedString("搜索文件或输入路径（/、~/）以在打开窗口定位…", comment: "")
-                    : NSLocalizedString("搜索目录、文件或输入路径（/、~/）以切换保存目录…", comment: "")
-            }
             return NSLocalizedString("输入文件名、路径（/、~/）或 > 执行动作…", comment: "")
         case .actions:
             return NSLocalizedString("筛选动作（中英文均可）…", comment: "")
@@ -379,9 +354,6 @@ struct QuickSearchView: View {
             VStack(alignment: .leading, spacing: 0) {
                 if viewModel.layer != .search {
                     targetSummaryBar
-                        .padding(.top, 8)
-                } else if let dialog = viewModel.dialogContext {
-                    dialogTargetBar(dialog)
                         .padding(.top, 8)
                 }
                 inputField
@@ -429,17 +401,15 @@ struct QuickSearchView: View {
             FRBrandBadge()
                 .accessibilityHidden(true)
 
-            if !viewModel.isDialogMode {
-                FRHeaderIconButton(
-                    systemName: viewModel.isPinned ? "pin.fill" : "pin",
-                    isOn: viewModel.isPinned,
-                    helpKey: viewModel.isPinned ? "已固定：打开或失焦后保持打开" : "未固定：打开或失焦后自动关闭",
-                    accessibilityLabelKey: "固定快速搜索窗口",
-                    action: onTogglePin
-                )
-                .accessibilityIdentifier("quickSearch.pin")
-                .accessibilityValue(Text(viewModel.isPinned ? "已固定" : "未固定"))
-            }
+            FRHeaderIconButton(
+                systemName: viewModel.isPinned ? "pin.fill" : "pin",
+                isOn: viewModel.isPinned,
+                helpKey: viewModel.isPinned ? "已固定：打开或失焦后保持打开" : "未固定：打开或失焦后自动关闭",
+                accessibilityLabelKey: "固定快速搜索窗口",
+                action: onTogglePin
+            )
+            .accessibilityIdentifier("quickSearch.pin")
+            .accessibilityValue(Text(viewModel.isPinned ? "已固定" : "未固定"))
         }
         .frame(height: QuickSearchController.headerHeight)
     }
@@ -522,41 +492,6 @@ struct QuickSearchView: View {
                 .accessibilityValue(Text(verbatim: viewModel.targetFullPathValue))
 
             Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 10)
-        .frame(height: QuickSearchController.targetBannerHeight)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(FRTheme.field))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(FRTheme.fieldBorder, lineWidth: 1)
-        )
-    }
-
-    private func dialogTargetBar(_ dialog: QuickSearchDialogContext) -> some View {
-        let formatKey = dialog.kind == .open
-            ? NSLocalizedString("定位到 %@ · 打开窗口", comment: "")
-            : NSLocalizedString("定位到 %@ · 保存窗口", comment: "")
-        let label = String(format: formatKey, dialog.appName)
-        return HStack(spacing: 8) {
-            Image(systemName: dialog.kind == .open ? "folder.badge.magnifyingglass" : "folder")
-                .font(.system(size: 11.5, weight: .semibold))
-                .foregroundColor(FRTheme.accentText)
-                .accessibilityHidden(true)
-
-            Text(verbatim: label)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundColor(FRTheme.text)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .accessibilityIdentifier("quickSearch.dialogTarget")
-
-            Spacer(minLength: 4)
-
-            Button("切回常规搜索", action: onExitDialogMode)
-                .buttonStyle(.frLink)
-                .font(.system(size: 11.5))
-                .help(Text("解除对话框定位，恢复常规快速搜索"))
-                .accessibilityIdentifier("quickSearch.exitDialogMode")
         }
         .padding(.horizontal, 10)
         .frame(height: QuickSearchController.targetBannerHeight)
@@ -709,7 +644,6 @@ struct QuickSearchView: View {
                         ForEach(Array(viewModel.items.enumerated()), id: \.element.id) { idx, item in
                             QuickSearchResultRow(
                                 item: item,
-                                dialogKind: viewModel.dialogContext?.kind,
                                 highlightTerms: highlightTerms,
                                 isSelected: activeSelectedId == item.id,
                                 onSingleClick: { onSelectResultByMouse($0) },
@@ -966,50 +900,25 @@ struct QuickSearchView: View {
             if viewModel.layer == .search {
                 searchFooterLeft
                 Spacer(minLength: 8)
-                if viewModel.isDialogMode {
-                    if viewModel.dialogCanSelectFileDirectly {
-                        Button("所在目录 ⌘↩") {
-                            onSubmit(true)
-                        }
-                        .buttonStyle(.frSecondary)
-                        .disabled(viewModel.selectedItem == nil)
-                        .accessibilityIdentifier("quickSearch.secondaryButton")
-
-                        Button("定位并选中") {
-                            onSubmit(false)
-                        }
-                        .buttonStyle(.frPrimary)
-                        .disabled(viewModel.selectedItem == nil)
-                        .accessibilityIdentifier("quickSearch.primaryButton")
-                    } else {
-                        Button("跳转此目录") {
-                            onSubmit(false)
-                        }
-                        .buttonStyle(.frPrimary)
-                        .disabled(viewModel.selectedItem == nil)
-                        .accessibilityIdentifier("quickSearch.primaryButton")
-                    }
-                } else {
-                    Button("动作 ⌘K", action: onOpenActionsForCurrentSelection)
-                        .buttonStyle(.frSecondary)
-                        .disabled(viewModel.selectedItem == nil)
-                        .accessibilityIdentifier("quickSearch.actionsButton")
-                        .accessibilityLabel(Text("对选中项执行动作"))
-
-                    Button(viewModel.primaryActionIsOpen ? "在访达中显示" : "打开") {
-                        onSubmit(true)
-                    }
+                Button("动作 ⌘K", action: onOpenActionsForCurrentSelection)
                     .buttonStyle(.frSecondary)
                     .disabled(viewModel.selectedItem == nil)
-                    .accessibilityIdentifier("quickSearch.secondaryButton")
+                    .accessibilityIdentifier("quickSearch.actionsButton")
+                    .accessibilityLabel(Text("对选中项执行动作"))
 
-                    Button(viewModel.primaryActionIsOpen ? "打开" : "在访达中显示") {
-                        onSubmit(false)
-                    }
-                    .buttonStyle(.frPrimary)
-                    .disabled(viewModel.selectedItem == nil)
-                    .accessibilityIdentifier("quickSearch.primaryButton")
+                Button(viewModel.primaryActionIsOpen ? "在访达中显示" : "打开") {
+                    onSubmit(true)
                 }
+                .buttonStyle(.frSecondary)
+                .disabled(viewModel.selectedItem == nil)
+                .accessibilityIdentifier("quickSearch.secondaryButton")
+
+                Button(viewModel.primaryActionIsOpen ? "打开" : "在访达中显示") {
+                    onSubmit(false)
+                }
+                .buttonStyle(.frPrimary)
+                .disabled(viewModel.selectedItem == nil)
+                .accessibilityIdentifier("quickSearch.primaryButton")
             } else {
                 Text(viewModel.layer == .actions ? "↑↓ 选择 · ↩ 执行 · Esc 返回" : "↑↓ 选择 · ↩ 确认执行 · Esc 返回")
                     .font(.system(size: 11))
@@ -1098,7 +1007,6 @@ struct QuickSearchView: View {
 
 private struct QuickSearchResultRow: View {
     let item: QuickSearchResultItem
-    let dialogKind: FileDialogNavigation.Kind?
     let highlightTerms: [String]
     let isSelected: Bool
     let onSingleClick: (QuickSearchResultItem) -> Void
@@ -1175,7 +1083,6 @@ private struct QuickSearchResultRow: View {
         .overlay {
             QuickSearchResultDragOverlay(
                 item: item,
-                dialogKind: dialogKind,
                 onSingleClick: onSingleClick,
                 onQuickLook: onQuickLook,
                 onOpenActions: onOpenActions,

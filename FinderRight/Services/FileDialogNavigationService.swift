@@ -3,16 +3,8 @@ import ApplicationServices
 import Carbon.HIToolbox
 import FinderRightKit
 
-/// 快速搜索联动到原生文件对话框时的会话上下文。
-struct FileDialogQuickSearchTarget {
-    let kind: FileDialogNavigation.Kind
-    let appName: String
-    let select: (FileDialogNavigation.Target) -> Void
-    let cancel: () -> Void
-}
-
-/// 仅观察前台应用的打开/保存对话框，在窗口旁显示轻量目录条并负责目录跳转与快速搜索联动。
-/// 跨进程 AX 读取与目录切换均在串行后台队列上执行，不阻塞主线程。
+/// 仅观察前台应用的打开/保存对话框，在窗口旁显示带内嵌快速搜索的轻量目录条并负责目录/文件定位。
+/// 跨进程 AX 读取与路径切换均在串行后台队列上执行，不阻塞主线程。
 final class FileDialogNavigationService: ObservableObject {
     static let shared = FileDialogNavigationService()
     private static let key = "fileDialogNavigationEnabled"
@@ -29,15 +21,14 @@ final class FileDialogNavigationService: ObservableObject {
     private var dialog: SystemFileDialog?
     /// 用户主动收起后，在同一个对话框关闭前不再重复弹出。
     private var dismissedDialog: SystemFileDialog?
-    /// 正在与快速搜索联动的对话框令牌，用于避免旧会话回调误触发。
-    private var quickSearchToken: UInt64 = 0
-    private var openQuickSearch: ((FileDialogQuickSearchTarget) -> Void)?
 
     private lazy var panel: FileDialogFolderPanel = {
         let view = FileDialogFolderPanel()
-        view.picked = { [weak self] in self?.jump(to: $0) }
-        view.searchRequested = { [weak self] in self?.openQuickSearchForCurrentDialog() }
+        view.pickedTarget = { [weak self] target, fromKeyboardFocus in
+            self?.jump(target: target, waitForFocus: fromKeyboardFocus)
+        }
         view.dismissed = { [weak self] in self?.dismissForCurrentDialog() }
+        view.onRestoreDialogFocus = { [weak self] in self?.restoreFocusToDialog() }
         return view
     }()
 
@@ -49,8 +40,7 @@ final class FileDialogNavigationService: ObservableObject {
         if enabled { start() } else { stop() }
     }
 
-    func start(openQuickSearch: ((FileDialogQuickSearchTarget) -> Void)? = nil) {
-        if let openQuickSearch { self.openQuickSearch = openQuickSearch }
+    func start() {
         guard isEnabled, activation == nil else { return }
         activation = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
@@ -62,13 +52,21 @@ final class FileDialogNavigationService: ObservableObject {
         if let activation { NSWorkspace.shared.notificationCenter.removeObserver(activation) }
         activation = nil
         dismissedDialog = nil
-        quickSearchToken &+= 1
         detach()
     }
 
-    /// 前台正显示原生打开/保存对话框时，用快速搜索进入「对话框定位模式」。
+    private var isInlineSearchActive: Bool {
+        panel.isVisible && (panel.isSearchFocused || panel.isKeyWindow)
+    }
+
+    /// 前台正显示原生打开/保存对话框时，用快速搜索快捷键直接聚焦贴边悬浮窗内的搜索框；
+    /// 已聚焦时再按一次则退出搜索焦点并交还给原对话框。
     @discardableResult
-    func openQuickSearchIfDialogActive() -> Bool {
+    func focusInlineSearchIfDialogActive() -> Bool {
+        if isInlineSearchActive {
+            panel.endSearchFocus(clearQuery: false, restoreDialogFocus: true)
+            return true
+        }
         guard isEnabled, !jumping, FinderShortcutInterceptor.isAccessibilityTrustedSilently(),
               let frontmost = NSWorkspace.shared.frontmostApplication,
               frontmost.processIdentifier != ProcessInfo.processInfo.processIdentifier else {
@@ -80,47 +78,63 @@ final class FileDialogNavigationService: ObservableObject {
             activeDialog = current
         } else if let dismissed = dismissedDialog, dismissed.pid == pid, dismissed.exists {
             activeDialog = dismissed
+            dismissedDialog = nil
         } else {
             activeDialog = SystemFileDialog.current(pid: pid)
         }
         guard let activeDialog else { return false }
-        presentQuickSearch(for: activeDialog)
+
+        dialog = activeDialog
+        if !panel.isVisible {
+            let sections = buildSections()
+            panel.display(kind: activeDialog.kind, bounds: activeDialog.bounds, sections: sections)
+            ensureFollowTimer()
+        }
+        panel.focusSearch()
         return true
     }
 
-    private func openQuickSearchForCurrentDialog() {
-        guard let activeDialog = dialog, !jumping else { return }
-        presentQuickSearch(for: activeDialog)
+    private func buildSections() -> FileDialogFolderPanel.Sections {
+        let finderFolders = FinderShortcutInterceptor.shared.readFinderWindowDirectories()
+        SharedConfig.shared.reload()
+        let favoriteFolders = FileDialogNavigation.favoriteFolders(
+            paths: SharedConfig.shared.orderedFavoriteDirectories
+        )
+        let shortcutHint: String?
+        if SharedConfig.shared.globalOpenPathShortcut,
+           SharedConfig.shared.isActionEnabled(MenuFeatureCatalog.goToDirectory),
+           let shortcut = SharedConfig.shared.shortcut(forActionId: FinderKeyTakeover.goToDirectoryActionId) {
+            shortcutHint = shortcut.displayString
+        } else {
+            shortcutHint = nil
+        }
+        return FileDialogFolderPanel.Sections(
+            finder: finderFolders,
+            favorites: favoriteFolders,
+            searchShortcutHint: shortcutHint
+        )
     }
 
-    private func presentQuickSearch(for activeDialog: SystemFileDialog) {
-        quickSearchToken &+= 1
-        let token = quickSearchToken
-        hide()
-        let appName = NSRunningApplication(processIdentifier: activeDialog.pid)?.localizedName
-            ?? NSLocalizedString("当前应用", comment: "")
-        let target = FileDialogQuickSearchTarget(
-            kind: activeDialog.kind,
-            appName: appName,
-            select: { [weak self] destination in
-                guard let self, self.quickSearchToken == token else { return }
-                self.quickSearchToken &+= 1
-                self.jump(dialog: activeDialog, target: destination, waitForFocus: true)
-            },
-            cancel: { [weak self] in
-                guard let self, self.quickSearchToken == token else { return }
-                self.quickSearchToken &+= 1
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
-                    guard let self, !self.jumping else { return }
-                    if self.observer == nil {
-                        self.observeFrontApp()
-                    } else {
-                        self.scheduleScan()
-                    }
-                }
+    private func ensureFollowTimer() {
+        // 拖动、缩放、关闭通知并非所有宿主都会发出，仅在面板可见期间校准位置。
+        if follow == nil {
+            follow = Timer.scheduledTimer(withTimeInterval: 0.22, repeats: true) { [weak self] _ in
+                self?.scan()
             }
-        )
-        openQuickSearch?(target)
+        }
+    }
+
+    private func restoreFocusToDialog() {
+        guard let dialog else { return }
+        NSRunningApplication(processIdentifier: dialog.pid)?.activate(options: [.activateIgnoringOtherApps])
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak self] in
+            guard let self, !self.jumping else { return }
+            if self.observer == nil {
+                self.observeFrontApp()
+            } else {
+                self.scheduleScan()
+            }
+        }
     }
 
     private func hide() {
@@ -131,8 +145,13 @@ final class FileDialogNavigationService: ObservableObject {
     }
 
     private func dismissForCurrentDialog() {
-        dismissedDialog = dialog
+        let activeDialog = dialog
+        dismissedDialog = activeDialog
+        let hadFocus = panel.isKeyWindow || panel.isSearchFocused
         hide()
+        if hadFocus, let activeDialog {
+            NSRunningApplication(processIdentifier: activeDialog.pid)?.activate(options: [.activateIgnoringOtherApps])
+        }
     }
 
     private func detach() {
@@ -148,10 +167,15 @@ final class FileDialogNavigationService: ObservableObject {
 
     private func observeFrontApp() {
         guard !jumping else { return }
+        let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let myPID = ProcessInfo.processInfo.processIdentifier
+        // 聚焦内嵌搜索框时若临时激活了本 App，保持当前贴边悬浮窗与对话框会话不中断。
+        if frontPID == myPID, isInlineSearchActive, dialog != nil {
+            return
+        }
         detach()
         guard isEnabled, FinderShortcutInterceptor.isAccessibilityTrustedSilently(),
-              let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
-              pid != ProcessInfo.processInfo.processIdentifier else { return }
+              let pid = frontPID, pid != myPID else { return }
         let round = session
         queue.async {
             let app = SystemFileDialog.application(pid)
@@ -183,15 +207,41 @@ final class FileDialogNavigationService: ObservableObject {
     }
 
     private func scan() {
-        guard observer != nil, !jumping,
-              let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return }
+        guard !jumping,
+              let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return }
+        let myPID = ProcessInfo.processInfo.processIdentifier
+
+        // 用户正在悬浮窗内嵌搜索框打字且本 App 临时在前台时，只核对原对话框是否仍存在并校准位置。
+        if frontPID == myPID, isInlineSearchActive, let activeDialog = dialog {
+            guard !scanning else { return }
+            scanning = true
+            let round = session
+            queue.async {
+                let stillExists = activeDialog.exists
+                let latestBounds = stillExists ? activeDialog.currentBounds() : nil
+                DispatchQueue.main.async {
+                    self.scanning = false
+                    guard round == self.session, !self.jumping else { return }
+                    guard stillExists else {
+                        self.hide()
+                        return
+                    }
+                    if let latestBounds {
+                        self.panel.display(kind: activeDialog.kind, bounds: latestBounds, sections: nil)
+                    }
+                }
+            }
+            return
+        }
+
+        guard observer != nil, frontPID != myPID else { return }
         guard !scanning else { scheduleScan(); return }
         scanning = true
         let round = session
         let previous = dialog
         let dismissed = dismissedDialog
         queue.async { [self] in
-            let found = SystemFileDialog.current(pid: pid)
+            let found = SystemFileDialog.current(pid: frontPID)
             let dismissedStillOpen = dismissed?.exists == true
             let skip: Bool
             if let dismissed, let found {
@@ -202,24 +252,7 @@ final class FileDialogNavigationService: ObservableObject {
 
             let sections: FileDialogFolderPanel.Sections?
             if let found, !skip, previous.map({ CFEqual($0.panel, found.panel) }) != true {
-                let finderFolders = FinderShortcutInterceptor.shared.readFinderWindowDirectories()
-                SharedConfig.shared.reload()
-                let favoriteFolders = FileDialogNavigation.favoriteFolders(
-                    paths: SharedConfig.shared.orderedFavoriteDirectories
-                )
-                let shortcutHint: String?
-                if SharedConfig.shared.globalOpenPathShortcut,
-                   SharedConfig.shared.isActionEnabled(MenuFeatureCatalog.goToDirectory),
-                   let shortcut = SharedConfig.shared.shortcut(forActionId: FinderKeyTakeover.goToDirectoryActionId) {
-                    shortcutHint = shortcut.displayString
-                } else {
-                    shortcutHint = nil
-                }
-                sections = FileDialogFolderPanel.Sections(
-                    finder: finderFolders,
-                    favorites: favoriteFolders,
-                    searchShortcutHint: shortcutHint
-                )
+                sections = buildSections()
             } else {
                 sections = nil
             }
@@ -228,29 +261,24 @@ final class FileDialogNavigationService: ObservableObject {
                 self.scanning = false
                 guard round == self.session, !self.jumping else { return }
                 if !dismissedStillOpen { self.dismissedDialog = nil }
-                guard let found, !skip, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+                // 若在后台扫描期间用户刚好点了悬浮窗内嵌搜索框导致本 App 激活，保留当前悬浮窗不误藏。
+                let currentFrontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+                if currentFrontPID == myPID, self.isInlineSearchActive, self.dialog != nil {
+                    return
+                }
+                guard let found, !skip, currentFrontPID == frontPID else {
                     self.hide()
                     return
                 }
                 self.dialog = found
                 self.panel.display(kind: found.kind, bounds: found.bounds, sections: sections)
-                // 拖动、缩放、关闭通知并非所有宿主都会发出，仅在面板可见期间校准位置。
-                if self.follow == nil {
-                    self.follow = Timer.scheduledTimer(withTimeInterval: 0.22, repeats: true) { [weak self] _ in
-                        self?.scan()
-                    }
-                }
+                self.ensureFollowTimer()
             }
         }
     }
 
-    private func jump(to directory: URL) {
-        guard let dialog, !jumping else { return }
-        jump(dialog: dialog, target: .directory(directory), waitForFocus: false)
-    }
-
-    private func jump(dialog targetDialog: SystemFileDialog, target: FileDialogNavigation.Target, waitForFocus: Bool) {
-        guard !jumping else { return }
+    private func jump(target: FileDialogNavigation.Target, waitForFocus: Bool) {
+        guard let targetDialog = dialog, !jumping else { return }
         jumping = true
         let round = session
         let keyCode = FinderShortcutInterceptor.chord(for: ActionShortcut(key: "g", modifiers: 0))?.keyCode ?? kVK_ANSI_G
@@ -324,6 +352,11 @@ private struct SystemFileDialog {
     }
 
     var exists: Bool { panel.identifier == kind.rawValue }
+
+    func currentBounds() -> CGRect? {
+        guard let frame = panel.windowAXFrame, !frame.isEmpty else { return nil }
+        return frame
+    }
 
     func currentDirectory() -> URL? {
         guard let value = panel.copyAttribute(kAXDocumentAttribute) as? String,

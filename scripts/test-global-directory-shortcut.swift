@@ -28,9 +28,9 @@ struct GlobalDirectoryShortcutTests {
         precondition(!ServiceShortcutSync.defaultShowsServicesMenu, "在服务中显示 FinderRight 应默认关闭")
         let application = DialogTestApplication.shared as! DialogTestApplication
         application.setActivationPolicy(.prohibited)
-        if CommandLine.arguments.contains("--file-dialog-quick-search") || CommandLine.arguments.count == 1 {
-            try testFileDialogQuickSearchMode()
-            if CommandLine.arguments.contains("--file-dialog-quick-search") { return }
+        if CommandLine.arguments.contains("--file-dialog-inline-search") || CommandLine.arguments.count == 1 {
+            try testFileDialogInlineSearch()
+            if CommandLine.arguments.contains("--file-dialog-inline-search") { return }
         }
         if CommandLine.arguments.contains("--quick-search-refresh") || CommandLine.arguments.count == 1 {
             try testSubmitDuringIndexRefresh()
@@ -2908,13 +2908,13 @@ struct GlobalDirectoryShortcutTests {
         print("✓ 索引启停、切换监听、扫描失败恢复与退出清理通过")
     }
 
-    static func testFileDialogQuickSearchMode() throws {
+    static func testFileDialogInlineSearch() throws {
         let fm = FileManager.default
-        let base = fm.temporaryDirectory.appendingPathComponent("finderright-dialog-qs-\(UUID().uuidString)", isDirectory: true)
+        let base = fm.temporaryDirectory.appendingPathComponent("finderright-dialog-inline-\(UUID().uuidString)", isDirectory: true)
         let docs = base.appendingPathComponent("Docs", isDirectory: true)
         let apps = base.appendingPathComponent("Applications", isDirectory: true)
-        let file = docs.appendingPathComponent("budget-2026.pdf")
-        let fakeApp = apps.appendingPathComponent("DemoNotes.app", isDirectory: true)
+        let file = docs.appendingPathComponent("invoice-2026.pdf")
+        let fakeApp = apps.appendingPathComponent("SampleTool.app", isDirectory: true)
         try fm.createDirectory(at: docs, withIntermediateDirectories: true)
         try fm.createDirectory(at: fakeApp, withIntermediateDirectories: true)
         try Data("pdf".utf8).write(to: file)
@@ -2922,10 +2922,9 @@ struct GlobalDirectoryShortcutTests {
 
         let config = SharedConfig(fileURL: base.appendingPathComponent("config.plist"))
         config.favoriteDirectories = [docs.path]
-        let snapshot = base.appendingPathComponent("index.bin")
         let service = FileSearchIndexService(
             config: config,
-            snapshotURL: snapshot,
+            snapshotURL: base.appendingPathComponent("index.bin"),
             homePath: base.path,
             roots: [base.path],
             eventDebounceInterval: 0,
@@ -2935,117 +2934,67 @@ struct GlobalDirectoryShortcutTests {
         )
         service.start()
         service.setEnabled(true)
-        let deadline = Date(timeIntervalSinceNow: 5)
-        while Date() < deadline {
-            if case .ready = service.state, !service.search(query: "budget-2026").isEmpty { break }
+        defer { service.prepareForTermination() }
+
+        let indexDeadline = Date(timeIntervalSinceNow: 5)
+        while Date() < indexDeadline {
+            if case .ready = service.state, !service.search(query: "invoice-2026").isEmpty { break }
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
         }
-        precondition(!service.search(query: "budget-2026").isEmpty, "索引应包含测试文档")
+        precondition(!service.search(query: "invoice-2026").isEmpty, "索引应包含测试文件")
 
-        // 1. 打开窗口模式：禁止固定、禁止动作层、过滤 .app；回车选中文件，⌘↩ 跳父目录。
-        var pickedOpen: FileDialogNavigation.Target?
-        var cancelledOpen = 0
-        let openTarget = FileDialogQuickSearchTarget(
-            kind: .open,
-            appName: "Preview",
-            select: { pickedOpen = $0 },
-            cancel: { cancelledOpen += 1 }
-        )
-        let openController = QuickSearchController(
-            dialogTarget: openTarget,
-            indexService: service,
-            config: config,
-            homeCache: QuickSearchHomeCache(config: config, indexService: service)
-        )
-        precondition(openController.isDialogModeForTesting, "应处于文件对话框定位模式")
-        openController.togglePin()
-        precondition(!openController.isPinned, "对话框模式下禁止固定快速搜索窗口")
-        openController.updateQueryForTesting(">zip", immediate: true)
-        precondition(openController.currentLayerForTesting == QuickSearchLayer.search, "对话框模式下输入 > 不得切入动作层")
-        openController.openActionsForCurrentSelection()
-        precondition(openController.currentLayerForTesting == QuickSearchLayer.search, "对话框模式下 ⌘K 不得切入动作层")
+        let panel = FileDialogFolderPanel(indexService: service, config: config, homePath: base.path)
+        var picked: FileDialogNavigation.Target?
+        panel.pickedTarget = { target, _ in picked = target }
+        panel.prepareForTesting(kind: .open, sections: .init(finder: [], favorites: [docs]))
 
-        openController.updateQueryForTesting("DemoNotes", immediate: true)
-        let appWait = Date(timeIntervalSinceNow: 2)
-        while Date() < appWait && openController.searchQueryForTesting != "DemoNotes" {
-            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
-        }
+        // 1. 过滤 .app 应用包。
+        panel.updateQueryForTesting("SampleTool")
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.08))
-        precondition(openController.searchItemsForTesting.allSatisfy { !$0.isApplication }, "对话框模式下应过滤 .app 应用结果")
+        precondition(panel.searchResultsForTesting.allSatisfy { !$0.isApplication }, "悬浮窗内嵌搜索应过滤 .app 应用结果")
 
-        openController.updateQueryForTesting("budget-2026", immediate: true)
-        let fileWait = Date(timeIntervalSinceNow: 2)
-        while Date() < fileWait && !openController.searchItemsForTesting.contains(where: { $0.path == file.path }) {
+        // 2. 打开窗口：搜到文件回车回调 .file，⌘↩ 仅跳父目录。
+        panel.updateQueryForTesting("invoice-2026")
+        let searchDeadline = Date(timeIntervalSinceNow: 2)
+        while Date() < searchDeadline && !panel.searchResultsForTesting.contains(where: { $0.path == file.path }) {
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
         }
-        precondition(openController.searchItemsForTesting.contains(where: { $0.path == file.path }), "对话框模式应能搜到测试文件")
-        openController.selectSearchItemForTesting(file.path)
-        openController.submitCurrentLayerForTesting(isCommand: false)
-        precondition(pickedOpen == .file(file.standardizedFileURL), "打开窗口回车选文件应回调 .file，实际：\(String(describing: pickedOpen))")
-        precondition(cancelledOpen == 0, "选中并跳转后不应再触发 cancel")
+        precondition(panel.searchResultsForTesting.contains(where: { $0.path == file.path }), "悬浮窗内嵌搜索应命中目标文件")
+        panel.selectResultForTesting(file.path)
+        panel.submitSelectedForTesting(directoryOnly: false)
+        precondition(picked == .file(file.standardizedFileURL), "打开窗口提交文件应定位并选中文件")
+        precondition(panel.queryForTesting.isEmpty, "提交后应清空内嵌搜索词")
 
-        // 2. 打开窗口按 ⌘↩ 仅跳转到所在父目录。
-        var pickedParent: FileDialogNavigation.Target?
-        let parentController = QuickSearchController(
-            initialPath: "budget-2026",
-            dialogTarget: FileDialogQuickSearchTarget(kind: .open, appName: "Preview", select: { pickedParent = $0 }, cancel: {}),
-            indexService: service,
-            config: config,
-            homeCache: QuickSearchHomeCache(config: config, indexService: service)
-        )
-        let parentWait = Date(timeIntervalSinceNow: 2)
-        while Date() < parentWait && !parentController.searchItemsForTesting.contains(where: { $0.path == file.path }) {
+        picked = nil
+        panel.updateQueryForTesting("invoice-2026")
+        let parentDeadline = Date(timeIntervalSinceNow: 2)
+        while Date() < parentDeadline && !panel.searchResultsForTesting.contains(where: { $0.path == file.path }) {
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
         }
-        parentController.selectSearchItemForTesting(file.path)
-        parentController.submitCurrentLayerForTesting(isCommand: true)
-        precondition(pickedParent == .directory(docs.standardizedFileURL), "打开窗口按 ⌘↩ 应仅跳转所在父目录")
+        panel.selectResultForTesting(file.path)
+        panel.submitSelectedForTesting(directoryOnly: true)
+        precondition(picked == .directory(docs.standardizedFileURL), "打开窗口按 ⌘↩ 应仅跳转所在父目录")
 
-        // 3. 保存窗口模式：选文件安全跳父目录；切回常规搜索后恢复动作层与固定能力。
-        var pickedSave: FileDialogNavigation.Target?
-        let saveController = QuickSearchController(
-            initialPath: "budget-2026",
-            dialogTarget: FileDialogQuickSearchTarget(kind: .save, appName: "TextEdit", select: { pickedSave = $0 }, cancel: {}),
-            indexService: service,
-            config: config,
-            homeCache: QuickSearchHomeCache(config: config, indexService: service)
-        )
-        let saveWait = Date(timeIntervalSinceNow: 2)
-        while Date() < saveWait && !saveController.searchItemsForTesting.contains(where: { $0.path == file.path }) {
+        // 3. 保存窗口：选中文件安全跳到父目录；路径模式支持 Tab 补全。
+        picked = nil
+        panel.prepareForTesting(kind: .save, sections: .init(finder: [], favorites: [docs]))
+        panel.updateQueryForTesting("invoice-2026")
+        let saveDeadline = Date(timeIntervalSinceNow: 2)
+        while Date() < saveDeadline && !panel.searchResultsForTesting.contains(where: { $0.path == file.path }) {
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
         }
-        saveController.selectSearchItemForTesting(file.path)
-        saveController.submitCurrentLayerForTesting(isCommand: false)
-        precondition(pickedSave == .directory(docs.standardizedFileURL), "保存窗口选文件应安全跳到所在父目录")
+        panel.selectResultForTesting(file.path)
+        panel.submitSelectedForTesting(directoryOnly: false)
+        precondition(picked == .directory(docs.standardizedFileURL), "保存窗口选文件应安全跳转到所在父目录")
 
-        // 4. 切回常规搜索恢复受限能力，关闭未选时触发 cancel。
-        var cancelledExit = 0
-        let exitController = QuickSearchController(
-            dialogTarget: FileDialogQuickSearchTarget(kind: .open, appName: "Preview", select: { _ in }, cancel: { cancelledExit += 1 }),
-            indexService: service,
-            config: config,
-            homeCache: QuickSearchHomeCache(config: config, indexService: service)
-        )
-        exitController.exitDialogModeForTesting()
-        precondition(!exitController.isDialogModeForTesting && cancelledExit == 1, "切回常规搜索应解除对话框绑定并回调 cancel")
-        exitController.togglePin()
-        precondition(exitController.isPinned, "切回常规搜索后应恢复固定能力")
-        exitController.updateQueryForTesting(">", immediate: true)
-        precondition(exitController.currentLayerForTesting == QuickSearchLayer.actions, "切回常规搜索后应恢复 > 动作层")
-        exitController.close(restoreFocus: false)
-
-        var cancelledClose = 0
-        let closeController = QuickSearchController(
-            dialogTarget: FileDialogQuickSearchTarget(kind: .open, appName: "Preview", select: { _ in }, cancel: { cancelledClose += 1 }),
-            indexService: service,
-            config: config,
-            homeCache: QuickSearchHomeCache(config: config, indexService: service)
-        )
-        closeController.close(restoreFocus: false)
-        precondition(cancelledClose == 1, "直接关闭对话框定位模式应触发 cancel")
-
-        service.prepareForTermination()
-        print("✓ 文件对话框联动快速搜索模式及功能限制通过")
+        panel.updateQueryForTesting(base.path + "/Do")
+        let tabDeadline = Date(timeIntervalSinceNow: 2)
+        while Date() < tabDeadline && panel.searchResultsForTesting.isEmpty {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+        }
+        precondition(panel.triggerTabCompletionForTesting(), "路径模式应支持 Tab 自动补全")
+        precondition(panel.queryForTesting.hasSuffix("/Docs/"), "Tab 补全应补齐目录路径，实际：\(panel.queryForTesting)")
+        print("✓ 文件对话框悬浮窗内嵌快速搜索通过")
     }
 
     static func canRegister(_ shortcut: ActionShortcut,
