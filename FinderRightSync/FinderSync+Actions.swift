@@ -435,6 +435,30 @@ extension FinderSync {
         transferToOtherFolder(mode: .copy)
     }
 
+    @objc func addFavoriteDirectory(_ sender: NSMenuItem) {
+        toggleFavoriteDirectory(remove: false)
+    }
+
+    @objc func removeFavoriteDirectory(_ sender: NSMenuItem) {
+        toggleFavoriteDirectory(remove: true)
+    }
+
+    private func toggleFavoriteDirectory(remove: Bool) {
+        guard let target = favoriteToggleTarget else {
+            logToFile("toggleFavoriteDirectory: no target"); return
+        }
+        logToFile("toggleFavoriteDirectory ipc (async) → remove=\(remove) dir=\(target.lastPathComponent)")
+        IPCClient.shared.callAsync(action: "toggleFavoriteDirectory", payload: [
+            "directory": .string(target.path),
+            "remove": .bool(remove)
+        ]) { r in
+            logToFile("toggleFavoriteDirectory ipc result: success=\(r.success) msg=\(r.message ?? "")")
+            if !r.success {
+                ClipboardToast.show(message: r.message ?? self.L("更新常用目录失败"), style: .failure)
+            }
+        }
+    }
+
     private func transferToOtherFolder(mode: FileTransferCheck.Mode) {
         let urls = currentContext().selectedItems
         guard !urls.isEmpty else {

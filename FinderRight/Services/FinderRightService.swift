@@ -213,6 +213,8 @@ final class FinderRightService {
             return transferItems(req)
         case "chooseTransferDestination":
             return chooseTransferDestination(req)
+        case "toggleFavoriteDirectory":
+            return toggleFavoriteDirectory(req)
         case "copyFileContent":
             return copyFileContent(req)
         case "copyAdaptiveLink":

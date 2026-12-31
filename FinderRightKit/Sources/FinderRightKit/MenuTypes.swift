@@ -233,6 +233,13 @@ public enum SelectionHiddenState: Equatable {
     case uncertain  // 状态读不全或选区超过 50 项 → 「隐藏与取消隐藏」子菜单
 }
 
+/// 右键目标目录与「常用目录」的关系（用于「添加到常用目录 / 移出常用目录」）
+public enum FavoriteDirectoryToggleState: Equatable {
+    case none      // 非单目录场景或目标目录不在安全允许范围内
+    case canAdd    // 尚未在常用目录中，可添加
+    case canRemove // 已在常用目录中，可移出
+}
+
 /// 纯数据菜单树输入上下文
 public struct MenuBuildInput: Equatable {
     public var location: MenuTargetLocation
@@ -270,6 +277,8 @@ public struct MenuBuildInput: Equatable {
     public var allowsSelectionSource: Bool
     /// 当前选区在隐藏标记方面的聚合状态（默认 .none 表示不展示菜单项）
     public var selectionHiddenState: SelectionHiddenState
+    /// 右键目标目录在常用目录中的状态（默认 .none 表示不展示菜单项）
+    public var favoriteToggleState: FavoriteDirectoryToggleState
 
     public init(
         location: MenuTargetLocation,
@@ -297,7 +306,8 @@ public struct MenuBuildInput: Equatable {
         hasAvailablePrinters: Bool = false,
         allowsDirectorySource: Bool = true,
         allowsSelectionSource: Bool = true,
-        selectionHiddenState: SelectionHiddenState = .none
+        selectionHiddenState: SelectionHiddenState = .none,
+        favoriteToggleState: FavoriteDirectoryToggleState = .none
     ) {
         self.location = location
         self.selection = selection
@@ -325,6 +335,7 @@ public struct MenuBuildInput: Equatable {
         self.allowsDirectorySource = allowsDirectorySource
         self.allowsSelectionSource = allowsSelectionSource
         self.selectionHiddenState = selectionHiddenState
+        self.favoriteToggleState = favoriteToggleState
     }
 }
 

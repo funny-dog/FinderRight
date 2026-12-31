@@ -4,6 +4,30 @@ import Darwin
 /// 「移动到 / 复制到常用目录」的纯逻辑：菜单显示名与移动前检查。扩展与主 App 共用。
 public enum FavoriteDirectories {
 
+    /// 统一规范化常用目录路径（去除多余的 `..` 与尾斜杠），用于去重与匹配。
+    public static func normalizedPath(_ path: String) -> String {
+        URL(fileURLWithPath: path).standardizedFileURL.path
+    }
+
+    public static func contains(_ path: String, in paths: [String]) -> Bool {
+        let target = normalizedPath(path)
+        return paths.contains { normalizedPath($0) == target }
+    }
+
+    /// 尝试追加常用目录；已存在时返回 nil，调用方可区分「已添加」与「已在列表中」。
+    public static func adding(_ path: String, to paths: [String]) -> [String]? {
+        let target = normalizedPath(path)
+        guard !contains(target, in: paths) else { return nil }
+        return paths + [target]
+    }
+
+    /// 尝试移出常用目录；列表中不存在时返回 nil。
+    public static func removing(_ path: String, from paths: [String]) -> [String]? {
+        let target = normalizedPath(path)
+        let filtered = paths.filter { normalizedPath($0) != target }
+        return filtered.count == paths.count ? nil : filtered
+    }
+
     /// 子菜单里每个常用目录的显示名：默认取目录名；目录名重复时附上上级路径加以区分
     /// （如两个 Downloads：「Downloads — ~」「Downloads — /Volumes/E」）。
     public static func displayNames(for paths: [String], home: String) -> [String] {

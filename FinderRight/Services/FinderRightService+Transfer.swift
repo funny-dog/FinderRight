@@ -4,9 +4,71 @@ import FinderRightKit
 
 private func L(_ key: String) -> String { NSLocalizedString(key, comment: "notification") }
 
+extension Notification.Name {
+    /// 右键菜单增删常用目录后通知设置页「常用目录」即时刷新
+    static let favoriteDirectoriesDidChange = Notification.Name("com.finderright.favoriteDirectoriesDidChange")
+}
+
 // MARK: - 移动到 / 复制到
 
 extension FinderRightService {
+
+    /// 右键菜单将文件夹添加到常用目录或从中移出。
+    /// `directory` 已由 handle() 按 `.destination` 策略通过白名单校验，与设置页添加保持同一安全边界。
+    func toggleFavoriteDirectory(_ req: IPCRequest) -> IPCResponse {
+        guard let rawPath = req.payload["directory"]?.stringValue else {
+            return IPCResponse(id: req.id, success: false, message: "toggleFavoriteDirectory 参数缺失")
+        }
+        let remove = req.payload["remove"]?.boolValue ?? false
+        SharedConfig.shared.reload()
+        guard SharedConfig.shared.isActionEnabled(MenuFeatureCatalog.toggleFavoriteDirectory) else {
+            return IPCResponse(id: req.id, success: false, message: L("此功能已关闭，请在设置中启用"))
+        }
+
+        let path = FavoriteDirectories.normalizedPath(rawPath)
+        let name = URL(fileURLWithPath: path).lastPathComponent
+        let current = SharedConfig.shared.favoriteDirectories
+
+        if remove {
+            guard let updated = FavoriteDirectories.removing(path, from: current) else {
+                let message = String(format: L("「%@」已不在常用目录中"), name)
+                DispatchQueue.main.async { ClipboardToast.show(message: message, style: .success) }
+                return IPCResponse(id: req.id, success: true, message: message)
+            }
+            SharedConfig.shared.favoriteDirectories = updated
+            let remaining = Set(updated.map(FavoriteDirectories.normalizedPath))
+            let cleanedLastUsed = SharedConfig.shared.favoriteLastUsed.filter {
+                remaining.contains(FavoriteDirectories.normalizedPath($0.key))
+            }
+            if cleanedLastUsed.count != SharedConfig.shared.favoriteLastUsed.count {
+                SharedConfig.shared.favoriteLastUsed = cleanedLastUsed
+            }
+            DispatchQueue.main.async {
+                QuickSearchHomeCache.shared.prewarm()
+                NotificationCenter.default.post(name: .favoriteDirectoriesDidChange, object: nil)
+                ClipboardToast.show(message: String(format: L("已移出常用目录：%@"), name), style: .success)
+            }
+            return IPCResponse(id: req.id, success: true, message: nil)
+        }
+
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue else {
+            return IPCResponse(id: req.id, success: false, message: String(format: L("目录不存在：%@"), name))
+        }
+        guard let updated = FavoriteDirectories.adding(path, to: current) else {
+            DispatchQueue.main.async {
+                ClipboardToast.show(message: String(format: L("已在常用目录中：%@"), name), style: .success)
+            }
+            return IPCResponse(id: req.id, success: true, message: nil)
+        }
+        SharedConfig.shared.favoriteDirectories = updated
+        DispatchQueue.main.async {
+            QuickSearchHomeCache.shared.prewarm()
+            NotificationCenter.default.post(name: .favoriteDirectoriesDidChange, object: nil)
+            ClipboardToast.show(message: String(format: L("已添加到常用目录：%@"), name), style: .success)
+        }
+        return IPCResponse(id: req.id, success: true, message: nil)
+    }
 
     // MARK: - 移动到 / 复制到
 

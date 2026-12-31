@@ -84,6 +84,10 @@ struct FavoritesTab: View {
             sortByRecent = SharedConfig.shared.favoriteSortByRecent
             lastUsed = SharedConfig.shared.favoriteLastUsed
         }
+        .onReceive(NotificationCenter.default.publisher(for: .favoriteDirectoriesDidChange)) { _ in
+            paths = SharedConfig.shared.favoriteDirectories
+            lastUsed = SharedConfig.shared.favoriteLastUsed
+        }
         .task(id: paths) {
             while !Task.isCancelled {
                 directoryStatus.refresh(paths)
@@ -271,11 +275,13 @@ struct FavoritesTab: View {
     private enum AppendResult { case added, duplicate, notAllowed }
 
     private static func append(_ url: URL, to list: inout [String]) -> AppendResult {
-        let path = url.standardizedFileURL.path
-        guard !list.contains(path) else { return .duplicate }
+        let path = FavoriteDirectories.normalizedPath(url.path)
+        guard !FavoriteDirectories.contains(path, in: list) else { return .duplicate }
         // 与执行移动 / 复制时相同的白名单：只放行真实主目录与 /Volumes 下、且非完全磁盘访问专属数据的目录
         guard FinderRightService.isPathAllowed(path, role: .destination) else { return .notAllowed }
-        list.append(path)
+        if let updated = FavoriteDirectories.adding(path, to: list) {
+            list = updated
+        }
         return .added
     }
 }

@@ -1316,5 +1316,51 @@ enum MenuTests {
             config.resetToDefaults()
             try assertTrue(!SharedConfig(fileURL: url).globalOpenPathShortcut, "恢复默认后关闭")
         }
+
+        runTest("常用目录：adding / removing / contains 标准化路径去重与移出") {
+            let initial = ["/Users/test/Projects", "/Users/test/Archive/"]
+            try assertTrue(FavoriteDirectories.contains("/Users/test/Archive", in: initial))
+            try assertNil(FavoriteDirectories.adding("/Users/test/Projects/", to: initial), "重复路径应返回 nil")
+            let added = FavoriteDirectories.adding("/Users/test/Docs/", to: initial)
+            try assertEqual(added, ["/Users/test/Projects", "/Users/test/Archive/", "/Users/test/Docs"])
+            let removed = FavoriteDirectories.removing("/Users/test/Archive", from: added ?? [])
+            try assertEqual(removed, ["/Users/test/Projects", "/Users/test/Docs"])
+            try assertNil(FavoriteDirectories.removing("/Users/test/Missing", from: removed ?? []))
+        }
+
+        runTest("右键菜单常用目录切换：默认关闭、按状态切换添加/移出且仅在文件夹与空白处预览出现") {
+            let allIds = MenuFeatureCatalog.all.map(\.id)
+            try assertTrue(allIds.contains(MenuFeatureCatalog.toggleFavoriteDirectory))
+            try assertTrue(MenuFeatureCatalog.disabledByDefault.contains(MenuFeatureCatalog.toggleFavoriteDirectory))
+            if let copyIdx = allIds.firstIndex(of: MenuFeatureCatalog.copyTo),
+               let favIdx = allIds.firstIndex(of: MenuFeatureCatalog.toggleFavoriteDirectory) {
+                try assertEqual(favIdx, copyIdx + 1, "添加到常用目录应紧随复制到之后")
+            }
+
+            let enabled: Set<String> = [MenuFeatureCatalog.toggleFavoriteDirectory]
+            let addNodes = MenuTreeBuilder.buildMenuTree(input: MenuBuildInput(
+                location: .items, selection: .singleFolder, enabledFeatureIds: enabled, favoriteToggleState: .canAdd
+            ))
+            try assertEqual(addNodes.count, 1)
+            try assertEqual(addNodes[0].titleKey, "添加到常用目录")
+            try assertEqual(addNodes[0].kind, .action(actionId: "addFavoriteDirectory", tag: 0))
+
+            let removeNodes = MenuTreeBuilder.buildMenuTree(input: MenuBuildInput(
+                location: .container, selection: .empty, enabledFeatureIds: enabled, favoriteToggleState: .canRemove
+            ))
+            try assertEqual(removeNodes.count, 1)
+            try assertEqual(removeNodes[0].titleKey, "移出常用目录")
+            try assertEqual(removeNodes[0].kind, .action(actionId: "removeFavoriteDirectory", tag: 0))
+
+            let hiddenNodes = MenuTreeBuilder.buildMenuTree(input: MenuBuildInput(
+                location: .items, selection: .singleFile(isTextEligible: true, isArchive: false),
+                enabledFeatureIds: enabled, favoriteToggleState: .none
+            ))
+            try assertTrue(hiddenNodes.isEmpty)
+
+            try assertTrue(MenuPreviewScene.folder.nodes(enabled: enabled, order: allIds, hasPrinter: false).count == 1)
+            try assertTrue(MenuPreviewScene.empty.nodes(enabled: enabled, order: allIds, hasPrinter: false).count == 1)
+            try assertTrue(MenuPreviewScene.text.nodes(enabled: enabled, order: allIds, hasPrinter: false).isEmpty)
+        }
     }
 }
