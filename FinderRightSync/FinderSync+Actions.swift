@@ -386,9 +386,9 @@ extension FinderSync {
     }
 
     @objc func pasteFiles(_ sender: NSMenuItem) {
-        // 粘贴目标始终是 Finder 当前正在浏览的目录（targetedURL），
-        // 而不是选中的项——否则当用户选中一个子文件夹时会错误地粘贴进去。
-        guard let destDir = FIFinderSyncController.default().targetedURL() else {
+        // 优先使用构建菜单时已按位置解析好的 commandDirectory（选中项/空白处为当前目录，侧边栏为光标所在目录），
+        // 避免选子文件夹时误粘进去，同时确保侧边栏右键粘贴落到光标所在项。
+        guard let destDir = commandDirectory ?? FIFinderSyncController.default().targetedURL() else {
             logToFile("pasteFiles: no destination directory"); return
         }
         let cutPaths = currentCutQueuePaths()

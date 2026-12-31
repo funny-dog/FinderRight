@@ -7,8 +7,34 @@ public enum MenuTargetLocation: Equatable {
     case sidebar   // 侧边栏（contextualMenuForSidebar）
     case items     // 选中项上（contextualMenuForItems）
 
+    /// 解析当前菜单上下文的目标目录。
+    /// 侧边栏右键时，Finder 的 `targetedURL()` 仍是窗口当前打开目录，而 `selectedItemURLs().first`
+    /// 才是光标右键点中的侧边栏目录，因此 `.sidebar` 在单选且确为目录时优先取 `selection.first`。
+    public func resolvedDirectory(target: URL?, selection: [URL]) -> URL? {
+        if self == .sidebar {
+            if selection.count == 1, let first = selection.first, Self.isDirectoryURL(first) {
+                return first
+            }
+            return target
+        }
+        return target ?? selection.first?.deletingLastPathComponent()
+    }
+
+    private static func isDirectoryURL(_ url: URL) -> Bool {
+        guard url.isFileURL else { return false }
+        var isDir: ObjCBool = false
+        if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) {
+            return isDir.boolValue
+        }
+        return url.hasDirectoryPath
+    }
+
     /// 右键选中项时只在同级新建。访达目标可以是所在目录或被点击的项目。
     public func newFileDirectory(target: URL?, selection: [URL]) -> URL? {
+        if self == .sidebar {
+            guard let dir = resolvedDirectory(target: target, selection: selection), dir.isFileURL else { return nil }
+            return dir
+        }
         guard let target, target.isFileURL else { return nil }
         guard self == .items, let first = selection.first else { return target }
         let parent = first.deletingLastPathComponent().standardizedFileURL

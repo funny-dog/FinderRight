@@ -353,7 +353,30 @@ class FinderSync: FIFinderSync {
         let config = SharedConfig.shared
         config.reload()
 
-        let (directory, selected, target) = currentContext()
+        let (_, selected, target) = currentContext()
+
+        // 先解析位置，再按位置确定目标目录（侧边栏右键时光标项在 selected.first，而 target 是当前窗口目录）
+        let location: MenuTargetLocation
+        let showsDiskUsage: Bool
+        switch menuKind {
+        case .contextualMenuForContainer:
+            location = .container
+            showsDiskUsage = true
+        case .contextualMenuForSidebar:
+            location = .sidebar
+            showsDiskUsage = false
+        case .contextualMenuForItems:
+            location = .items
+            showsDiskUsage = true
+        case .toolbarItemMenu:
+            location = .items
+            showsDiskUsage = false
+        @unknown default:
+            location = .items
+            showsDiskUsage = false
+        }
+
+        let directory = location.resolvedDirectory(target: target, selection: selected)
         let hasSelection = !selected.isEmpty
         let exts = selected.prefix(10).map { $0.pathExtension.lowercased() }.joined(separator: ",")
             + (selected.count > 10 ? "..." : "")
@@ -373,27 +396,6 @@ class FinderSync: FIFinderSync {
                 pushed += 1
             }
             if pushed > 0 { logToFile("menu(for:) badge refresh: \(pushed) cut item(s)") }
-        }
-
-        // 解析位置
-        let location: MenuTargetLocation
-        let showsDiskUsage: Bool
-        switch menuKind {
-        case .contextualMenuForContainer:
-            location = .container
-            showsDiskUsage = true
-        case .contextualMenuForSidebar:
-            location = .sidebar
-            showsDiskUsage = false
-        case .contextualMenuForItems:
-            location = .items
-            showsDiskUsage = true
-        case .toolbarItemMenu:
-            location = .items
-            showsDiskUsage = false
-        @unknown default:
-            location = .items
-            showsDiskUsage = false
         }
 
         typealias C = MenuFeatureCatalog

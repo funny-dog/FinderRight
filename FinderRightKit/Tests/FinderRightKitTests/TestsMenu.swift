@@ -1362,5 +1362,19 @@ enum MenuTests {
             try assertTrue(MenuPreviewScene.empty.nodes(enabled: enabled, order: allIds, hasPrinter: false).count == 1)
             try assertTrue(MenuPreviewScene.text.nodes(enabled: enabled, order: allIds, hasPrinter: false).isEmpty)
         }
+
+        runTest("侧边栏右键目录解析：优先取光标所在侧边栏项，而非窗口当前打开目录") {
+            let windowDir = URL(fileURLWithPath: "/Users/test", isDirectory: true)
+            let hoveredSidebar = URL(fileURLWithPath: "/Users/test/Desktop", isDirectory: true)
+            let selectedFile = URL(fileURLWithPath: "/Users/test/note.txt")
+
+            try assertEqual(MenuTargetLocation.sidebar.resolvedDirectory(target: windowDir, selection: [hoveredSidebar]), hoveredSidebar)
+            try assertEqual(MenuTargetLocation.sidebar.newFileDirectory(target: windowDir, selection: [hoveredSidebar]), hoveredSidebar)
+            try assertEqual(MenuTargetLocation.sidebar.resolvedDirectory(target: windowDir, selection: []), windowDir)
+
+            try assertEqual(MenuTargetLocation.container.resolvedDirectory(target: windowDir, selection: [hoveredSidebar]), windowDir)
+            try assertEqual(MenuTargetLocation.items.resolvedDirectory(target: windowDir, selection: [selectedFile]), windowDir)
+            try assertEqual(MenuTargetLocation.items.resolvedDirectory(target: nil, selection: [selectedFile]), windowDir)
+        }
     }
 }
