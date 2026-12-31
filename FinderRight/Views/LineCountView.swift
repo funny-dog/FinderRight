@@ -7,6 +7,8 @@ import FinderRightKit
 final class LineCountModel: ObservableObject {
     @Published private(set) var targetURL: URL?
     @Published private(set) var result: LineCountResult?
+    @Published private(set) var streamingProgress: LineCountProgress?
+    @Published private(set) var finalSettlingLanguages: Set<String> = []
     @Published private(set) var isLoading: Bool = false
     @Published private(set) var errorMessage: String?
     @Published var copiedFeedback: Bool = false
@@ -14,10 +16,13 @@ final class LineCountModel: ObservableObject {
     private let queue = DispatchQueue(label: "com.finderright.app.line-count-scan", qos: .userInitiated)
     private var scanRevision = 0
     private var scanOperation: BlockOperation?
+    private var clearSettlingWork: DispatchWorkItem?
 
     func open(at url: URL) {
         targetURL = url
         result = nil
+        streamingProgress = nil
+        clearSettlingHighlight()
         errorMessage = nil
         refresh()
     }
@@ -27,20 +32,33 @@ final class LineCountModel: ObservableObject {
         scanRevision += 1
         let revision = scanRevision
         scanOperation?.cancel()
+        streamingProgress = nil
+        clearSettlingHighlight()
         isLoading = true
         errorMessage = nil
 
         let operation = BlockOperation()
         operation.addExecutionBlock { [weak self, weak operation] in
             guard let operation, !operation.isCancelled else { return }
-            let countResult = LineCounter.count(at: url) {
-                operation.isCancelled
-            }
+            let countResult = LineCounter.count(
+                at: url,
+                isCancelled: { operation.isCancelled },
+                onProgress: { [weak self, weak operation] progress in
+                    DispatchQueue.main.async {
+                        guard let self, let operation, !operation.isCancelled,
+                              self.scanRevision == revision, self.isLoading else { return }
+                        self.streamingProgress = progress
+                    }
+                }
+            )
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.scanRevision == revision, !operation.isCancelled else { return }
+                let trailingUpdated = self.streamingProgress?.updatedLanguages ?? []
                 self.isLoading = false
+                self.streamingProgress = nil
                 if let countResult {
                     self.result = countResult
+                    self.scheduleFinalSettlingHighlight(trailingUpdated, revision: revision)
                 } else {
                     self.errorMessage = NSLocalizedString("无法统计该目录，请检查读取权限", comment: "")
                 }
@@ -54,7 +72,29 @@ final class LineCountModel: ObservableObject {
         scanRevision += 1
         scanOperation?.cancel()
         scanOperation = nil
+        streamingProgress = nil
+        clearSettlingHighlight()
         isLoading = false
+    }
+
+    private func clearSettlingHighlight() {
+        clearSettlingWork?.cancel()
+        clearSettlingWork = nil
+        finalSettlingLanguages = []
+    }
+
+    private func scheduleFinalSettlingHighlight(_ languages: Set<String>, revision: Int) {
+        clearSettlingHighlight()
+        guard !languages.isEmpty else { return }
+        finalSettlingLanguages = languages
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.scanRevision == revision else { return }
+            withAnimation(.easeOut(duration: 0.28)) {
+                self.finalSettlingLanguages = []
+            }
+        }
+        clearSettlingWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.48, execute: work)
     }
 
     func copyTable(to pasteboard: NSPasteboard = .general) {
@@ -73,6 +113,8 @@ final class LineCountModel: ObservableObject {
 struct LineCountView: View {
     @ObservedObject var model: LineCountModel
     @FRState private var isDropTargeted = false
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(FRThemeID.storageKey) private var themeRaw = FRThemeID.midnight.rawValue
 
     var body: some View {
@@ -82,7 +124,22 @@ struct LineCountView: View {
             contentArea
             if let result = model.result, !result.languages.isEmpty {
                 FRDivider()
-                footerSummary(result: result)
+                footerSummary(
+                    languageCount: result.languages.count,
+                    totalFiles: result.totalFiles,
+                    totalCode: result.totalCode,
+                    totalLines: result.totalLines,
+                    durationMs: result.durationMs
+                )
+            } else if let progress = model.streamingProgress, !progress.languages.isEmpty {
+                FRDivider()
+                footerSummary(
+                    languageCount: progress.languages.count,
+                    totalFiles: progress.totalFiles,
+                    totalCode: progress.totalCode,
+                    totalLines: progress.totalLines,
+                    durationMs: nil
+                )
             }
         }
         .frame(minWidth: 520, minHeight: 380)
@@ -171,10 +228,18 @@ struct LineCountView: View {
 
     @ViewBuilder
     private var contentArea: some View {
-        if model.isLoading && model.result == nil {
-            FRWorkingText(Text(NSLocalizedString("正在扫描并统计代码行数…", comment: "")))
-                .font(.system(size: 12.5, weight: .medium))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        if model.isLoading, let progress = model.streamingProgress, !progress.languages.isEmpty {
+            tableArea(
+                languages: progress.languages,
+                highlightedLanguages: progress.updatedLanguages,
+                isStreaming: true
+            )
+        } else if model.isLoading && model.result == nil {
+            VStack(spacing: 0) {
+                tableHeader
+                FRDivider()
+                LineCountSkeletonArea()
+            }
         } else if let error = model.errorMessage {
             VStack(spacing: 12) {
                 Spacer()
@@ -203,7 +268,11 @@ struct LineCountView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                tableArea(result: result)
+                tableArea(
+                    languages: result.languages,
+                    highlightedLanguages: reduceMotion ? [] : model.finalSettlingLanguages,
+                    isStreaming: false
+                )
             }
         } else {
             VStack(spacing: 10) {
@@ -226,34 +295,46 @@ struct LineCountView: View {
 
     // MARK: - 数据表格
 
-    private func tableArea(result: LineCountResult) -> some View {
-        VStack(spacing: 0) {
-            // 表头
-            HStack(spacing: 8) {
-                Text(NSLocalizedString("语言", comment: ""))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Text(NSLocalizedString("文件", comment: ""))
-                    .frame(width: 55, alignment: .trailing)
-                Text(NSLocalizedString("代码", comment: ""))
-                    .frame(width: 70, alignment: .trailing)
-                Text(NSLocalizedString("注释", comment: ""))
-                    .frame(width: 60, alignment: .trailing)
-                Text(NSLocalizedString("空白", comment: ""))
-                    .frame(width: 55, alignment: .trailing)
-                Text(NSLocalizedString("总计", comment: ""))
-                    .frame(width: 75, alignment: .trailing)
-            }
-            .font(.system(size: 11.5, weight: .semibold))
-            .foregroundColor(FRTheme.mute)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-            .background(FRTheme.card)
+    private var tableHeader: some View {
+        HStack(spacing: 8) {
+            Text(NSLocalizedString("语言", comment: ""))
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text(NSLocalizedString("文件", comment: ""))
+                .frame(width: 55, alignment: .trailing)
+            Text(NSLocalizedString("代码", comment: ""))
+                .frame(width: 70, alignment: .trailing)
+            Text(NSLocalizedString("注释", comment: ""))
+                .frame(width: 60, alignment: .trailing)
+            Text(NSLocalizedString("空白", comment: ""))
+                .frame(width: 55, alignment: .trailing)
+            Text(NSLocalizedString("总计", comment: ""))
+                .frame(width: 75, alignment: .trailing)
+        }
+        .font(.system(size: 11.5, weight: .semibold))
+        .foregroundColor(FRTheme.mute)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(FRTheme.card)
+    }
 
+    private func tableArea(
+        languages: [LanguageStats],
+        highlightedLanguages: Set<String>,
+        isStreaming: Bool
+    ) -> some View {
+        let languageIDs = languages.map(\.id)
+        return VStack(spacing: 0) {
+            tableHeader
             FRDivider()
 
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    ForEach(result.languages) { stat in
+                    ForEach(Array(languages.enumerated()), id: \.element.id) { index, stat in
+                        let framePosition = FRStreamRowFramePosition.resolve(
+                            at: index,
+                            ids: languageIDs,
+                            highlighted: highlightedLanguages
+                        )
                         HStack(spacing: 8) {
                             HStack(spacing: 6) {
                                 Circle()
@@ -283,32 +364,55 @@ struct LineCountView: View {
                                 .foregroundColor(FRTheme.text)
                         }
                         .font(.system(size: 12, design: .monospaced))
+                        .monospacedDigit()
                         .padding(.horizontal, 16)
                         .padding(.vertical, 6)
+                        .frStreamRowFrame(
+                            position: framePosition,
+                            dashed: isStreaming,
+                            dividerLeading: 30,
+                            colorScheme: colorScheme,
+                            reduceMotion: reduceMotion
+                        )
 
-                        FRDivider().opacity(0.5)
+                        if framePosition != .top && framePosition != .middle {
+                            FRDivider().opacity(0.5)
+                        }
                     }
                 }
+                .animation(reduceMotion || !isStreaming ? nil : .easeOut(duration: 0.18), value: languageIDs)
             }
         }
     }
 
     // MARK: - 底部统计汇总
 
-    private func footerSummary(result: LineCountResult) -> some View {
+    private func footerSummary(
+        languageCount: Int,
+        totalFiles: Int,
+        totalCode: Int,
+        totalLines: Int,
+        durationMs: Double?
+    ) -> some View {
         HStack(spacing: 16) {
-            Text(String(format: NSLocalizedString("语言：%d", comment: ""), result.languages.count))
-            Text(String(format: NSLocalizedString("文件：%d", comment: ""), result.totalFiles))
-            Text(String(format: NSLocalizedString("代码：%d 行", comment: ""), result.totalCode))
+            Text(String(format: NSLocalizedString("语言：%d", comment: ""), languageCount))
+            Text(String(format: NSLocalizedString("文件：%d", comment: ""), totalFiles))
+            Text(String(format: NSLocalizedString("代码：%d 行", comment: ""), totalCode))
                 .fontWeight(.semibold)
                 .foregroundColor(FRTheme.text)
-            Text(String(format: NSLocalizedString("总计：%d 行", comment: ""), result.totalLines))
+            Text(String(format: NSLocalizedString("总计：%d 行", comment: ""), totalLines))
             Spacer()
-            Text(String(format: "%.0f ms", result.durationMs))
-                .font(.system(size: 11.5, design: .monospaced))
-                .foregroundColor(FRTheme.mute)
+            if let durationMs {
+                Text(String(format: "%.0f ms", durationMs))
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .foregroundColor(FRTheme.mute)
+            } else {
+                FRWorkingText(Text(NSLocalizedString("正在统计…", comment: "")))
+                    .font(.system(size: 11.5, weight: .medium))
+            }
         }
         .font(.system(size: 12))
+        .monospacedDigit()
         .foregroundColor(FRTheme.mute)
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
@@ -344,6 +448,46 @@ struct LineCountView: View {
         case "Markdown": return .teal
         default: return FRTheme.mute
         }
+    }
+}
+
+// MARK: - 轻量静态骨架占位
+
+private struct LineCountSkeletonArea: View {
+    @Environment(\.colorScheme) private var colorScheme
+    private static let nameWidths: [CGFloat] = [74, 96, 62, 112, 82, 68]
+
+    var body: some View {
+        ZStack {
+            VStack(spacing: 0) {
+                ForEach(0..<Self.nameWidths.count, id: \.self) { idx in
+                    let fill = FRTheme.mute.opacity(colorScheme == .dark ? 0.16 : 0.11)
+                    let dim = FRTheme.mute.opacity(colorScheme == .dark ? 0.11 : 0.075)
+                    HStack(spacing: 8) {
+                        HStack(spacing: 6) {
+                            Circle().fill(fill).frame(width: 8, height: 8)
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .fill(fill)
+                                .frame(width: Self.nameWidths[idx], height: 10)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        RoundedRectangle(cornerRadius: 3, style: .continuous).fill(dim).frame(width: 24, height: 9).frame(width: 55, alignment: .trailing)
+                        RoundedRectangle(cornerRadius: 3, style: .continuous).fill(fill).frame(width: 40, height: 9).frame(width: 70, alignment: .trailing)
+                        RoundedRectangle(cornerRadius: 3, style: .continuous).fill(dim).frame(width: 30, height: 9).frame(width: 60, alignment: .trailing)
+                        RoundedRectangle(cornerRadius: 3, style: .continuous).fill(dim).frame(width: 28, height: 9).frame(width: 55, alignment: .trailing)
+                        RoundedRectangle(cornerRadius: 3, style: .continuous).fill(fill).frame(width: 44, height: 9).frame(width: 75, alignment: .trailing)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    FRDivider().opacity(0.5)
+                }
+                Spacer(minLength: 0)
+            }
+
+            FRCursorStatusPill(text: NSLocalizedString("正在扫描并统计代码行数…", comment: ""))
+                .offset(x: 20, y: -10)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 

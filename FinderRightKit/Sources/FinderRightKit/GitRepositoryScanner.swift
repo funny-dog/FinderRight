@@ -102,83 +102,149 @@ public enum GitRepositoryScanner {
         maxDepth: Int = 6,
         skipNames: Set<String> = defaultSkipNames
     ) -> [GitRepositoryItem] {
-        var foundURLs: [URL] = []
-        var visitedPaths = Set<String>()
-        let fm = FileManager.default
+        scan(
+            roots: roots,
+            maxDepth: maxDepth,
+            skipNames: skipNames,
+            concurrency: DiskUsage.defaultConcurrency,
+            progressInterval: 0.14,
+            isCancelled: { false },
+            onBatch: nil
+        )
+    }
 
-        for root in roots {
-            scanDirectory(
-                url: root.standardizedFileURL,
-                currentDepth: 1,
-                maxDepth: maxDepth,
-                skipNames: skipNames,
-                fileManager: fm,
-                found: &foundURLs,
-                visited: &visitedPaths
-            )
+    /// 并发流式扫描 Git 仓库：
+    /// - 复用 `BulkDirectoryAttributes` 一次系统调用同时判定 `.git` 与枚举子目录，配合 4 路工作窃取池并行遍历；
+    /// - 提供 `onBatch` 时按 `progressInterval` 节流流式回传新发现的仓库，前端可即时展示并操作。
+    public static func scan(
+        roots: [URL] = [FileManager.default.homeDirectoryForCurrentUser],
+        maxDepth: Int = 6,
+        skipNames: Set<String> = defaultSkipNames,
+        concurrency: Int = DiskUsage.defaultConcurrency,
+        progressInterval: TimeInterval = 0.14,
+        isCancelled: @escaping () -> Bool = { false },
+        onBatch: (([GitRepositoryItem]) -> Void)?
+    ) -> [GitRepositoryItem] {
+        guard !roots.isEmpty, !isCancelled() else { return [] }
+
+        struct DirTask {
+            let path: String
+            let depth: Int
         }
 
-        return foundURLs.map { url in
+        final class SharedScanState {
+            private let lock = NSLock()
+            private var visited = Set<String>()
+            private var allFound: [GitRepositoryItem] = []
+            private var pendingBatch: [GitRepositoryItem] = []
+            private var lastEmitTime: CFAbsoluteTime = 0
+
+            func claim(_ path: String) -> Bool {
+                lock.lock()
+                defer { lock.unlock() }
+                return visited.insert(path).inserted
+            }
+
+            func record(_ item: GitRepositoryItem, progressInterval: TimeInterval, wantsBatch: Bool) -> [GitRepositoryItem]? {
+                lock.lock()
+                defer { lock.unlock() }
+                allFound.append(item)
+                guard wantsBatch else { return nil }
+                pendingBatch.append(item)
+                let now = CFAbsoluteTimeGetCurrent()
+                if progressInterval <= 0 || now - lastEmitTime >= progressInterval {
+                    lastEmitTime = now
+                    let batch = pendingBatch
+                    pendingBatch.removeAll(keepingCapacity: true)
+                    return batch
+                }
+                return nil
+            }
+
+            func flushPending() -> [GitRepositoryItem] {
+                lock.lock()
+                defer { lock.unlock() }
+                let batch = pendingBatch
+                pendingBatch.removeAll(keepingCapacity: false)
+                return batch
+            }
+
+            func finalItems() -> [GitRepositoryItem] {
+                lock.lock()
+                defer { lock.unlock() }
+                return allFound
+            }
+        }
+
+        func makeRepoItem(atPath path: String) -> GitRepositoryItem {
+            let url = URL(fileURLWithPath: path, isDirectory: true)
             let branch = readBranch(at: url)
-            let attrs = try? fm.attributesOfItem(atPath: url.path)
+            let attrs = try? FileManager.default.attributesOfItem(atPath: path)
             let mtime = attrs?[.modificationDate] as? Date
             return GitRepositoryItem(url: url, branch: branch, lastModified: mtime)
-        }.sorted { (a, b) -> Bool in
+        }
+
+        let state = SharedScanState()
+        let pool = WorkStealingPool<DirTask>(workerLimit: concurrency, shouldStop: isCancelled)
+        let initialTasks = roots.map { DirTask(path: $0.standardizedFileURL.path, depth: 1) }
+
+        pool.run(initialItems: initialTasks) { startTask, shareIfNeeded in
+            var localStack: [DirTask] = [startTask]
+            var shareCooldown = 0
+            var isFirst = true
+
+            while let current = localStack.popLast() {
+                if isCancelled() { return }
+                guard state.claim(current.path) else {
+                    isFirst = false
+                    continue
+                }
+                guard let entries = try? BulkDirectoryAttributes.entries(atPath: current.path) else {
+                    isFirst = false
+                    continue
+                }
+                let wasFirst = isFirst
+                isFirst = false
+
+                if entries.contains(where: { $0.name == ".git" }) {
+                    let repo = makeRepoItem(atPath: current.path)
+                    if let batch = state.record(repo, progressInterval: progressInterval, wantsBatch: onBatch != nil),
+                       !isCancelled() {
+                        onBatch?(batch)
+                    }
+                    continue // 发现仓库后不再深入其子目录
+                }
+
+                guard current.depth <= maxDepth else { continue }
+
+                for entry in entries where entry.isDirectory {
+                    let name = entry.name
+                    if name.hasPrefix(".") || skipNames.contains(name) || name.hasPrefix(".venv") {
+                        continue
+                    }
+                    localStack.append(DirTask(
+                        path: PathFormatter.joinPath(current.path, name),
+                        depth: current.depth + 1
+                    ))
+                }
+
+                shareIfNeeded(&localStack, &shareCooldown, wasFirst)
+            }
+        }
+
+        if isCancelled() { return [] }
+        if let onBatch {
+            let remaining = state.flushPending()
+            if !remaining.isEmpty && !isCancelled() {
+                onBatch(remaining)
+            }
+        }
+
+        return state.finalItems().sorted { a, b in
             if let dateA = a.lastModified, let dateB = b.lastModified, dateA != dateB {
                 return dateA > dateB
             }
             return a.name.localizedStandardCompare(b.name) == .orderedAscending
-        }
-    }
-
-    private static func scanDirectory(
-        url: URL,
-        currentDepth: Int,
-        maxDepth: Int,
-        skipNames: Set<String>,
-        fileManager: FileManager,
-        found: inout [URL],
-        visited: inout Set<String>
-    ) {
-        let path = url.path
-        guard visited.insert(path).inserted else { return }
-
-        // 检查自身是否为 git 仓库
-        let gitPath = url.appendingPathComponent(".git").path
-        if fileManager.fileExists(atPath: gitPath) {
-            found.append(url)
-            return // 发现仓库后不再继续深入其子目录
-        }
-
-        guard currentDepth <= maxDepth else { return }
-
-        guard let contents = try? fileManager.contentsOfDirectory(
-            at: url,
-            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
-            options: [.skipsHiddenFiles]
-        ) else { return }
-
-        for item in contents {
-            var isDir: AnyObject?
-            try? (item as NSURL).getResourceValue(&isDir, forKey: .isDirectoryKey)
-            guard (isDir as? NSNumber)?.boolValue == true else { continue }
-
-            var isSymlink: AnyObject?
-            try? (item as NSURL).getResourceValue(&isSymlink, forKey: .isSymbolicLinkKey)
-            if (isSymlink as? NSNumber)?.boolValue == true { continue }
-
-            let name = item.lastPathComponent
-            if skipNames.contains(name) || name.hasPrefix(".venv") { continue }
-
-            scanDirectory(
-                url: item,
-                currentDepth: currentDepth + 1,
-                maxDepth: maxDepth,
-                skipNames: skipNames,
-                fileManager: fileManager,
-                found: &found,
-                visited: &visited
-            )
         }
     }
 }

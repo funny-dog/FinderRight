@@ -1377,6 +1377,83 @@ enum DeveloperTests {
             try assertTrue(tableLines[7].hasPrefix("Total lines: 9 | Time: "), "汇总尾行格式应正确")
         }
 
+        runTest("LineCounter 并发工作窃取与流式进度：多核一致性、跳过隐藏与忽略目录") {
+            let root = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: root) }
+
+            for i in 0..<8 {
+                let sub = root.appendingPathComponent("pkg-\(i)/src", isDirectory: true)
+                try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+                try "// comment\nlet x = \(i)\n\n".write(to: sub.appendingPathComponent("a\(i).swift"), atomically: true, encoding: .utf8)
+                try "# py\nprint(\(i))\n".write(to: sub.appendingPathComponent("b\(i).py"), atomically: true, encoding: .utf8)
+            }
+            // 隐藏目录与忽略目录应被跳过
+            let hidden = root.appendingPathComponent(".hidden", isDirectory: true)
+            try FileManager.default.createDirectory(at: hidden, withIntermediateDirectories: true)
+            try "let hidden = 1\n".write(to: hidden.appendingPathComponent("h.swift"), atomically: true, encoding: .utf8)
+
+            let serial = LineCounter.count(at: root, concurrency: 1, onProgress: nil)
+            let progressLock = NSLock()
+            var progressCount = 0
+            var lastFiles = 0
+            var monotonic = true
+            let parallel = LineCounter.count(
+                at: root,
+                concurrency: 4,
+                progressInterval: 0,
+                onProgress: { p in
+                    progressLock.lock()
+                    progressCount += 1
+                    if p.totalFiles < lastFiles { monotonic = false }
+                    lastFiles = p.totalFiles
+                    progressLock.unlock()
+                }
+            )
+            try assertEqual(parallel?.languages, serial?.languages, "4 路并发与单核语言统计必须完全一致")
+            try assertEqual(parallel?.totalFiles, 16)
+            try assertEqual(parallel?.totalCode, 16)
+            try assertTrue(monotonic, "流式进度文件数必须单调不倒退")
+            try assertTrue(progressCount > 0, "并发流式统计应产出进度回调")
+        }
+
+        runTest("GitRepositoryScanner 并发流式扫描：多核分批回传、不深入仓库子目录与跳过规则") {
+            let root = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: root) }
+
+            var expectedPaths = Set<String>()
+            for i in 0..<6 {
+                let repo = root.appendingPathComponent("group-\(i % 3)/repo-\(i)", isDirectory: true)
+                try FileManager.default.createDirectory(at: repo.appendingPathComponent(".git"), withIntermediateDirectories: true)
+                try "ref: refs/heads/main\n".write(to: repo.appendingPathComponent(".git/HEAD"), atomically: true, encoding: .utf8)
+                expectedPaths.insert(repo.standardizedFileURL.path)
+                // 仓库内部嵌套 .git 不应被重复扫出
+                let nested = repo.appendingPathComponent("sub/nested", isDirectory: true)
+                try FileManager.default.createDirectory(at: nested.appendingPathComponent(".git"), withIntermediateDirectories: true)
+            }
+            // node_modules 下的仓库应被跳过
+            let skipped = root.appendingPathComponent("node_modules/fake-repo", isDirectory: true)
+            try FileManager.default.createDirectory(at: skipped.appendingPathComponent(".git"), withIntermediateDirectories: true)
+
+            let batchLock = NSLock()
+            var streamedPaths = Set<String>()
+            var batchCalls = 0
+            let scanned = GitRepositoryScanner.scan(
+                roots: [root],
+                maxDepth: 5,
+                concurrency: 4,
+                progressInterval: 0,
+                onBatch: { batch in
+                    batchLock.lock()
+                    batchCalls += 1
+                    for item in batch { streamedPaths.insert(item.path) }
+                    batchLock.unlock()
+                }
+            )
+            try assertEqual(Set(scanned.map(\.path)), expectedPaths, "扫描结果应准确包含全部顶层仓库并跳过嵌套与忽略目录")
+            try assertEqual(streamedPaths, expectedPaths, "流式批次汇总应与最终结果完全一致")
+            try assertTrue(batchCalls > 0, "应产出流式仓库发现回调")
+        }
+
         runTest("GitRepositoryScanner.readBranch 标准仓库、分离头指针与 worktree") {
             let root = makeTempDirectory()
             defer { try? FileManager.default.removeItem(at: root) }

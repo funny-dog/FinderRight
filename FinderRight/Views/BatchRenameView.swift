@@ -331,19 +331,31 @@ struct BatchRenameView: View {
             }
             .padding(.top, 16).padding(.bottom, 6)
 
+            let entryPaths = entries.map(\.source.path)
+            let changedValidPaths = Set(entries.filter { $0.isChanged && $0.problem == nil }.map(\.source.path))
+
             FRCard {
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(entries.indices, id: \.self) { index in
-                            if index > 0 { FRDivider() }
                             let entry = entries[index]
+                            let framePosition = FRStreamRowFramePosition.resolve(
+                                at: index,
+                                ids: entryPaths,
+                                highlighted: changedValidPaths
+                            )
                             BatchRenamePreviewRow(
                                 entry: entry,
                                 diff: model.diff(for: entry),
                                 isExpanded: model.expandedSourcePath == entry.source.path,
                                 problemText: entry.problem.map(Self.text(for:)),
+                                framePosition: framePosition,
+                                isApplying: model.isApplying,
                                 onToggleExpand: { model.toggleExpanded(for: entry) }
                             )
+                            if index + 1 < entries.count && framePosition != .top && framePosition != .middle {
+                                FRDivider()
+                            }
                         }
                     }
                 }
@@ -448,7 +460,11 @@ private struct BatchRenamePreviewRow: View {
     let diff: BatchRenameNameDiff?
     let isExpanded: Bool
     let problemText: String?
+    var framePosition: FRStreamRowFramePosition = .none
+    var isApplying: Bool = false
     let onToggleExpand: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var oldName: String { entry.source.lastPathComponent }
     private var rowStableHash: String { QuickSearchActionCatalog.stableHash(entry.source.path) }
@@ -543,6 +559,14 @@ private struct BatchRenamePreviewRow: View {
         .font(.system(size: 12.5))
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
+        .frStreamRowFrame(
+            position: framePosition,
+            dashed: isApplying,
+            horizontalInset: 3,
+            dividerLeading: 12,
+            colorScheme: colorScheme,
+            reduceMotion: reduceMotion
+        )
     }
 
     private var tooltipText: String {

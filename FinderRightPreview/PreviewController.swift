@@ -34,6 +34,7 @@ final class PreviewController: NSViewController, QLPreviewingController, NSOutli
 
     private let outline = NSOutlineView()
     private let documentView = DocumentPreviewView()
+    private let skeletonView = PreviewSkeletonOverlayView()
     private var showingDocument = false
     private let status = PreviewShimmerLabel()
     private let workingStatus = PreviewShimmerLabel()
@@ -125,7 +126,8 @@ final class PreviewController: NSViewController, QLPreviewingController, NSOutli
         footer.spacing = 6
         footer.alignment = .centerY
         documentView.isHidden = true
-        for item in [scroll, documentView, footer] {
+        skeletonView.isHidden = true
+        for item in [scroll, documentView, skeletonView, footer] {
             item.translatesAutoresizingMaskIntoConstraints = false
             container.addSubview(item)
         }
@@ -134,6 +136,10 @@ final class PreviewController: NSViewController, QLPreviewingController, NSOutli
             documentView.leadingAnchor.constraint(equalTo: scroll.leadingAnchor),
             documentView.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
             documentView.bottomAnchor.constraint(equalTo: scroll.bottomAnchor),
+            skeletonView.topAnchor.constraint(equalTo: scroll.topAnchor),
+            skeletonView.leadingAnchor.constraint(equalTo: scroll.leadingAnchor),
+            skeletonView.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
+            skeletonView.bottomAnchor.constraint(equalTo: scroll.bottomAnchor),
             scroll.topAnchor.constraint(equalTo: container.topAnchor),
             scroll.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: container.trailingAnchor),
@@ -189,6 +195,7 @@ final class PreviewController: NSViewController, QLPreviewingController, NSOutli
         pendingFolders = 0
         sourceName = url.lastPathComponent
         outline.reloadData()
+        skeletonView.isHidden = false
         hideWorkingStatus()
         status.stringValue = text("Loading…")
         status.isShimmering = true
@@ -238,6 +245,7 @@ final class PreviewController: NSViewController, QLPreviewingController, NSOutli
                     current.cancel()
                     return
                 }
+                self.skeletonView.isHidden = true
                 if case .failure(let error as SystemFallback) = result {
                     // 按内容嗅探的文件不是文本（如 .DS_Store、可执行文件），交回系统显示默认图标预览。
                     self.status.isShimmering = false
@@ -644,5 +652,46 @@ final class PreviewController: NSViewController, QLPreviewingController, NSOutli
             label.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
         ])
         return cell
+    }
+}
+
+/// 异步解析大表格 / 压缩包 / 文档期间显示的轻量静态骨架占位（零定时器开销，结果返回即隐藏）
+private final class PreviewSkeletonOverlayView: NSView {
+    private static let rowWidths: [CGFloat] = [0.42, 0.58, 0.34, 0.50, 0.46, 0.38, 0.52]
+
+    override var isFlipped: Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.textBackgroundColor.setFill()
+        dirtyRect.fill()
+
+        let primary = NSColor.tertiaryLabelColor.withAlphaComponent(0.22)
+        let secondary = NSColor.tertiaryLabelColor.withAlphaComponent(0.14)
+        let divider = NSColor.separatorColor.withAlphaComponent(0.45)
+
+        // 顶部表头骨架条
+        let headerRect = NSRect(x: 0, y: 0, width: bounds.width, height: 28)
+        NSColor.controlBackgroundColor.withAlphaComponent(0.6).setFill()
+        headerRect.fill()
+        divider.setFill()
+        NSRect(x: 0, y: 27, width: bounds.width, height: 1).fill()
+
+        let rowHeight: CGFloat = 30
+        let contentWidth = max(120, bounds.width - 32)
+        for (idx, ratio) in Self.rowWidths.enumerated() {
+            let y = 36 + CGFloat(idx) * rowHeight
+            if y + 14 > bounds.height { break }
+
+            primary.setFill()
+            NSBezierPath(roundedRect: NSRect(x: 16, y: y, width: 14, height: 12), xRadius: 3, yRadius: 3).fill()
+            NSBezierPath(roundedRect: NSRect(x: 38, y: y + 1, width: contentWidth * ratio, height: 10), xRadius: 4, yRadius: 4).fill()
+
+            secondary.setFill()
+            let rightWidth: CGFloat = 52
+            NSBezierPath(roundedRect: NSRect(x: bounds.width - 16 - rightWidth, y: y + 1, width: rightWidth, height: 10), xRadius: 4, yRadius: 4).fill()
+
+            divider.setFill()
+            NSRect(x: 38, y: y + rowHeight - 8, width: max(0, bounds.width - 54), height: 0.5).fill()
+        }
     }
 }

@@ -337,7 +337,7 @@ private struct SettingsSidebar: View {
                                 if !isCompactSidebar {
                                     Text(group.titleKey)
                                         .font(.system(size: 11, weight: .semibold))
-                                        .foregroundColor(FRTheme.mute.opacity(0.85))
+                                        .foregroundColor(FRTheme.mute)
                                         .padding(.horizontal, 10)
                                         .padding(.bottom, 4)
                                 }
@@ -444,23 +444,28 @@ private struct SidebarItem: View {
         Button(action: action) {
             HStack(spacing: 10) {
                 Image(systemName: tab.icon)
-                    .font(.system(size: 14))
+                    .font(.system(size: 14, weight: isSelected ? .semibold : .medium))
                     .frame(width: 20)
-                    .foregroundColor(isSelected ? FRTheme.accentText : FRTheme.mute)
+                    .foregroundStyle(isSelected ? AnyShapeStyle(FRTheme.onAccent) : FRTheme.accentTextFill(for: colorScheme))
                 Text(LocalizedStringKey(tab.sidebarTitle))
-                    .font(.system(size: 13.5, weight: isSelected ? .semibold : .regular))
-                    .foregroundColor(isSelected ? FRTheme.text : FRTheme.mute)
+                    .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))
+                    .foregroundColor(isSelected ? FRTheme.onAccent : FRTheme.text)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(isSelected ? FRTheme.selectionFill(for: colorScheme) : AnyShapeStyle(isHovering ? FRTheme.hover : Color.clear))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(isSelected ? FRTheme.accent.opacity(0.18) : Color.clear, lineWidth: 1)
+                    .fill(
+                        isSelected
+                            ? FRTheme.accentFill(for: colorScheme)
+                            : (isHovering ? FRTheme.selectionFill(for: colorScheme) : AnyShapeStyle(Color.clear))
+                    )
+                    .shadow(
+                        color: isSelected ? FRTheme.accent.opacity(colorScheme == .dark ? 0.28 : 0.20) : .clear,
+                        radius: 4,
+                        y: 1
+                    )
             )
             .contentShape(Rectangle())
         }

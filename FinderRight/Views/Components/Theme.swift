@@ -1227,4 +1227,207 @@ extension View {
                     .opacity(isTargeted ? 1 : 0)
             }
     }
+
+    /// 统一的流式选区框与悬停背景修饰：实线框用于刚更新/已变更项，虚线框用于进行中项，连续行无缝衔接
+    func frStreamRowFrame(
+        position: FRStreamRowFramePosition,
+        isHovered: Bool = false,
+        dashed: Bool = false,
+        horizontalInset: CGFloat = 6,
+        dividerLeading: CGFloat = 40,
+        showsInternalDivider: Bool = true,
+        colorScheme: ColorScheme,
+        reduceMotion: Bool
+    ) -> some View {
+        let isHighlighted = position != .none
+        let fillOpacity: Double = dashed
+            ? (colorScheme == .dark ? 0.065 : 0.04)
+            : (colorScheme == .dark ? 0.09 : 0.055)
+        let strokeStyle = dashed
+            ? StrokeStyle(lineWidth: 1.25, dash: [4, 3])
+            : StrokeStyle(lineWidth: 1.5)
+
+        return self
+            .background(
+                ZStack {
+                    if isHighlighted {
+                        FRConnectedFillShape(position: position, radius: 4)
+                            .fill(FRTheme.accent.opacity(fillOpacity))
+                            .padding(.horizontal, horizontalInset)
+                    }
+                    if isHovered {
+                        FRTheme.hover
+                    }
+                }
+            )
+            .overlay(
+                ZStack(alignment: .bottom) {
+                    if showsInternalDivider && (position == .top || position == .middle) {
+                        FRDivider()
+                            .opacity(0.45)
+                            .padding(.leading, dividerLeading)
+                            .padding(.trailing, horizontalInset + 6)
+                    }
+                    if isHighlighted {
+                        FRConnectedBorderShape(position: position, radius: 4)
+                            .stroke(FRTheme.accentFill(for: colorScheme), style: strokeStyle)
+                            .opacity(dashed ? 0.78 : 1)
+                            .padding(.horizontal, horizontalInset)
+                    }
+                }
+                .allowsHitTesting(false)
+            )
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovered)
+            .animation(reduceMotion ? nil : .easeOut(duration: dashed ? 0.18 : 0.2), value: position)
+    }
+}
+
+// MARK: - 共享流式选区框与静态骨架状态胶囊
+
+/// 连续高亮行在选区框中的位置
+enum FRStreamRowFramePosition: Equatable {
+    case none
+    case single
+    case top
+    case middle
+    case bottom
+
+    static func resolve(
+        at index: Int,
+        ids: [String],
+        highlighted: Set<String>
+    ) -> FRStreamRowFramePosition {
+        guard !highlighted.isEmpty, index < ids.count, highlighted.contains(ids[index]) else {
+            return .none
+        }
+        let prev = index > 0 && highlighted.contains(ids[index - 1])
+        let next = index + 1 < ids.count && highlighted.contains(ids[index + 1])
+        switch (prev, next) {
+        case (false, false): return .single
+        case (false, true): return .top
+        case (true, true): return .middle
+        case (true, false): return .bottom
+        }
+    }
+}
+
+/// 兼容 macOS 13 的连续选区框填充形状
+struct FRConnectedFillShape: Shape {
+    let position: FRStreamRowFramePosition
+    var radius: CGFloat = 4
+
+    func path(in rect: CGRect) -> Path {
+        let r = min(radius, min(rect.width / 2, rect.height / 2))
+        let topR: CGFloat = (position == .single || position == .top) ? r : 0
+        let bottomR: CGFloat = (position == .single || position == .bottom) ? r : 0
+
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX + topR, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX - topR, y: rect.minY))
+        if topR > 0 {
+            path.addArc(center: CGPoint(x: rect.maxX - topR, y: rect.minY + topR), radius: topR, startAngle: .degrees(-90), endAngle: .degrees(0), clockwise: false)
+        }
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - bottomR))
+        if bottomR > 0 {
+            path.addArc(center: CGPoint(x: rect.maxX - bottomR, y: rect.maxY - bottomR), radius: bottomR, startAngle: .degrees(0), endAngle: .degrees(90), clockwise: false)
+        }
+        path.addLine(to: CGPoint(x: rect.minX + bottomR, y: rect.maxY))
+        if bottomR > 0 {
+            path.addArc(center: CGPoint(x: rect.minX + bottomR, y: rect.maxY - bottomR), radius: bottomR, startAngle: .degrees(90), endAngle: .degrees(180), clockwise: false)
+        }
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + topR))
+        if topR > 0 {
+            path.addArc(center: CGPoint(x: rect.minX + topR, y: rect.minY + topR), radius: topR, startAngle: .degrees(180), endAngle: .degrees(270), clockwise: false)
+        }
+        path.closeSubpath()
+        return path
+    }
+}
+
+/// 兼容 macOS 13 的连续选区框描边形状
+struct FRConnectedBorderShape: Shape {
+    let position: FRStreamRowFramePosition
+    var radius: CGFloat = 4
+
+    func path(in rect: CGRect) -> Path {
+        let inset = rect.insetBy(dx: 0.75, dy: 0)
+        let r = min(radius, min(inset.width / 2, inset.height / 2))
+        var path = Path()
+
+        switch position {
+        case .none:
+            break
+        case .single:
+            let box = rect.insetBy(dx: 0.75, dy: 0.75)
+            path.addRoundedRect(in: box, cornerSize: CGSize(width: r, height: r))
+        case .top:
+            let topY = rect.minY + 0.75
+            path.move(to: CGPoint(x: inset.minX, y: rect.maxY))
+            path.addLine(to: CGPoint(x: inset.minX, y: topY + r))
+            path.addArc(center: CGPoint(x: inset.minX + r, y: topY + r), radius: r, startAngle: .degrees(180), endAngle: .degrees(270), clockwise: false)
+            path.addLine(to: CGPoint(x: inset.maxX - r, y: topY))
+            path.addArc(center: CGPoint(x: inset.maxX - r, y: topY + r), radius: r, startAngle: .degrees(-90), endAngle: .degrees(0), clockwise: false)
+            path.addLine(to: CGPoint(x: inset.maxX, y: rect.maxY))
+        case .middle:
+            path.move(to: CGPoint(x: inset.minX, y: rect.minY))
+            path.addLine(to: CGPoint(x: inset.minX, y: rect.maxY))
+            path.move(to: CGPoint(x: inset.maxX, y: rect.minY))
+            path.addLine(to: CGPoint(x: inset.maxX, y: rect.maxY))
+        case .bottom:
+            let bottomY = rect.maxY - 0.75
+            path.move(to: CGPoint(x: inset.minX, y: rect.minY))
+            path.addLine(to: CGPoint(x: inset.minX, y: bottomY - r))
+            path.addArc(center: CGPoint(x: inset.minX + r, y: bottomY - r), radius: r, startAngle: .degrees(180), endAngle: .degrees(90), clockwise: true)
+            path.addLine(to: CGPoint(x: inset.maxX - r, y: bottomY))
+            path.addArc(center: CGPoint(x: inset.maxX - r, y: bottomY - r), radius: r, startAngle: .degrees(90), endAngle: .degrees(0), clockwise: true)
+            path.addLine(to: CGPoint(x: inset.maxX, y: rect.minY))
+        }
+        return path
+    }
+}
+
+/// 静态协作指针 + 主题色状态胶囊（用于骨架占位页居中提示，零持续重绘开销）
+struct FRCursorStatusPill: View {
+    let text: String
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            FRCursorPointerShape()
+                .fill(FRTheme.accentFill(for: colorScheme))
+                .overlay(
+                    FRCursorPointerShape()
+                        .stroke(FRTheme.onAccent.opacity(0.9), lineWidth: 1)
+                )
+                .frame(width: 12, height: 14)
+                .shadow(color: FRTheme.accent.opacity(0.3), radius: 3, y: 1)
+
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(FRTheme.onAccent.opacity(0.9))
+                    .frame(width: 5, height: 5)
+                Text(verbatim: text)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(FRTheme.onAccent)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(Capsule().fill(FRTheme.accentFill(for: colorScheme)))
+            .shadow(color: FRTheme.accent.opacity(colorScheme == .dark ? 0.35 : 0.24), radius: 8, y: 3)
+            .offset(x: 9, y: 11)
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+private struct FRCursorPointerShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX + rect.width * 0.08, y: rect.minY + rect.height * 0.06))
+        path.addLine(to: CGPoint(x: rect.maxX * 0.94, y: rect.midY * 0.96))
+        path.addLine(to: CGPoint(x: rect.midX * 1.02, y: rect.midY * 1.16))
+        path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.34, y: rect.maxY * 0.94))
+        path.closeSubpath()
+        return path
+    }
 }

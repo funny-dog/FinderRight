@@ -19,6 +19,34 @@ public struct LanguageStats: Identifiable, Equatable {
     }
 }
 
+/// 代码行数流式扫描进度快照
+public struct LineCountProgress: Equatable {
+    public let languages: [LanguageStats]
+    public let totalFiles: Int
+    public let totalCode: Int
+    public let totalComment: Int
+    public let totalBlank: Int
+    /// 本批次新增或行数增长的语言名集合
+    public let updatedLanguages: Set<String>
+    public var totalLines: Int { totalCode + totalComment + totalBlank }
+
+    public init(
+        languages: [LanguageStats],
+        totalFiles: Int,
+        totalCode: Int,
+        totalComment: Int,
+        totalBlank: Int,
+        updatedLanguages: Set<String>
+    ) {
+        self.languages = languages
+        self.totalFiles = totalFiles
+        self.totalCode = totalCode
+        self.totalComment = totalComment
+        self.totalBlank = totalBlank
+        self.updatedLanguages = updatedLanguages
+    }
+}
+
 /// 代码行数统计总体汇总
 public struct LineCountResult: Equatable {
     public let targetURL: URL
@@ -197,21 +225,38 @@ public enum LineCounter {
         ignoredDirectories: Set<String> = defaultIgnoredDirectoryNames,
         isCancelled: @escaping () -> Bool = { false }
     ) -> LineCountResult? {
+        count(
+            at: targetURL,
+            ignoredDirectories: ignoredDirectories,
+            concurrency: DiskUsage.defaultConcurrency,
+            progressInterval: 0.14,
+            isCancelled: isCancelled,
+            onProgress: nil
+        )
+    }
+
+    /// 并发流式代码行数统计：
+    /// - 目录遍历复用 `BulkDirectoryAttributes` 与 4 路有界工作窃取池，同时并发统计各源码文件行数；
+    /// - 提供 `onProgress` 时按 `progressInterval` 节流推送累计语言排行与本批增量语言集合。
+    public static func count(
+        at targetURL: URL,
+        ignoredDirectories: Set<String> = defaultIgnoredDirectoryNames,
+        concurrency: Int = DiskUsage.defaultConcurrency,
+        progressInterval: TimeInterval = 0.14,
+        isCancelled: @escaping () -> Bool = { false },
+        onProgress: ((LineCountProgress) -> Void)?
+    ) -> LineCountResult? {
         let startTime = ProcessInfo.processInfo.systemUptime
 
-        var isDir: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: targetURL.path, isDirectory: &isDir) else {
-            return nil
-        }
+        var statInfo = stat()
+        guard lstat(targetURL.path, &statInfo) == 0 else { return nil }
+        let fileType = statInfo.st_mode & S_IFMT
 
-        var filesByLanguage: [String: [(url: URL, spec: CommentSpec)]] = [:]
-
-        if !isDir.boolValue {
-            // 单文件情况
+        if fileType == S_IFREG {
             let ext = targetURL.pathExtension.lowercased()
-            if let def = extensionMap[ext] {
-                filesByLanguage[def.name] = [(targetURL, def.spec)]
-            } else {
+            guard let def = extensionMap[ext],
+                  Int64(statInfo.st_size) <= maxFileSizeBytes,
+                  let (c, m, b) = countLines(in: targetURL, spec: def.spec) else {
                 return LineCountResult(
                     targetURL: targetURL,
                     languages: [],
@@ -219,96 +264,202 @@ public enum LineCounter {
                     totalCode: 0,
                     totalComment: 0,
                     totalBlank: 0,
-                    durationMs: 0
+                    durationMs: (ProcessInfo.processInfo.systemUptime - startTime) * 1000
                 )
             }
-        } else {
-            // 目录递归扫描
-            guard let enumerator = FileManager.default.enumerator(
-                at: targetURL,
-                includingPropertiesForKeys: [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey],
-                options: [.skipsHiddenFiles, .skipsPackageDescendants]
-            ) else {
-                return nil
+            let stat = LanguageStats(language: def.name, files: 1, code: c, comment: m, blank: b)
+            return LineCountResult(
+                targetURL: targetURL,
+                languages: [stat],
+                totalFiles: 1,
+                totalCode: c,
+                totalComment: m,
+                totalBlank: b,
+                durationMs: (ProcessInfo.processInfo.systemUptime - startTime) * 1000
+            )
+        }
+
+        guard fileType == S_IFDIR else { return nil }
+        if isCancelled() { return nil }
+
+        struct MutableLangCount {
+            var files: Int = 0
+            var code: Int = 0
+            var comment: Int = 0
+            var blank: Int = 0
+        }
+
+        final class SharedStats {
+            private let lock = NSLock()
+            private var merged: [String: MutableLangCount] = [:]
+            private var updatedSinceEmit: Set<String> = []
+            private var lastEmitTime: CFAbsoluteTime = 0
+
+            func sortedSnapshotLocked() -> (languages: [LanguageStats], files: Int, code: Int, comment: Int, blank: Int) {
+                var list: [LanguageStats] = []
+                list.reserveCapacity(merged.count)
+                var tFiles = 0, tCode = 0, tComment = 0, tBlank = 0
+                for (lang, count) in merged where count.files > 0 {
+                    list.append(LanguageStats(
+                        language: lang,
+                        files: count.files,
+                        code: count.code,
+                        comment: count.comment,
+                        blank: count.blank
+                    ))
+                    tFiles += count.files
+                    tCode += count.code
+                    tComment += count.comment
+                    tBlank += count.blank
+                }
+                list.sort {
+                    if $0.code != $1.code { return $0.code > $1.code }
+                    if $0.files != $1.files { return $0.files > $1.files }
+                    return $0.language < $1.language
+                }
+                return (list, tFiles, tCode, tComment, tBlank)
             }
 
-            for case let fileURL as URL in enumerator {
-                if isCancelled() { return nil }
-
-                let name = fileURL.lastPathComponent
-                guard let values = try? fileURL.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]) else {
-                    continue
+            func commit(
+                _ local: inout [String: MutableLangCount],
+                progressInterval: TimeInterval,
+                wantsEmit: Bool
+            ) -> LineCountProgress? {
+                guard !local.isEmpty else { return nil }
+                var snapshot: LineCountProgress?
+                lock.lock()
+                for (lang, delta) in local {
+                    var current = merged[lang] ?? MutableLangCount()
+                    current.files += delta.files
+                    current.code += delta.code
+                    current.comment += delta.comment
+                    current.blank += delta.blank
+                    merged[lang] = current
+                    updatedSinceEmit.insert(lang)
                 }
-
-                if values.isDirectory == true {
-                    if ignoredDirectories.contains(name) {
-                        enumerator.skipDescendants()
+                if wantsEmit {
+                    let now = CFAbsoluteTimeGetCurrent()
+                    if progressInterval <= 0 || now - lastEmitTime >= progressInterval {
+                        lastEmitTime = now
+                        let built = sortedSnapshotLocked()
+                        let changed = updatedSinceEmit
+                        updatedSinceEmit.removeAll(keepingCapacity: true)
+                        if !built.languages.isEmpty {
+                            snapshot = LineCountProgress(
+                                languages: built.languages,
+                                totalFiles: built.files,
+                                totalCode: built.code,
+                                totalComment: built.comment,
+                                totalBlank: built.blank,
+                                updatedLanguages: changed
+                            )
+                        }
                     }
+                }
+                lock.unlock()
+                local.removeAll(keepingCapacity: true)
+                return snapshot
+            }
+
+            func finalResult() -> (languages: [LanguageStats], files: Int, code: Int, comment: Int, blank: Int) {
+                lock.lock()
+                defer { lock.unlock() }
+                return sortedSnapshotLocked()
+            }
+        }
+
+        func isPackageDirectory(atPath path: String, name: String) -> Bool {
+            guard name.contains(".") else { return false }
+            let url = URL(fileURLWithPath: path, isDirectory: true)
+            return (try? url.resourceValues(forKeys: [.isPackageKey]).isPackage) == true
+        }
+
+        let sharedStats = SharedStats()
+        let pool = WorkStealingPool<String>(workerLimit: concurrency, shouldStop: isCancelled)
+        pool.run(initialItems: [targetURL.path]) { rootDir, shareIfNeeded in
+            var localStats: [String: MutableLangCount] = [:]
+            var filesSinceCheck = 0
+            var lastLocalCommit: CFAbsoluteTime = CFAbsoluteTimeGetCurrent()
+            var localStack = [rootDir]
+            var shareCooldown = 0
+            var isFirst = true
+
+            while let dir = localStack.popLast() {
+                if isCancelled() { return }
+                guard let entries = try? BulkDirectoryAttributes.entries(atPath: dir) else {
+                    isFirst = false
                     continue
                 }
+                let wasFirst = isFirst
+                isFirst = false
 
-                if values.isSymbolicLink == true || values.isRegularFile != true {
-                    continue
+                for entry in entries {
+                    if isCancelled() { return }
+                    let name = entry.name
+                    if name.hasPrefix(".") { continue }
+
+                    if entry.isDirectory {
+                        if ignoredDirectories.contains(name) { continue }
+                        let childPath = PathFormatter.joinPath(dir, name)
+                        if isPackageDirectory(atPath: childPath, name: name) { continue }
+                        localStack.append(childPath)
+                    } else if entry.isRegularFile {
+                        let ext = (name as NSString).pathExtension.lowercased()
+                        guard let def = extensionMap[ext] else { continue }
+                        let filePath = PathFormatter.joinPath(dir, name)
+                        var st = stat()
+                        guard lstat(filePath, &st) == 0,
+                              (st.st_mode & S_IFMT) == S_IFREG,
+                              Int64(st.st_size) <= maxFileSizeBytes else {
+                            continue
+                        }
+                        guard let (c, m, b) = countLines(in: URL(fileURLWithPath: filePath), spec: def.spec) else { continue }
+
+                        var acc = localStats[def.name] ?? MutableLangCount()
+                        acc.files += 1
+                        acc.code += c
+                        acc.comment += m
+                        acc.blank += b
+                        localStats[def.name] = acc
+
+                        if onProgress != nil {
+                            filesSinceCheck += 1
+                            if progressInterval <= 0 || filesSinceCheck >= 16 {
+                                filesSinceCheck = 0
+                                let now = CFAbsoluteTimeGetCurrent()
+                                if progressInterval <= 0 || now - lastLocalCommit >= progressInterval {
+                                    lastLocalCommit = now
+                                    if let snapshot = sharedStats.commit(&localStats, progressInterval: progressInterval, wantsEmit: true),
+                                       !isCancelled() {
+                                        onProgress?(snapshot)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
 
-                if let size = values.fileSize, Int64(size) > maxFileSizeBytes {
-                    continue
-                }
+                shareIfNeeded(&localStack, &shareCooldown, wasFirst)
+            }
 
-                let ext = fileURL.pathExtension.lowercased()
-                if let def = extensionMap[ext] {
-                    filesByLanguage[def.name, default: []].append((fileURL, def.spec))
-                }
+            if !isCancelled(),
+               let snapshot = sharedStats.commit(&localStats, progressInterval: progressInterval, wantsEmit: onProgress != nil),
+               !isCancelled() {
+                onProgress?(snapshot)
             }
         }
 
         if isCancelled() { return nil }
 
-        var langStats: [LanguageStats] = []
-        var totalFiles = 0
-        var totalCode = 0
-        var totalComment = 0
-        var totalBlank = 0
-
-        for (language, files) in filesByLanguage {
-            var lCode = 0
-            var lComment = 0
-            var lBlank = 0
-            var lFiles = 0
-
-            for (fileURL, spec) in files {
-                if isCancelled() { return nil }
-
-                guard let (c, m, b) = countLines(in: fileURL, spec: spec) else { continue }
-                lCode += c
-                lComment += m
-                lBlank += b
-                lFiles += 1
-            }
-
-            if lFiles > 0 {
-                langStats.append(LanguageStats(language: language, files: lFiles, code: lCode, comment: lComment, blank: lBlank))
-                totalFiles += lFiles
-                totalCode += lCode
-                totalComment += lComment
-                totalBlank += lBlank
-            }
-        }
-
-        // 按代码行降序排序
-        langStats.sort {
-            if $0.code != $1.code { return $0.code > $1.code }
-            return $0.files > $1.files
-        }
-
+        let finalBuilt = sharedStats.finalResult()
         let durationMs = (ProcessInfo.processInfo.systemUptime - startTime) * 1000
         return LineCountResult(
             targetURL: targetURL,
-            languages: langStats,
-            totalFiles: totalFiles,
-            totalCode: totalCode,
-            totalComment: totalComment,
-            totalBlank: totalBlank,
+            languages: finalBuilt.languages,
+            totalFiles: finalBuilt.files,
+            totalCode: finalBuilt.code,
+            totalComment: finalBuilt.comment,
+            totalBlank: finalBuilt.blank,
             durationMs: durationMs
         )
     }
