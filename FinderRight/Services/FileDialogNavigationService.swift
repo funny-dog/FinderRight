@@ -20,6 +20,7 @@ final class FileDialogNavigationService: ObservableObject {
     private lazy var panel: FileDialogFolderPanel = {
         let view = FileDialogFolderPanel()
         view.picked = { [weak self] in self?.jump(to: $0) }
+        view.authorize = { [weak self] in self?.authorizeFinder() }
         return view
     }()
 
@@ -98,19 +99,36 @@ final class FileDialogNavigationService: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1, execute: work)
     }
 
+    private func authorizeFinder() {
+        guard isEnabled, dialog != nil else { return }
+        hide()
+        queue.async {
+            let status = FinderWindowReader.permission(request: true)
+            DispatchQueue.main.async {
+                guard self.isEnabled else { return }
+                if status == OSStatus(errAEEventNotPermitted) {
+                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation")!)
+                }
+                self.observeFrontApp()
+            }
+        }
+    }
+
     private func scan() {
         guard observer != nil, !jumping, let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return }
         guard !scanning else { scheduleScan(); return }
         scanning = true
         let round = session
         let previous = dialog
-        queue.async {
+        queue.async { [self] in
             let found = SystemFileDialog.current(pid: pid)
-            let folders: [URL]?
+            let snapshot: FinderWindowReader.Snapshot?
             if let found, previous.map({ CFEqual($0.panel, found.panel) }) != true {
-                folders = FinderShortcutInterceptor.shared.readFinderWindowDirectories()
+                snapshot = FinderWindowReader.snapshot {
+                    FinderShortcutInterceptor.shared.readFinderWindowDirectories()
+                }
             } else {
-                folders = nil
+                snapshot = nil
             }
             DispatchQueue.main.async {
                 self.scanning = false
@@ -120,7 +138,7 @@ final class FileDialogNavigationService: ObservableObject {
                     return
                 }
                 self.dialog = found
-                self.panel.display(kind: found.kind, bounds: found.bounds, folders: folders)
+                self.panel.display(kind: found.kind, bounds: found.bounds, snapshot: snapshot)
                 // 拖动、关闭通知并非所有宿主都会发出。只在面板可见期间校准位置。
                 if self.follow == nil {
                     self.follow = Timer.scheduledTimer(withTimeInterval: 0.22, repeats: true) { [weak self] _ in

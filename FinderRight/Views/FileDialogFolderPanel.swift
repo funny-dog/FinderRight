@@ -11,9 +11,10 @@ private final class DialogFolderButton: NSButton {
 final class FileDialogFolderPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
-    private var folders: [URL] = []
+    private var snapshot: FinderWindowReader.Snapshot?
     private var kind: FileDialogNavigation.Kind?
     var picked: ((URL) -> Void)?
+    var authorize: (() -> Void)?
 
     init() {
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
@@ -27,8 +28,9 @@ final class FileDialogFolderPanel: NSPanel {
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
     }
 
-    private func render(_ urls: [URL], kind: FileDialogNavigation.Kind, size: CGSize) {
-        self.folders = urls
+    private func render(_ snapshot: FinderWindowReader.Snapshot, kind: FileDialogNavigation.Kind, size: CGSize, footer: CGFloat) {
+        self.snapshot = snapshot
+        let urls = snapshot.folders
         self.kind = kind
         let box = NSVisualEffectView(frame: CGRect(origin: .zero, size: size))
         box.material = .popover
@@ -45,13 +47,24 @@ final class FileDialogFolderPanel: NSPanel {
         title.textColor = .secondaryLabelColor
         title.frame = NSRect(x: 14, y: size.height - 29, width: 190, height: 18)
         box.addSubview(title)
-        if urls.isEmpty {
-            let hint = NSTextField(labelWithString: NSLocalizedString("请先在访达中打开文件夹", comment: ""))
+        if footer > 0 {
+            let button = DialogFolderButton(frame: NSRect(x: 8, y: 7, width: size.width - 16, height: 30))
+            button.title = snapshot.access == .request
+                ? NSLocalizedString("允许读取访达标签页…", comment: "")
+                : NSLocalizedString("在系统设置中允许访问访达…", comment: "")
+            button.bezelStyle = .rounded
+            button.target = button
+            button.action = #selector(DialogFolderButton.selectFolder)
+            button.pick = authorize
+            box.addSubview(button)
+        }
+        if urls.isEmpty && footer == 0 {
+            let hint = NSTextField(labelWithString: NSLocalizedString("未读取到可用的访达目录", comment: ""))
             hint.font = .systemFont(ofSize: 12)
             hint.frame = NSRect(x: 14, y: 17, width: 190, height: 18)
             box.addSubview(hint)
-        } else {
-            let scroll = NSScrollView(frame: NSRect(x: 6, y: 7, width: size.width - 12, height: size.height - 43))
+        } else if !urls.isEmpty {
+            let scroll = NSScrollView(frame: NSRect(x: 6, y: 7 + footer, width: size.width - 12, height: size.height - 43 - footer))
             scroll.drawsBackground = false
             scroll.hasVerticalScroller = true
             scroll.scrollerStyle = .overlay
@@ -85,15 +98,17 @@ final class FileDialogFolderPanel: NSPanel {
         invalidateShadow()
     }
 
-    func display(kind: FileDialogNavigation.Kind, bounds: CGRect, folders newFolders: [URL]?) {
-        guard let first = NSScreen.screens.first else { return }
-        let folders = newFolders ?? self.folders
+    func display(kind: FileDialogNavigation.Kind, bounds: CGRect, snapshot updated: FinderWindowReader.Snapshot?) {
+        guard let first = NSScreen.screens.first, let snapshot = updated ?? self.snapshot else { return }
+        let footer: CGFloat = snapshot.access == .request || snapshot.access == .settings ? 34 : 0
         let rect = QuickLookBarLayout.appKitWindowFrame(fromAXFrame: bounds, primaryScreenHeight: first.frame.height)
         let screen = NSScreen.screens.first { $0.frame.contains(CGPoint(x: rect.midX, y: rect.midY)) } ?? first
-        let size = CGSize(width: 224, height: 43 + 34 * min(8, max(1, folders.count)))
+        let size = CGSize(width: 224, height: 43 + max(34, 34 * CGFloat(min(8, snapshot.folders.count)) + footer))
         let frame = FileDialogNavigation.frame(dialog: rect, visible: screen.visibleFrame, size: size)
         if self.frame != frame { setFrame(frame, display: true) }
-        if self.kind != kind || self.folders != folders { render(folders, kind: kind, size: size) }
+        if self.kind != kind || self.snapshot != snapshot {
+            render(snapshot, kind: kind, size: size, footer: footer)
+        }
         if !isVisible { orderFrontRegardless() }
     }
 }

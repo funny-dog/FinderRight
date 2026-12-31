@@ -235,7 +235,7 @@ sign_bundle() {
 #
 # -o runtime（Hardened Runtime）必须保留：主 App 持有完全磁盘访问与辅助功能授权，未加固时 dyld 会接受
 # DYLD_INSERT_LIBRARIES，同用户恶意程序用 `open --env` 拉起本 App 即可注入代码并继承这两项授权。
-# Kit 为静态库、主程序只链接系统库，库验证不受影响；主 App 不发 AppleEvent，无需额外 entitlement。
+# Kit 为静态库、主程序只链接系统库，库验证不受影响；仅主 App 可请求授权读取访达窗口目录。
 sign_bundle FinderRightSync/FinderRightSync.entitlements "$APPEX_DIR"
 sign_bundle FinderRightPreview/FinderRightPreview.entitlements "$PREVIEW_DIR"
 sign_bundle FinderRightMarkdown/FinderRightMarkdown.entitlements "$MARKDOWN_DIR"

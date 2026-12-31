@@ -2115,5 +2115,7 @@
 "在系统打开和保存窗口旁显示访达已打开的文件夹，点击即可跳转。" = "Show open Finder folders beside system Open and Save dialogs. Click a folder to go there.";
 "访达窗口 · 打开" = "Finder Windows · Open";
 "访达窗口 · 保存" = "Finder Windows · Save";
-"请先在访达中打开文件夹" = "Open a folder in Finder first";
+"允许读取访达标签页…" = "Allow Finder Tab Access…";
+"在系统设置中允许访问访达…" = "Allow Finder in Settings…";
+"未读取到可用的访达目录" = "No accessible Finder folders";
 "未能切换目录，请在文件窗口中手动选择" = "Couldn’t switch folders. Choose a folder in the dialog.";
