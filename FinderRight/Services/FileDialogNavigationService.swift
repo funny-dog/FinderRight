@@ -8,10 +8,11 @@ import FinderRightKit
 final class FileDialogNavigationService: ObservableObject {
     static let shared = FileDialogNavigationService()
     private static let key = "fileDialogNavigationEnabled"
-    @Published private(set) var isEnabled = UserDefaults.standard.bool(forKey: key)
+    @Published private(set) var isEnabled = UserDefaults.standard.object(forKey: key) as? Bool ?? true
 
     private let queue = DispatchQueue(label: "com.finderright.file-dialog", qos: .userInitiated)
     private var observer: AXObserver?
+    private var observedPID: pid_t = 0
     private var activation: NSObjectProtocol?
     private var follow: Timer?
     private var refresh: DispatchWorkItem?
@@ -129,11 +130,16 @@ final class FileDialogNavigationService: ObservableObject {
         NSRunningApplication(processIdentifier: dialog.pid)?.activate(options: [.activateIgnoringOtherApps])
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak self] in
             guard let self, !self.jumping else { return }
-            if self.observer == nil {
-                self.observeFrontApp()
-            } else {
-                self.scheduleScan()
-            }
+            self.reattachObserverOrScan()
+        }
+    }
+
+    private func reattachObserverOrScan() {
+        let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        if observer == nil || observedPID != frontPID {
+            observeFrontApp()
+        } else {
+            scheduleScan()
         }
     }
 
@@ -162,6 +168,7 @@ final class FileDialogNavigationService: ObservableObject {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
         }
         observer = nil
+        observedPID = 0
         hide()
     }
 
@@ -192,6 +199,7 @@ final class FileDialogNavigationService: ObservableObject {
             DispatchQueue.main.async {
                 guard self.session == round, !self.jumping else { return }
                 self.observer = observer
+                self.observedPID = pid
                 CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
                 self.scheduleScan()
             }
@@ -311,11 +319,7 @@ final class FileDialogNavigationService: ObservableObject {
                 if let failure, self.session == round {
                     ClipboardToast.show(message: failure, style: .failure)
                 }
-                if self.observer == nil {
-                    self.observeFrontApp()
-                } else {
-                    self.scheduleScan()
-                }
+                self.reattachObserverOrScan()
             }
         }
     }

@@ -5,9 +5,6 @@ import FinderRightKit
 // MARK: - 主题色解析与基础视图（复用 FRTheme / FRPalette）
 
 private struct PanelTheme {
-    private static let okBgPair = FRColorPair(NSColor(hex: 0x109664, alpha: 0.12), NSColor(hex: 0x50DCA0, alpha: 0.16))
-    private static let okTextPair = FRColorPair(0x0B7A5A, 0x6EE7B7)
-
     let palette: FRPalette
     let appearance: NSAppearance
     let isDark: Bool
@@ -23,8 +20,8 @@ private struct PanelTheme {
         palette[keyPath: key].resolved(for: appearance)
     }
 
-    var okBackground: NSColor { Self.okBgPair.resolved(for: appearance) }
-    var okText: NSColor { Self.okTextPair.resolved(for: appearance) }
+    var okBackground: NSColor { FRTheme.okBackgroundPair.resolved(for: appearance) }
+    var okText: NSColor { FRTheme.okTextPair.resolved(for: appearance) }
 
     static func symbol(_ name: String, size: CGFloat, weight: NSFont.Weight = .medium) -> NSImage? {
         NSImage(systemSymbolName: name, accessibilityDescription: nil)?
@@ -268,7 +265,6 @@ private final class ThemedPrimaryButton: InteractiveThemedView {
 }
 
 private final class SearchBoxView: InteractiveThemedView {
-    var onRequestFocus: (() -> Void)?
     var onHoverChanged: ((Bool) -> Void)?
 
     override var needsPanelToBecomeKey: Bool { true }
@@ -282,22 +278,11 @@ private final class SearchBoxView: InteractiveThemedView {
         super.mouseExited(with: event)
         onHoverChanged?(false)
     }
-
-    override func mouseDown(with event: NSEvent) {
-        onRequestFocus?()
-    }
 }
 
 private final class InlineSearchTextField: NSTextField {
-    var onRequestFocus: (() -> Void)?
-
     override var needsPanelToBecomeKey: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    override func mouseDown(with event: NSEvent) {
-        onRequestFocus?()
-        super.mouseDown(with: event)
-    }
 }
 
 // MARK: - 目录行与搜索结果行
@@ -380,25 +365,6 @@ private final class ThemedFolderRow: InteractiveThemedView {
     }
 }
 
-private enum InlineSearchIconCache {
-    private static let cache: NSCache<NSString, NSImage> = {
-        let c = NSCache<NSString, NSImage>()
-        c.countLimit = 200
-        return c
-    }()
-
-    static func icon(for item: QuickSearchResultItem) -> NSImage {
-        let key: NSString = (item.isDirectory && !item.isPackage) ? "__dir__" : (item.isPackage ? item.path as NSString : "__file__")
-        if let cached = cache.object(forKey: key) { return cached }
-        let image: NSImage = (item.isDirectory && !item.isPackage)
-            ? NSWorkspace.shared.icon(for: .folder)
-            : (item.isPackage ? NSWorkspace.shared.icon(forFile: item.path) : NSWorkspace.shared.icon(for: .data))
-        image.size = NSSize(width: 22, height: 22)
-        cache.setObject(image, forKey: key)
-        return image
-    }
-}
-
 /// 内嵌快速搜索结果行：复刻 QuickSearchResultRow 视觉（匹配词主题色高亮、左侧选中指示条、支持拖入与右键）。
 private final class InlineSearchResultRow: InteractiveThemedView {
     let item: QuickSearchResultItem
@@ -436,13 +402,30 @@ private final class InlineSearchResultRow: InteractiveThemedView {
         addSubview(selectionBar)
 
         let iconView = NSImageView(frame: NSRect(x: 11, y: 11, width: 22, height: 22))
-        iconView.image = InlineSearchIconCache.icon(for: item)
+        iconView.image = QuickSearchIconCache.icon(for: item)
         iconView.imageScaling = .scaleProportionallyDown
         addSubview(iconView)
 
         let hasExactBadge = (item.kind == .exactPath)
+        var badgeRightReserve: CGFloat = 10
+        if hasExactBadge {
+            exactBadge.stringValue = NSLocalizedString("路径直达", comment: "")
+            exactBadge.font = .systemFont(ofSize: 10, weight: .semibold)
+            exactBadge.alignment = .center
+            exactBadge.wantsLayer = true
+            exactBadge.layer?.cornerRadius = 8
+            exactBadge.layer?.masksToBounds = true
+            exactBadge.sizeToFit()
+            let badgeW = max(50, ceil(exactBadge.frame.width) + 12)
+            exactBadge.frame = NSRect(x: frame.width - badgeW - 8, y: 14, width: badgeW, height: 16)
+            badgeRightReserve = badgeW + 14
+            addSubview(exactBadge)
+        } else {
+            exactBadge.isHidden = true
+        }
+
         let textX: CGFloat = 41
-        let textW = max(40, frame.width - textX - (hasExactBadge ? 64 : 10))
+        let textW = max(40, frame.width - textX - badgeRightReserve)
 
         nameLabel.lineBreakMode = .byTruncatingMiddle
         nameLabel.frame = NSRect(x: textX, y: 22, width: textW, height: 17)
@@ -453,19 +436,6 @@ private final class InlineSearchResultRow: InteractiveThemedView {
         pathLabel.lineBreakMode = .byTruncatingMiddle
         pathLabel.frame = NSRect(x: textX, y: 5, width: textW, height: 14)
         addSubview(pathLabel)
-
-        if hasExactBadge {
-            exactBadge.stringValue = NSLocalizedString("路径直达", comment: "")
-            exactBadge.font = .systemFont(ofSize: 10, weight: .semibold)
-            exactBadge.alignment = .center
-            exactBadge.wantsLayer = true
-            exactBadge.layer?.cornerRadius = 8
-            exactBadge.layer?.masksToBounds = true
-            exactBadge.frame = NSRect(x: frame.width - 58, y: 14, width: 50, height: 16)
-            addSubview(exactBadge)
-        } else {
-            exactBadge.isHidden = true
-        }
 
         divider.wantsLayer = true
         divider.frame = NSRect(x: 0, y: 0, width: frame.width, height: 1)
@@ -482,7 +452,7 @@ private final class InlineSearchResultRow: InteractiveThemedView {
         trackClickOrDrag(
             downEvent: event,
             dragURL: { QuickSearchFileTarget.draggableURL(for: self.item) },
-            fallbackDragIcon: { InlineSearchIconCache.icon(for: self.item) }
+            fallbackDragIcon: { QuickSearchIconCache.icon(for: self.item) }
         ) { modifiers in
             self.onActivate?(self.item, modifiers.contains(.command))
         }
@@ -714,7 +684,6 @@ final class FileDialogFolderPanel: NSPanel, NSTextFieldDelegate, NSWindowDelegat
         searchBox.layer?.cornerRadius = 8
         searchBox.layer?.cornerCurve = .continuous
         searchBox.layer?.borderWidth = 1
-        searchBox.onRequestFocus = { [weak self] in self?.focusSearch() }
         searchBox.onHoverChanged = { [weak self] hovered in
             self?.isSearchBoxHovered = hovered
             self?.updateSearchBoxAppearance()
@@ -737,7 +706,6 @@ final class FileDialogFolderPanel: NSPanel, NSTextFieldDelegate, NSWindowDelegat
         searchField.cell?.wraps = false
         searchField.cell?.isScrollable = true
         searchField.delegate = self
-        searchField.onRequestFocus = { [weak self] in self?.focusSearch() }
         searchBox.addSubview(searchField)
 
         shortcutChip.font = .systemFont(ofSize: 10, weight: .medium)

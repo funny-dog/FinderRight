@@ -2147,7 +2147,6 @@
 "在系统打开和保存窗口旁显示访达窗口与常用目录，并内置快速搜索定位目录或文件。" = "Show Finder windows, favorite folders, and inline Quick Search beside system Open and Save dialogs to locate folders or files.";
 "目录跳转" = "Jump to Folder";
 "点击或拖入" = "Click or drag";
-"隐藏目录条" = "Hide Folder Bar";
 "隐藏此窗口的目录条" = "Hide folder bar for this dialog";
 "搜索文件或输入路径…" = "Search files or enter path…";
 "搜索目录或输入路径…" = "Search folders or enter path…";

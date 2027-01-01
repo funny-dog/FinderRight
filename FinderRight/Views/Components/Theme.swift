@@ -46,8 +46,10 @@ enum FRTheme {
     static let cardShadow = themed(\.cardShadow)
 
     /// 状态色：表达含义，不随主题变化
-    static let okBackground = dynamic(FRColorPair(NSColor(hex: 0x109664, alpha: 0.12), NSColor(hex: 0x50DCA0, alpha: 0.16)))
-    static let okText = dynamic(FRColorPair(0x0B7A5A, 0x6EE7B7))
+    static let okBackgroundPair = FRColorPair(NSColor(hex: 0x109664, alpha: 0.12), NSColor(hex: 0x50DCA0, alpha: 0.16))
+    static let okTextPair = FRColorPair(0x0B7A5A, 0x6EE7B7)
+    static let okBackground = dynamic(okBackgroundPair)
+    static let okText = dynamic(okTextPair)
     static let warnBackground = dynamic(FRColorPair(NSColor(hex: 0xDC7800, alpha: 0.14), NSColor(hex: 0xFFAA3C, alpha: 0.16)))
     static let warnText = dynamic(FRColorPair(0x9A5200, 0xFFB84D))
     static let danger = dynamic(FRColorPair(0xC62828, 0xFF7A7A))

@@ -239,7 +239,7 @@ final class QuickSearchViewModel: ObservableObject {
 
 // MARK: - 图标缓存
 
-private enum QuickSearchIconCache {
+enum QuickSearchIconCache {
     private static let cache: NSCache<NSString, NSImage> = {
         let c = NSCache<NSString, NSImage>()
         c.countLimit = 400
