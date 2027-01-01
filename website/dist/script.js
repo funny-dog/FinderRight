@@ -30,6 +30,7 @@ let manualSearchPick=0
 
 // 首图场景状态（0: 右键菜单, 1: 快速搜索, 2: 轻量剪贴板, 3: 磁盘占用）
 let heroTab=0
+let heroSubOpen=false
 
 // 主题展台状态
 let themeIdx=0, themeDark=false, themeCompact=false, themeAuto=autoPlay, themeTimer=0, customSwatch=null
@@ -720,58 +721,57 @@ function renderHomeView(){
   <main class="frame-shell">
     <section class="hero">
       <div class="wrap">
-        <div class="hero-kicker">FinderRight v${APP_VER} &nbsp;·&nbsp; macOS 13+ Apple Silicon</div>
-        <h1 class="hero-title">${T('在访达里，右键就好。','A right click away.')}</h1>
-        <p class="hero-lede">${T('新建文档、复制路径、在当前目录打开终端，或是按下快捷键快速搜索与逐层查看磁盘占用。免费开源，所有文件操作都在你的 Mac 本机完成。','Create files, copy paths, open Terminal right where you are, search instantly, or inspect folder sizes — free, open source, and strictly local on your Mac.')}</p>
-        <div class="btn-row">
-          <button class="pill-btn primary" data-open="install" data-tab="brew">${uiGlyph('term')}${T('Homebrew 安装','Install with Homebrew')}<span class="rec-tag">${T('推荐','Recommended')}</span></button>
-          <a class="pill-btn" href="${DMG_URL}" data-dmg-download>${uiGlyph('dl')}${T('下载 Mac 版 DMG','Download DMG')}</a>
-        </div>
-        <div class="hero-brew-wrap">
-          <button class="hero-brew-bar" data-act="copyBrewHero" title="${T('点击复制 Homebrew 安装命令','Click to copy Homebrew command')}">
-            <span class="prompt">$</span>
-            <code>${BREW_CMD}</code>
-            <span class="copy-pill" id="heroBrewCopy">${T('复制','Copy')}</span>
-          </button>
-          <span class="hero-brew-note">${T('Homebrew 自动移除隔离属性、免手动放行；下载 DMG 需在终端执行一次 xattr。','Homebrew removes quarantine automatically; DMG installs require one xattr command in Terminal.')}</span>
-        </div>
+        <div class="hero-split">
+          <div class="hero-copy">
+            <div class="hero-kicker">${T('macOS 13+ · Apple Silicon · 免费开源','macOS 13+ · Apple Silicon · Open source')}</div>
+            <h1 class="hero-title">${T('Finder, 再<br><span class="hero-accent">顺手</span>一点。','Make Finder<br><span class="hero-accent">effortless.</span>')}</h1>
+            <p class="hero-lede">${T('新建文档、复制路径、在当前目录打开终端，或是按下快捷键快速搜索与逐层查看磁盘占用。免费开源，所有文件操作都在你的 Mac 本机完成。','Create files, copy paths, open Terminal right where you are, search instantly, or inspect folder sizes — free, open source, and strictly local on your Mac.')}</p>
+            <div class="btn-row">
+              <button class="pill-btn primary" data-open="install" data-tab="brew">${uiGlyph('term')}${T('Homebrew 安装','Install with Homebrew')}<span class="rec-tag">${T('推荐','Recommended')}</span></button>
+              <a class="pill-btn" href="${DMG_URL}" data-dmg-download>${uiGlyph('dl')}${T('下载 Mac 版 DMG','Download DMG')}</a>
+            </div>
+            <div class="hero-brew-wrap">
+              <button class="hero-brew-bar" data-act="copyBrewHero" title="${T('点击复制 Homebrew 安装命令','Click to copy Homebrew command')}">
+                <span class="prompt">$</span>
+                <code>${BREW_CMD}</code>
+                <span class="copy-pill" id="heroBrewCopy">${T('复制','Copy')}</span>
+              </button>
+              <span class="hero-brew-note">${T('Homebrew 自动移除隔离属性、免手动放行；下载 DMG 需在终端执行一次 xattr。','Homebrew removes quarantine automatically; DMG installs require one xattr command in Terminal.')}</span>
+            </div>
+          </div>
 
-        <div class="stage-frame" id="demo">
-          <div class="finder-shell ${macClass}" id="heroMac" role="img" aria-label="${T('访达右键菜单完整功能示意图：包含磁盘占用、新建文件及模板子菜单、复制路径、复制文件名、快速搜索、打开终端、打开编辑器、剪切、移动到、复制到、批量重命名、开发者工具与切换隐藏文件','FinderRight context menu preview showing disk usage, New File templates, Copy Path/Filename, Quick Search, Terminal, Editor, Cut, Move/Copy To, Batch Rename, Developer Tools, and Toggle Hidden Files')}">
-            <div class="finder-grid">
-              <aside class="f-side">
-                <div class="f-side-top">${dots}</div>
-                <small>${T('个人收藏','Favorites')}</small>
-                ${[['clock',T('最近使用','Recents')],['desktop',T('桌面','Desktop')],['download',T('下载','Downloads')],['folder-fill','Projects'],['doc-text',T('文稿','Documents')]].map(([ic,lb])=>`<div class="f-side-row ${lb==='Projects'?'active':''}">${I(ic)}<span>${lb}</span></div>`).join('')}
-                <small>iCloud</small>
-                <div class="f-side-row">${I('folder')}<span>iCloud Drive</span></div>
-                <small>${T('标签','Tags')}</small>
-                <div class="f-side-row"><i class="tag-dot" style="background:#ef8a52"></i><span>${T('进行中','In progress')}</span></div>
-                <div class="f-side-row"><i class="tag-dot" style="background:#5ec06b"></i><span>${T('已完成','Done')}</span></div>
-              </aside>
-              <div class="f-main">
-                <div class="f-bar">
-                  ${dots}${I('chevron-left')}${I('chevron-right','hide-xs')}<strong>Projects</strong>
-                  <div class="view-pill hide-xs"><span class="on">${I('grid')}</span><span>${I('list')}</span></div>
-                  ${I('search')}
+          <div class="stage-frame" id="demo">
+            <div class="finder-stage">
+              <div class="finder-shell ${macClass}" id="heroMac" role="img" aria-label="${T('访达右键菜单完整功能示意图：包含大小、新建文件、复制路径、复制文件名、复制文件内容、快速搜索、打开终端、打开编辑器、剪切、粘贴、移动到、复制到与切换隐藏文件显示','FinderRight context menu preview showing size, New File, Copy Path/Filename/Content, Quick Search, Terminal, Editor, Cut, Paste, Move/Copy To, and Toggle Hidden Files')}">
+                <div class="finder-grid">
+                  <aside class="f-side">
+                    <div class="f-side-top">${dots}</div>
+                    <small>${T('个人收藏','Favorites')}</small>
+                    ${[['clock',T('最近使用','Recents')],['download',T('下载','Downloads')],['desktop',T('桌面','Desktop')],['folder-fill',T('项目','Projects')],['doc-text',T('文稿','Documents')]].map(([ic,lb])=>`<div class="f-side-row ${lb===T('项目','Projects')?'active':''}">${I(ic)}<span>${lb}</span></div>`).join('')}
+                  </aside>
+                  <div class="f-main">
+                    <div class="f-bar">
+                      ${dots}${I('chevron-left')}${I('chevron-right','hide-xs')}<strong>${T('项目','Projects')}</strong>
+                      <div class="bar-icons hide-xs">${I('grid')}${I('list')}${I('search')}</div>
+                    </div>
+                    <div class="f-files">${heroFilesHtml()}</div>
+                  </div>
                 </div>
-                <div class="f-files">${heroFilesHtml()}</div>
-                <div class="f-path"><span>Macintosh HD</span><span>›</span>${I('folder-fill')}<span>Lin</span><span>›</span>${I('folder-fill')}<span>Projects</span><span class="status-end">${T('18 个项目','18 items')}</span></div>
                 <div id="heroStageOverlay">${heroSceneHtml()}</div>
               </div>
             </div>
-          </div>
-          <div class="hero-tabs">
-            <div class="hero-seg" role="tablist" aria-label="${T('首图场景切换','Hero preview scenes')}">
-              ${[
-                T('右键菜单','Context menu'),
-                T('快速搜索 ⇧⌘G','Quick Search ⇧⌘G'),
-                T('轻量剪贴板','Clipboard'),
-                T('磁盘空间占用','Disk usage')
-              ].map((lb,i)=>`<button role="tab" aria-selected="${heroTab===i}" class="${heroTab===i?'active':''}" data-act="heroTab:${i}">${lb}</button>`).join('')}
+            <div class="hero-tabs">
+              <div class="hero-seg" role="tablist" aria-label="${T('首图场景切换','Hero preview scenes')}">
+                ${[
+                  T('右键菜单','Context menu'),
+                  T('快速搜索 ⇧⌘G','Quick Search ⇧⌘G'),
+                  T('轻量剪贴板','Clipboard'),
+                  T('磁盘空间占用','Disk usage')
+                ].map((lb,i)=>`<button role="tab" aria-selected="${heroTab===i}" class="${heroTab===i?'active':''}" data-act="heroTab:${i}">${lb}</button>`).join('')}
+              </div>
             </div>
+            <p class="stage-caption" id="heroSceneCaption">${heroSceneCaption()}</p>
           </div>
-          <p class="stage-caption" id="heroSceneCaption">${heroSceneCaption()}</p>
         </div>
       </div>
     </section>
@@ -1135,18 +1135,25 @@ function renderApp(scrollTop=false){
 
 // === Hero 静态多场景展示（右键菜单 / 快速搜索 / 轻量剪贴板 / 磁盘空间占用） ===
 function heroFilesHtml(){
-  const docColors={pdf:'#d25144',md:'#446798',csv:'#268460',zip:'#a5703c',html:'#d96b38',css:'#2c7bc8'}
-  return FINDER_FILES.concat([['README.md','md']]).map(([name,type])=>`
-    <div class="f-item ${name==='Design'?'selected':''}">
-      <div class="f-art">${type==='folder'?folderSvg:['pic','sun'].includes(type)?landscapeSvg(type==='sun'):`<div class="f-doc"><b style="color:${docColors[type]||'#627285'}">${type.toUpperCase()}</b></div>`}</div>
-      <span>${name}</span>
+  const items=[
+    ['设计稿','Designs','folder',false],
+    ['README.md','README.md','md',true],
+    ['data.csv','data.csv','csv',false],
+    ['素材','Assets','folder',false]
+  ]
+  return items.map(([zh,eN,type,sel])=>`
+    <div class="f-item ${sel?'selected':''}">
+      <div class="f-art">${type==='folder'?folderSvg:`<div class="f-doc"><div class="f-doc-lines"><i></i><i></i><i></i><i></i></div><b>${type.toUpperCase()}</b></div>`}</div>
+      <span>${T(zh,eN)}</span>
     </div>`).join('')
 }
 function ctxRow(icon,label,tone,opts={}){
-  const cls=['ctx-row',opts.hot?'hot':'',opts.passive?'passive':'',opts.size?'size-row':''].filter(Boolean).join(' ')
+  const cls=['ctx-row',opts.hot?'hot':'',opts.passive?'passive':'',opts.size?'size-row':'',opts.act?'interactive':''].filter(Boolean).join(' ')
   const tail=opts.arrow?'<span class="chev">›</span>':opts.kbd?`<span class="kbd">${opts.kbd}</span>`:''
-  return `<div class="${cls}" ${tone?`style="--tone:${tone}"`:''}>${icon?I(icon):''}<span>${label}</span>${tail}</div>`
+  const attr=opts.act?` data-act="${opts.act}"`:''
+  return `<div class="${cls}"${attr} ${tone?`style="--tone:${tone}"`:''}>${icon?I(icon):''}<span>${label}</span>${tail}</div>`
 }
+const heroCursorSvg=`<svg class="hero-cursor" viewBox="0 0 20 24" aria-hidden="true"><path d="M2 2v17.2l4.1-3.8 2.8 6 2.5-1.2-2.8-5.9 5.5-.4L2 2Z" fill="#15181c" stroke="#ffffff" stroke-width="1.5" stroke-linejoin="round"/></svg>`
 function heroSceneCaption(){
   return [
     T('右键菜单覆盖日常高频文件操作，所有条目、顺序与快捷键均可在设置中按需增减。','Every everyday Finder action in one native menu — toggle, reorder, and bind shortcuts in Settings.'),
@@ -1159,27 +1166,25 @@ function heroSceneHtml(){
   if(heroTab===0){
     return `
     <div class="ctx-menu main-menu">
-      ${ctxRow('disk',T('占用：<strong>418.4 MB</strong>','Size: <strong>418.4 MB</strong>'),'#0b7a5a',{size:true,arrow:true})}
-      <hr>
-      ${ctxRow('doc-plus',T('新建文件','New File'),'#1d82f5',{hot:true,arrow:true})}
-      ${ctxRow('link',T('复制路径','Copy Path'),'#6366f1')}
+      ${ctxRow('info',T('大小: <strong>12.4 MB</strong>','Size: <strong>12.4 MB</strong>'),'#0a84ff',{size:true})}
+      ${ctxRow('doc-plus',T('新建文件','New File'),'#1d82f5',{arrow:true,act:'toggleHeroSub'})}
+      ${ctxRow('link',T('复制路径','Copy Path'),'#0a2d21',{hot:true})}
       ${ctxRow('char-cursor',T('复制文件名','Copy Filename'),'#6366f1')}
-      ${ctxRow('search',T('快速搜索…','Quick Search…'),'#0ea5e9',{kbd:'⇧⌘G'})}
-      ${ctxRow('terminal',T('打开终端','Open Terminal'),'#64748b')}
+      ${ctxRow('doc-text',T('复制文件内容','Copy Content'),'#0ea5e9')}
+      ${ctxRow('search',T('快速搜索…','Quick Search…'),'#0ea5e9')}
+      ${ctxRow('terminal',T('打开终端','Open Terminal'),'#64748b',{arrow:true})}
       ${ctxRow('braces',T('打开编辑器','Open in Editor'),'#8b5cf6',{arrow:true})}
-      <hr>
-      ${ctxRow('scissors',T('剪切','Cut'),'#ea580c',{kbd:'⌘X'})}
+      ${ctxRow('scissors',T('剪切','Cut'),'#ea580c')}
+      ${ctxRow('clipboard',T('粘贴','Paste'),'#d97706',{passive:true})}
       ${ctxRow('move',T('移动到','Move To'),'#16a34a',{arrow:true})}
       ${ctxRow('copy-to',T('复制到','Copy To'),'#16a34a',{arrow:true})}
-      ${ctxRow('rename',T('批量重命名…','Batch Rename…'),'#d97706')}
-      ${ctxRow('code',T('开发者工具','Developer Tools'),'#475569',{arrow:true})}
-      ${ctxRow('eye',T('切换隐藏文件','Toggle Hidden Files'),'#e11d48',{kbd:'⇧⌘.'})}
+      ${ctxRow('eye',T('切换隐藏文件显示','Toggle Hidden Files'),'#e11d48')}
     </div>
-    <div class="ctx-menu fly-menu">
+    ${heroSubOpen?`<div class="ctx-menu fly-menu">
       ${TEMPLATES.map(([ext,ic,zh,eN,tone])=>ctxRow(ic,`${T(zh,eN)} (.${ext})`,tone)).join('')}
       <hr>
       ${ctxRow('clipboard',T('从剪贴板新建…','New from Clipboard…'),'#0b7a5a')}
-    </div>`
+    </div>`:heroCursorSvg}`
   }
   if(heroTab===1){
     return `<div class="hero-float hf-search">
@@ -1593,10 +1598,16 @@ document.addEventListener('click',ev=>{
       break
     case 'heroTab':
       heroTab=+arg
+      heroSubOpen=false
       const ov=$('#heroStageOverlay'), cap=$('#heroSceneCaption')
       if(ov)ov.innerHTML=heroSceneHtml()
       if(cap)cap.textContent=heroSceneCaption()
       $$('[data-act^="heroTab:"]').forEach((b,i)=>{b.classList.toggle('active',i===heroTab);b.setAttribute('aria-selected',String(i===heroTab))})
+      break
+    case 'toggleHeroSub':
+      heroSubOpen=!heroSubOpen
+      const ov2=$('#heroStageOverlay')
+      if(ov2)ov2.innerHTML=heroSceneHtml()
       break
     case 'installTab':
       installTab=arg;openModal('install',arg)

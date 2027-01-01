@@ -6,8 +6,22 @@ final class NewYearCardPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override func cancelOperation(_ sender: Any?) { close() }
 
+    static let baseSize = NSSize(width: 600, height: 588)
+
+    static func fittedScale(for visibleSize: NSSize) -> CGFloat {
+        guard visibleSize.width > 0, visibleSize.height > 0 else { return 1 }
+        let byWidth = (visibleSize.width * 0.60) / baseSize.width
+        let byHeight = (visibleSize.height * 0.60) / baseSize.height
+        return min(1, max(0.65, min(byWidth, byHeight)))
+    }
+
     static func present() -> NSPanel {
-        let size = NSSize(width: 600, height: 588)
+        let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) }
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
+        let visibleFrame = screen?.visibleFrame
+        let scale = visibleFrame.map { fittedScale(for: $0.size) } ?? 1
+        let size = NSSize(width: round(baseSize.width * scale), height: round(baseSize.height * scale))
         let panel = NewYearCardPanel(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -19,11 +33,18 @@ final class NewYearCardPanel: NSPanel {
         panel.isMovableByWindowBackground = true
         panel.isRestorable = false
         panel.title = NSLocalizedString("新年快乐", comment: "")
-        let host = NSHostingView(rootView: NewYearCard { [weak panel] in panel?.close() })
+        let host = NSHostingView(rootView: NewYearCard(size: size) { [weak panel] in panel?.close() })
         host.sizingOptions = []
         host.frame = NSRect(origin: .zero, size: size)
         panel.contentView = host
-        panel.center()
+        if let visibleFrame {
+            panel.setFrameOrigin(NSPoint(
+                x: round(visibleFrame.midX - size.width / 2),
+                y: round(visibleFrame.midY - size.height / 2)
+            ))
+        } else {
+            panel.center()
+        }
         panel.makeKeyAndOrderFront(nil)
         panel.orderFrontRegardless()
         return panel
@@ -31,6 +52,7 @@ final class NewYearCardPanel: NSPanel {
 }
 
 private struct NewYearCard: View {
+    let size: NSSize
     let close: () -> Void
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -41,6 +63,19 @@ private struct NewYearCard: View {
     @FRState private var nod = false
     @FRState private var accepted = false
     @FRState private var farewell = false
+    @FRState private var hoverReplay = false
+
+    private var scale: CGFloat {
+        min(size.width / NewYearCardPanel.baseSize.width,
+            size.height / NewYearCardPanel.baseSize.height)
+    }
+
+    private func replay() {
+        guard !accepted, !reduceMotion else { return }
+        nod = false
+        burst = nil
+        opening = Date()
+    }
 
     var body: some View {
         let theme = FRThemeID(rawValue: themeID) ?? .current
@@ -58,7 +93,9 @@ private struct NewYearCard: View {
                 folder(colors, theme: theme)
             }
         }
-        .frame(width: 600, height: 588)
+        .frame(width: NewYearCardPanel.baseSize.width, height: NewYearCardPanel.baseSize.height)
+        .scaleEffect(scale)
+        .frame(width: size.width, height: size.height)
         .onAppear { if !reduceMotion { opening = Date() } }
         .onChange(of: reduceMotion) { enabled in
             if enabled { opening = nil; burst = nil; nod = false }
@@ -155,6 +192,22 @@ private struct NewYearCard: View {
                         .shadow(color: .black.opacity(0.16), radius: 5, y: 3)
                 }
                 .buttonStyle(.plain).offset(x: 204, y: 418)
+                if !reduceMotion && !accepted {
+                    Button(action: replay) {
+                        Image(systemName: "arrow.counterclockwise")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(colors.caption)
+                            .frame(width: 32, height: 32)
+                            .background(colors.snow.opacity(scheme == .dark ? 0.14 : 0.45), in: Circle())
+                            .overlay(Circle().stroke(colors.snow.opacity(0.55), lineWidth: 0.8))
+                            .opacity(hoverReplay ? 1 : 0.82)
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { hoverReplay = $0 }
+                    .help("重新播放")
+                    .accessibilityLabel(Text("重新播放"))
+                    .offset(x: 552, y: 16)
+                }
             }
             .frame(width: 600, height: 510)
             .clipShape(RoundedRectangle(cornerRadius: 24))
