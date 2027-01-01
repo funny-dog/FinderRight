@@ -46,6 +46,19 @@ public enum ChangelogCatalog {
 
     public static let entries: [ChangelogRelease] = [
         ChangelogRelease(
+            version: "1.16.0",
+            date: "2027-01-01",
+            items: [
+                ChangelogEntry(type: .feature, textKey: "新增文件对话框增强（默认开启，需辅助功能权限）：在系统打开和保存窗口旁显示访达窗口、常用目录与内嵌快速搜索，点击或拖入即可快速切换目录或定位文件"),
+                ChangelogEntry(type: .feature, textKey: "快速截图新增马赛克涂抹打码（支持四档笔触宽度与撤销）与本地「复制文字」识别（默认关闭，可在「设置 → 扩展功能 → 快速截图」开启）"),
+                ChangelogEntry(type: .feature, textKey: "移动到 / 复制到支持直接选择任意文件夹，并新增右键「添加到常用目录」快捷开关（默认关闭，可在「设置 → 右键菜单 → 文件操作」开启）"),
+                ChangelogEntry(type: .improvement, textKey: "磁盘占用、代码行数与 Git 仓库扫描全面提速并支持并发流式呈现；磁盘占用详情改为会话内复用并显示上次刷新时间，按 ⌘R 可手动重扫"),
+                ChangelogEntry(type: .improvement, textKey: "优化右键菜单按需构建并在选中常见二进制文件时自动隐藏「复制文件内容」；关闭文件索引或排除应用目录时仍持续更新应用列表，索引刷新期间保留当前搜索词的回车操作"),
+                ChangelogEntry(type: .improvement, textKey: "焕新应用图标，从旧版升级至 1.16.0 后首次启动将展示 2027 新年贺卡"),
+                ChangelogEntry(type: .fix, textKey: "修复在访达侧边栏右键目录时优先定位窗口目录而非光标所在目录的问题")
+            ]
+        ),
+        ChangelogRelease(
             version: "1.15.6",
             date: "2026-12-28",
             items: [

@@ -2165,3 +2165,12 @@
 "路径或焦点已变化，请在系统窗口中确认" = "The path or focus changed. Check the system dialog.";
 "未识别到系统路径框，请手动选择目录" = "Couldn’t locate the path field. Choose a folder manually.";
 "%@（点击切换，或拖入对话框）" = "%@ (Click to switch, or drag into the dialog)";
+
+/* v1.16.0 更新日志 */
+"新增文件对话框增强（默认开启，需辅助功能权限）：在系统打开和保存窗口旁显示访达窗口、常用目录与内嵌快速搜索，点击或拖入即可快速切换目录或定位文件" = "Added File Dialog Navigation (on by default, requires Accessibility): shows open Finder windows, favorite folders, and inline Quick Search beside Open and Save dialogs to jump or locate files by clicking or dragging";
+"快速截图新增马赛克涂抹打码（支持四档笔触宽度与撤销）与本地「复制文字」识别（默认关闭，可在「设置 → 扩展功能 → 快速截图」开启）" = "Added mosaic brush redaction (4 stroke widths with undo) and local “Copy Text” OCR (off by default; enable in Settings → Extras → Quick Screenshot) to Quick Screenshot";
+"移动到 / 复制到支持直接选择任意文件夹，并新增右键「添加到常用目录」快捷开关（默认关闭，可在「设置 → 右键菜单 → 文件操作」开启）" = "Move To and Copy To now let you choose any destination folder directly, plus an optional “Add to Favorite Folders” context menu item (off by default; enable in Settings → Context Menu → File Actions)";
+"磁盘占用、代码行数与 Git 仓库扫描全面提速并支持并发流式呈现；磁盘占用详情改为会话内复用并显示上次刷新时间，按 ⌘R 可手动重扫" = "Accelerated Disk Usage, Line Count, and Git repository scanning with concurrent streaming updates; Disk Usage reuses session results with a last-updated timestamp and ⌘R manual refresh";
+"优化右键菜单按需构建并在选中常见二进制文件时自动隐藏「复制文件内容」；关闭文件索引或排除应用目录时仍持续更新应用列表，索引刷新期间保留当前搜索词的回车操作" = "Optimized on-demand context menu building and hid “Copy File Content” for common binary files; Quick Search keeps updating apps even with file indexing off or Applications excluded, and preserves Return while refreshing";
+"焕新应用图标，从旧版升级至 1.16.0 后首次启动将展示 2027 新年贺卡" = "Refreshed the app icon and added a one-time 2027 New Year card on first launch after upgrading to 1.16.0";
+"修复在访达侧边栏右键目录时优先定位窗口目录而非光标所在目录的问题" = "Fixed right-clicking a folder in the Finder sidebar targeting the window folder instead of the clicked folder";
