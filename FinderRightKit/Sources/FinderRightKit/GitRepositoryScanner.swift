@@ -219,7 +219,7 @@ public enum GitRepositoryScanner {
 
                 for entry in entries where entry.isDirectory {
                     let name = entry.name
-                    if name.hasPrefix(".") || skipNames.contains(name) || name.hasPrefix(".venv") {
+                    if name.hasPrefix(".") || skipNames.contains(name) {
                         continue
                     }
                     localStack.append(DirTask(

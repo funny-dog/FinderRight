@@ -527,7 +527,7 @@ public enum DiskUsage {
         PathFormatter.trimmingTrailingSlashes(path)
     }
 
-    // MARK: - FSEvents 噪声过滤（供详情窗与右键菜单缓存共享）
+    // MARK: - FSEvents 噪声过滤（供右键菜单缓存失效监听使用）
 
     /// `~/Library` 下由系统高频持续写入的易变目录；不应用于把 `~/Library` 整树缓存反复清零。
     private static let volatileLibrarySubdirectories: Set<String> = [
@@ -593,11 +593,11 @@ public enum DiskUsage {
         return (homeLibrary as NSString).appendingPathComponent(String(first))
     }
 
-    /// 判断一条文件系统变更事件是否应影响被监听/缓存的 `rootPath`。
-    /// - 浏览或缓存主目录（或其上级）时忽略 `~/Library` 后台写入；
-    /// - 忽略子路径中的隐藏组件（如 `.DS_Store`、`.git`、`.Trash`），主动观察隐藏目录内部时除外；
+    /// 判断一条文件系统变更事件是否应影响被缓存的 `rootPath`。
+    /// - 缓存主目录（或其上级）时忽略 `~/Library` 后台写入；
+    /// - 忽略子路径中的隐藏组件（如 `.DS_Store`、`.git`、`.Trash`），主动缓存隐藏目录内部时除外；
     /// - 忽略多级子目录内的 SQLite 后台辅助文件活动；
-    /// - `ignoreLibraryVolatileSubtrees` 为 true 时（右键缓存监听器），对 `~/Library` 同样忽略系统高频缓存/日志目录；
+    /// - `ignoreLibraryVolatileSubtrees` 为 true 时，对 `~/Library` 同样忽略系统高频缓存/日志目录；
     /// - `alreadyNormalized` 为 true 时跳过重复 `realpath` 系统调用（供已归一化路径的高频过滤复用）。
     public static func isRelevantChange(
         eventPath: String,
@@ -666,9 +666,7 @@ public enum DiskUsage {
         at rootPath: String,
         deadline: Date?,
         concurrency: Int,
-        isCancelled: @escaping () -> Bool,
-        partialReportInterval: TimeInterval = 0.14,
-        onPartialBytes: ((Int64) -> Void)? = nil
+        isCancelled: @escaping () -> Bool
     ) -> Int64? {
         func shouldStop() -> Bool {
             if isCancelled() { return true }
@@ -681,11 +679,9 @@ public enum DiskUsage {
         var finalBytes: Int64?
         let pool = SharedDirectoryScanPool(
             workerLimit: max(1, concurrency),
-            partialReportInterval: partialReportInterval,
+            partialReportInterval: 0,
             shouldStop: shouldStop,
-            onTreePartialBytes: onPartialBytes != nil ? { _, partial in
-                onPartialBytes?(partial)
-            } : nil,
+            onTreePartialBytes: nil,
             onTreeFinished: { _, bytes in
                 resultLock.lock()
                 finalBytes = bytes
@@ -797,20 +793,11 @@ public enum DiskUsage {
             let isTreeRoot: Bool
         }
 
-        private let workerLimit: Int
         private let partialReportInterval: TimeInterval
         private let shouldStop: () -> Bool
         private let onTreePartialBytes: ((TreeState, Int64) -> Void)?
         private let onTreeFinished: (TreeState, Int64?) -> Void
-
-        private let workCondition = NSCondition()
-        private var sharedQueue: [WorkItem] = []
-        private var queueHead = 0
-        private var activeWorkItems = 0
-        private var idleWorkers = 0
-        private var spawnedWorkers = 0
-        private var inputClosed = false
-        private let group = DispatchGroup()
+        private let pool: WorkStealingPool<WorkItem>
 
         init(
             workerLimit: Int,
@@ -819,113 +806,29 @@ public enum DiskUsage {
             onTreePartialBytes: ((TreeState, Int64) -> Void)?,
             onTreeFinished: @escaping (TreeState, Int64?) -> Void
         ) {
-            self.workerLimit = max(1, workerLimit)
             self.partialReportInterval = partialReportInterval
             self.shouldStop = shouldStop
             self.onTreePartialBytes = onTreePartialBytes
             self.onTreeFinished = onTreeFinished
+            self.pool = WorkStealingPool<WorkItem>(workerLimit: workerLimit, shouldStop: shouldStop)
+            self.pool.start { [weak self] item, _ in
+                self?.processWorkItem(item)
+            }
         }
 
         func enqueueRoots(_ dirs: [(name: String, path: String)]) {
             guard !dirs.isEmpty else { return }
-            let items = dirs.map {
+            pool.enqueue(dirs.map {
                 WorkItem(tree: TreeState(name: $0.name, path: $0.path), path: $0.path, isTreeRoot: true)
-            }
-            enqueueWorkItems(items)
+            })
         }
 
         func finishInput() {
-            workCondition.lock()
-            inputClosed = true
-            workCondition.broadcast()
-            workCondition.unlock()
+            pool.finishInput()
         }
 
         func waitAll() {
-            group.wait()
-        }
-
-        private func enqueueWorkItems(_ items: [WorkItem]) {
-            guard !items.isEmpty else { return }
-            var workersToSpawn = 0
-            workCondition.lock()
-            sharedQueue.append(contentsOf: items)
-            activeWorkItems += items.count
-            let queuedCount = sharedQueue.count - queueHead
-            let desired = min(workerLimit, spawnedWorkers + queuedCount)
-            if desired > spawnedWorkers {
-                workersToSpawn = desired - spawnedWorkers
-                spawnedWorkers = desired
-            }
-            workCondition.broadcast()
-            workCondition.unlock()
-
-            for _ in 0..<workersToSpawn {
-                group.enter()
-                DispatchQueue.global(qos: .userInitiated).async {
-                    self.runWorkerLoop()
-                }
-            }
-        }
-
-        private func shouldShareWork() -> Bool {
-            guard workerLimit > 1 else { return false }
-            workCondition.lock()
-            let need = idleWorkers > 0
-                || spawnedWorkers < workerLimit
-                || (sharedQueue.count - queueHead) < workerLimit * 2
-            workCondition.unlock()
-            return need
-        }
-
-        private func finishWorkItem() {
-            workCondition.lock()
-            activeWorkItems -= 1
-            if inputClosed && activeWorkItems == 0 {
-                workCondition.broadcast()
-            }
-            workCondition.unlock()
-        }
-
-        private func runWorkerLoop() {
-            defer { group.leave() }
-            while true {
-                workCondition.lock()
-                while queueHead >= sharedQueue.count {
-                    if shouldStop() || (inputClosed && activeWorkItems == 0) {
-                        workCondition.unlock()
-                        return
-                    }
-                    idleWorkers += 1
-                    workCondition.wait(until: Date(timeIntervalSinceNow: 0.05))
-                    idleWorkers -= 1
-                }
-                if shouldStop() {
-                    workCondition.unlock()
-                    return
-                }
-                let item = sharedQueue[queueHead]
-                queueHead += 1
-                if queueHead >= 256 && queueHead * 2 >= sharedQueue.count {
-                    sharedQueue.removeFirst(queueHead)
-                    queueHead = 0
-                }
-                workCondition.unlock()
-
-                processWorkItem(item)
-                finishWorkItem()
-            }
-        }
-
-        private func shareSubdirectories(from localStack: inout [String], tree: TreeState) {
-            let shareCount = max(1, min(localStack.count / 2, workerLimit * 2))
-            let stolenPaths = Array(localStack.prefix(shareCount))
-            localStack.removeFirst(shareCount)
-            // 严格先增 tree.remainingTasks 并解锁，再入共享队列，杜绝嵌套锁与提前归零
-            tree.addSpawnedTasks(shareCount)
-            enqueueWorkItems(stolenPaths.map {
-                WorkItem(tree: tree, path: $0, isTreeRoot: false)
-            })
+            pool.waitAll()
         }
 
         private func processWorkItem(_ item: WorkItem) {
@@ -1004,15 +907,10 @@ public enum DiskUsage {
 
                 // 本地栈有多个待扫子目录时，仅在有空闲 worker 或共享队列偏浅时从栈底（较浅大子树）切分出去；
                 // 全核满载且队列充足时进入 8 目录冷却，避免无谓锁检查。
-                if workerLimit > 1 && localStack.count >= 2 {
-                    if !wasFirstDir && shareCooldown > 0 {
-                        shareCooldown -= 1
-                    } else if shouldShareWork() {
-                        shareCooldown = 0
-                        shareSubdirectories(from: &localStack, tree: tree)
-                    } else {
-                        shareCooldown = 8
-                    }
+                pool.shareIfNeeded(from: &localStack, cooldown: &shareCooldown, forceCheck: wasFirstDir) { stolen in
+                    // 严格先增 tree.remainingTasks 并解锁，再入共享队列，杜绝嵌套锁与提前归零
+                    tree.addSpawnedTasks(stolen.count)
+                    return stolen.map { WorkItem(tree: tree, path: $0, isTreeRoot: false) }
                 }
             }
 
@@ -1039,11 +937,14 @@ public enum DiskUsage {
     }
 }
 
-// MARK: - 通用静态根工作窃取池（供代码行数统计、Git 仓库扫描复用）
+// MARK: - 通用工作窃取池（供磁盘占用、代码行数统计、Git 仓库扫描复用）
 
 /// 轻量有界工作窃取池：worker 优先本地无锁 DFS，仅在存在空闲线程或共享队列偏浅时，
-/// 由 `tryShare` 从本地栈底（较浅层大子树）切分任务喂给其他线程。
+/// 由 `shareIfNeeded` 从本地栈底（较浅层大子树）切分任务喂给其他线程；同时支持静态与流式入队。
 final class WorkStealingPool<Item> {
+    typealias ShareHelper = (_ stack: inout [Item], _ cooldown: inout Int, _ forceCheck: Bool) -> Void
+    typealias Worker = (Item, ShareHelper) -> Void
+
     private let workerLimit: Int
     private let shouldStop: () -> Bool
     private let condition = NSCondition()
@@ -1052,6 +953,8 @@ final class WorkStealingPool<Item> {
     private var activeItems = 0
     private var idleWorkers = 0
     private var spawnedWorkers = 0
+    private var inputClosed = false
+    private var worker: Worker?
     private let group = DispatchGroup()
 
     init(workerLimit: Int, shouldStop: @escaping () -> Bool) {
@@ -1059,22 +962,25 @@ final class WorkStealingPool<Item> {
         self.shouldStop = shouldStop
     }
 
-    func run(
-        initialItems: [Item],
-        worker: @escaping (Item, _ shareIfNeeded: (_ stack: inout [Item], _ cooldown: inout Int, _ forceCheck: Bool) -> Void) -> Void
-    ) {
+    func run(initialItems: [Item], worker: @escaping Worker) {
         guard !initialItems.isEmpty, !shouldStop() else { return }
-        enqueue(initialItems, worker: worker)
-        group.wait()
+        start(worker: worker)
+        enqueue(initialItems)
+        finishInput()
+        waitAll()
     }
 
-    private func enqueue(
-        _ items: [Item],
-        worker: @escaping (Item, _ shareIfNeeded: (_ stack: inout [Item], _ cooldown: inout Int, _ forceCheck: Bool) -> Void) -> Void
-    ) {
+    func start(worker: @escaping Worker) {
+        condition.lock()
+        self.worker = worker
+        condition.unlock()
+    }
+
+    func enqueue(_ items: [Item]) {
         guard !items.isEmpty else { return }
         var toSpawn = 0
         condition.lock()
+        let activeWorker = worker
         queue.append(contentsOf: items)
         activeItems += items.count
         let queued = queue.count - head
@@ -1086,11 +992,48 @@ final class WorkStealingPool<Item> {
         condition.broadcast()
         condition.unlock()
 
+        guard let activeWorker else { return }
         for _ in 0..<toSpawn {
             group.enter()
             DispatchQueue.global(qos: .userInitiated).async {
-                self.runLoop(worker: worker)
+                self.runLoop(worker: activeWorker)
             }
+        }
+    }
+
+    func finishInput() {
+        condition.lock()
+        inputClosed = true
+        condition.broadcast()
+        condition.unlock()
+    }
+
+    func waitAll() {
+        group.wait()
+        condition.lock()
+        worker = nil
+        condition.unlock()
+    }
+
+    func shareIfNeeded<Sub>(
+        from stack: inout [Sub],
+        cooldown: inout Int,
+        forceCheck: Bool,
+        makeItems: ([Sub]) -> [Item]
+    ) {
+        guard workerLimit > 1, stack.count >= 2 else { return }
+        if !forceCheck && cooldown > 0 {
+            cooldown -= 1
+            return
+        }
+        if needsMoreSharedWork() {
+            cooldown = 0
+            let shareCount = max(1, min(stack.count / 2, workerLimit * 2))
+            let stolen = Array(stack.prefix(shareCount))
+            stack.removeFirst(shareCount)
+            enqueue(makeItems(stolen))
+        } else {
+            cooldown = 8
         }
     }
 
@@ -1104,31 +1047,16 @@ final class WorkStealingPool<Item> {
         return need
     }
 
-    private func runLoop(
-        worker: @escaping (Item, _ shareIfNeeded: (_ stack: inout [Item], _ cooldown: inout Int, _ forceCheck: Bool) -> Void) -> Void
-    ) {
+    private func runLoop(worker: @escaping Worker) {
         defer { group.leave() }
-        let shareHelper: (_ stack: inout [Item], _ cooldown: inout Int, _ forceCheck: Bool) -> Void = { stack, cooldown, forceCheck in
-            guard self.workerLimit > 1, stack.count >= 2 else { return }
-            if !forceCheck && cooldown > 0 {
-                cooldown -= 1
-                return
-            }
-            if self.needsMoreSharedWork() {
-                cooldown = 0
-                let shareCount = max(1, min(stack.count / 2, self.workerLimit * 2))
-                let stolen = Array(stack.prefix(shareCount))
-                stack.removeFirst(shareCount)
-                self.enqueue(stolen, worker: worker)
-            } else {
-                cooldown = 8
-            }
+        let shareHelper: ShareHelper = { stack, cooldown, forceCheck in
+            self.shareIfNeeded(from: &stack, cooldown: &cooldown, forceCheck: forceCheck) { $0 }
         }
 
         while true {
             condition.lock()
             while head >= queue.count {
-                if shouldStop() || activeItems == 0 {
+                if shouldStop() || (inputClosed && activeItems == 0) {
                     condition.unlock()
                     return
                 }
@@ -1152,7 +1080,7 @@ final class WorkStealingPool<Item> {
 
             condition.lock()
             activeItems -= 1
-            if activeItems == 0 {
+            if inputClosed && activeItems == 0 {
                 condition.broadcast()
             }
             condition.unlock()
@@ -1180,7 +1108,6 @@ enum BulkDirectoryAttributes {
 
     enum BulkError: Error {
         case openFailed(errno: Int32)
-        case notDirectory
     }
 
     /// 读取目录的直接子项（不含 . 与 ..）
@@ -1634,7 +1561,7 @@ public final class DiskUsageJob {
                 task.resultBytes = bytes
                 let waiters = inFlight.removeValue(forKey: key)?.waiters ?? []
                 lock.unlock()
-                if let breakdown {
+                if stored, let breakdown {
                     onBreakdown?(breakdown, scanStamp, startRevision)
                 }
                 for waiter in waiters { waiter.signal() }

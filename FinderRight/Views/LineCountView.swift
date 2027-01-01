@@ -122,16 +122,7 @@ struct LineCountView: View {
             headerBar
             FRDivider()
             contentArea
-            if let result = model.result, !result.languages.isEmpty {
-                FRDivider()
-                footerSummary(
-                    languageCount: result.languages.count,
-                    totalFiles: result.totalFiles,
-                    totalCode: result.totalCode,
-                    totalLines: result.totalLines,
-                    durationMs: result.durationMs
-                )
-            } else if let progress = model.streamingProgress, !progress.languages.isEmpty {
+            if model.isLoading, let progress = model.streamingProgress, !progress.languages.isEmpty {
                 FRDivider()
                 footerSummary(
                     languageCount: progress.languages.count,
@@ -139,6 +130,15 @@ struct LineCountView: View {
                     totalCode: progress.totalCode,
                     totalLines: progress.totalLines,
                     durationMs: nil
+                )
+            } else if let result = model.result, !result.languages.isEmpty {
+                FRDivider()
+                footerSummary(
+                    languageCount: result.languages.count,
+                    totalFiles: result.totalFiles,
+                    totalCode: result.totalCode,
+                    totalLines: result.totalLines,
+                    durationMs: result.durationMs
                 )
             }
         }

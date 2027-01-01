@@ -392,18 +392,21 @@ final class FinderRightService {
     static func recordDiskUsageBreakdown(
         _ breakdown: DiskUsageBreakdown,
         rootStamp: DiskUsageStamp?,
-        since startRevision: UInt64
+        since startRevision: UInt64,
+        includeRoot: Bool = true
     ) {
         var storedAny = false
-        let rootPath = DiskUsage.canonicalPath(for: breakdown.directoryURL)
-        let latestRootStamp = DiskUsageStamp.captureDirectory(atPath: breakdown.directoryURL.path) ?? rootStamp
-        if diskUsageCache.store(
-            breakdown.totalBytes,
-            for: rootPath,
-            stamp: latestRootStamp,
-            ifNotInvalidatedSince: startRevision
-        ) {
-            storedAny = true
+        if includeRoot {
+            let rootPath = DiskUsage.canonicalPath(for: breakdown.directoryURL)
+            let latestRootStamp = DiskUsageStamp.captureDirectory(atPath: breakdown.directoryURL.path) ?? rootStamp
+            if diskUsageCache.store(
+                breakdown.totalBytes,
+                for: rootPath,
+                stamp: latestRootStamp,
+                ifNotInvalidatedSince: startRevision
+            ) {
+                storedAny = true
+            }
         }
         for item in breakdown.items where item.isDirectory {
             let itemURL = URL(fileURLWithPath: item.path)
@@ -421,6 +424,21 @@ final class FinderRightService {
         if storedAny {
             scheduleDiskUsageWatcherSync()
         }
+    }
+
+    /// 供 `DiskUsageJob` 回调复用：根目录已由 `DiskUsageJob` 写入并触发监听，这里只补写详情缓存与直接子目录缓存。
+    private static func storeScannedDiskUsageBreakdown(
+        _ breakdown: DiskUsageBreakdown,
+        rootStamp: DiskUsageStamp?,
+        since startRevision: UInt64
+    ) {
+        DiskUsageBreakdownCache.shared.store(breakdown, updatedAt: Date())
+        recordDiskUsageBreakdown(
+            breakdown,
+            rootStamp: rootStamp,
+            since: startRevision,
+            includeRoot: false
+        )
     }
 
     private func diskUsage(_ req: IPCRequest) -> IPCResponse {
@@ -461,8 +479,7 @@ final class FinderRightService {
                 cacheTTL: Self.diskUsageCacheTTL,
                 onStore: { Self.scheduleDiskUsageWatcherSync() },
                 onBreakdown: { breakdown, rootStamp, startRevision in
-                    DiskUsageBreakdownCache.shared.store(breakdown, updatedAt: Date())
-                    Self.recordDiskUsageBreakdown(
+                    Self.storeScannedDiskUsageBreakdown(
                         breakdown,
                         rootStamp: rootStamp,
                         since: startRevision
@@ -501,28 +518,38 @@ final class FinderRightService {
             return IPCResponse(id: req.id, success: true, message: "cached")
         }
 
-        // 后台异步发起扫描（waitTimeout = 0 立即返回不阻塞 IPC），并与右键实时查询共享在途去重
-        let scanDeadline = Date().addingTimeInterval(Self.diskUsageScanTimeout)
-        _ = DiskUsageJob.run(
-            url: directory,
-            path: normalizedDir,
-            stamp: dirStamp,
-            scanDeadline: scanDeadline,
-            waitTimeout: 0,
-            cache: Self.diskUsageCache,
-            cacheTTL: Self.diskUsageCacheTTL,
-            queue: Self.diskUsageQueueForPrefetch,
-            forceBreakdown: !hasBreakdownCached,
-            onStore: { Self.scheduleDiskUsageWatcherSync() },
-            onBreakdown: { breakdown, rootStamp, startRevision in
-                DiskUsageBreakdownCache.shared.store(breakdown, updatedAt: Date())
-                Self.recordDiskUsageBreakdown(
-                    breakdown,
-                    rootStamp: rootStamp,
-                    since: startRevision
-                )
-            }
-        )
+        // 先入串行预热队列，轮到该目录真正执行时再复查缓存、现算超时并登记 inFlight，
+        // 避免排队中的预热目录提前占坑导致实时右键查询被队头阻塞或超时提前过期。
+        Self.diskUsageQueueForPrefetch.async {
+            guard case .directory(let latestStamp) = DiskUsage.probe(atPath: directory.path) else { return }
+            let totalCached = Self.diskUsageCache.value(
+                for: normalizedDir,
+                ttl: Self.diskUsageCacheTTL,
+                currentStamp: latestStamp
+            ) != nil
+            let breakdownCached = DiskUsageBreakdownCache.shared.entry(for: directory) != nil
+            if totalCached && breakdownCached { return }
+
+            let scanDeadline = Date().addingTimeInterval(Self.diskUsageScanTimeout)
+            _ = DiskUsageJob.run(
+                url: directory,
+                path: normalizedDir,
+                stamp: latestStamp,
+                scanDeadline: scanDeadline,
+                waitTimeout: Self.diskUsageScanTimeout,
+                cache: Self.diskUsageCache,
+                cacheTTL: Self.diskUsageCacheTTL,
+                forceBreakdown: !breakdownCached,
+                onStore: { Self.scheduleDiskUsageWatcherSync() },
+                onBreakdown: { breakdown, rootStamp, startRevision in
+                    Self.storeScannedDiskUsageBreakdown(
+                        breakdown,
+                        rootStamp: rootStamp,
+                        since: startRevision
+                    )
+                }
+            )
+        }
         return IPCResponse(id: req.id, success: true, message: "scheduled")
     }
 

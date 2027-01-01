@@ -831,11 +831,6 @@ enum MiscTests {
             let zip = tempDir.appendingPathComponent("a.zip")
             let doc = tempDir.appendingPathComponent("b.docx")
             try assertEqual(ServiceInvocationPolicy.filterArchives(from: [zip, doc, file]), [zip])
-
-            // validateFavoritesTransfer
-            try assertTrue(ServiceInvocationPolicy.validateFavoritesTransfer(items: [file], favorites: ["/tmp"]))
-            try assertTrue(!ServiceInvocationPolicy.validateFavoritesTransfer(items: [], favorites: ["/tmp"]))
-            try assertTrue(!ServiceInvocationPolicy.validateFavoritesTransfer(items: [file], favorites: []))
         }
 
         runTest("UpdatePolicy 备用源地址双向映射及拒绝非法 URL") {

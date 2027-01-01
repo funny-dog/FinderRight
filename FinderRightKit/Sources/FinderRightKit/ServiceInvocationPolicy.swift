@@ -85,9 +85,4 @@ public enum ServiceInvocationPolicy {
     public static func filterArchives(from urls: [URL]) -> [URL] {
         urls.filter { ArchiveKind.isArchive(fileName: $0.lastPathComponent) }
     }
-
-    /// 校验常用目录传输前置条件
-    public static func validateFavoritesTransfer(items: [URL], favorites: [String]) -> Bool {
-        !items.isEmpty && !favorites.isEmpty
-    }
 }

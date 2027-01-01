@@ -184,8 +184,11 @@ extension FinderRightService {
                 return
             }
             SharedConfig.shared.reload()
-            if SharedConfig.shared.favoriteDirectories.contains(destination) {
-                SharedConfig.shared.markFavoriteUsed(destination)
+            let normalizedDestination = FavoriteDirectories.normalizedPath(destination)
+            if let matched = SharedConfig.shared.favoriteDirectories.first(where: {
+                FavoriteDirectories.normalizedPath($0) == normalizedDestination
+            }) {
+                SharedConfig.shared.markFavoriteUsed(matched)
             }
         }
         panel.makeKeyAndOrderFront(nil)

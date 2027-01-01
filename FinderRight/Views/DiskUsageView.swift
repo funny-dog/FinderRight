@@ -1140,8 +1140,8 @@ private struct DiskUsageRow: View {
     }
 
     var body: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 10) {
+        HStack(spacing: DiskUsageColumnLayout.rowSpacing) {
+            HStack(spacing: DiskUsageColumnLayout.rowSpacing) {
                 Image(systemName: item.isDirectory ? "folder.fill" : fileSymbol(for: item.name))
                     .font(.system(size: 14))
                     .foregroundColor(item.isDirectory ? FRTheme.accentText : FRTheme.mute)
@@ -1183,7 +1183,7 @@ private struct DiskUsageRow: View {
                             .foregroundColor(FRTheme.mute)
                             .frame(width: 46, alignment: .trailing)
                     }
-                    .frame(width: 118, alignment: .trailing)
+                    .frame(width: DiskUsageColumnLayout.statusWidth, alignment: .trailing)
                 } else if isHighlighted {
                     HStack(spacing: 4) {
                         Circle()
@@ -1196,18 +1196,18 @@ private struct DiskUsageRow: View {
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2)
                     .background(Capsule().fill(FRTheme.accentFill(for: colorScheme)))
-                    .frame(width: 118, alignment: .trailing)
+                    .frame(width: DiskUsageColumnLayout.statusWidth, alignment: .trailing)
                 } else {
                     Text(NSLocalizedString("已统计", comment: ""))
                         .font(.system(size: 11))
                         .foregroundColor(FRTheme.mute)
-                        .frame(width: 118, alignment: .trailing)
+                        .frame(width: DiskUsageColumnLayout.statusWidth, alignment: .trailing)
                 }
 
                 Text(item.formattedSize)
                     .font(.system(size: 12, weight: .semibold, design: .monospaced))
                     .foregroundColor(FRTheme.text)
-                    .frame(width: 75, alignment: .trailing)
+                    .frame(width: DiskUsageColumnLayout.sizeWidth, alignment: .trailing)
             }
             .contentShape(Rectangle())
             .onTapGesture {
@@ -1230,7 +1230,7 @@ private struct DiskUsageRow: View {
             .accessibilityIdentifier("diskUsage.reveal.\(rowStableHash)")
             .accessibilityLabel(Text(verbatim: String(format: NSLocalizedString("在访达中显示 %@", comment: ""), item.name)))
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, DiskUsageColumnLayout.horizontalPadding)
         .padding(.vertical, 6)
         .frStreamRowFrame(
             position: framePosition,
@@ -1298,8 +1298,8 @@ private struct DiskUsagePendingRow: View {
     }
 
     var body: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 10) {
+        HStack(spacing: DiskUsageColumnLayout.rowSpacing) {
+            HStack(spacing: DiskUsageColumnLayout.rowSpacing) {
                 Image(systemName: "folder.fill")
                     .font(.system(size: 14))
                     .foregroundColor(FRTheme.accentText.opacity(isGrowing ? 0.92 : 0.68))
@@ -1328,12 +1328,12 @@ private struct DiskUsagePendingRow: View {
                             .font(.system(size: 11, weight: .medium))
                             .foregroundColor(FRTheme.accentText)
                     }
-                    .frame(width: 118, alignment: .trailing)
+                    .frame(width: DiskUsageColumnLayout.statusWidth, alignment: .trailing)
                 } else {
                     Text(NSLocalizedString("正在统计…", comment: ""))
                         .font(.system(size: 11))
                         .foregroundColor(FRTheme.mute)
-                        .frame(width: 118, alignment: .trailing)
+                        .frame(width: DiskUsageColumnLayout.statusWidth, alignment: .trailing)
                 }
 
                 if directory.partialBytes > 0 {
@@ -1341,12 +1341,12 @@ private struct DiskUsagePendingRow: View {
                         .font(.system(size: 12, weight: .medium, design: .monospaced))
                         .foregroundColor(FRTheme.text.opacity(0.78))
                         .monospacedDigit()
-                        .frame(width: 75, alignment: .trailing)
+                        .frame(width: DiskUsageColumnLayout.sizeWidth, alignment: .trailing)
                 } else {
                     RoundedRectangle(cornerRadius: 3, style: .continuous)
                         .fill(FRTheme.mute.opacity(colorScheme == .dark ? 0.2 : 0.14))
                         .frame(width: 44, height: 8)
-                        .frame(width: 75, alignment: .trailing)
+                        .frame(width: DiskUsageColumnLayout.sizeWidth, alignment: .trailing)
                         .accessibilityHidden(true)
                 }
             }
@@ -1367,7 +1367,7 @@ private struct DiskUsagePendingRow: View {
             .accessibilityIdentifier("diskUsage.reveal.\(rowStableHash)")
             .accessibilityLabel(Text(verbatim: String(format: NSLocalizedString("在访达中显示 %@", comment: ""), directory.name)))
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, DiskUsageColumnLayout.horizontalPadding)
         .padding(.vertical, 6)
         .frStreamRowFrame(
             position: framePosition,
@@ -1411,7 +1411,7 @@ private struct DiskUsageSkeletonArea: View {
         let fill = FRTheme.mute.opacity(colorScheme == .dark ? 0.16 : 0.11)
         let secondaryFill = FRTheme.mute.opacity(colorScheme == .dark ? 0.12 : 0.08)
 
-        return HStack(spacing: 10) {
+        return HStack(spacing: DiskUsageColumnLayout.rowSpacing) {
             RoundedRectangle(cornerRadius: 4, style: .continuous)
                 .fill(fill)
                 .frame(width: 16, height: 14)
@@ -1426,17 +1426,17 @@ private struct DiskUsageSkeletonArea: View {
             RoundedRectangle(cornerRadius: 4, style: .continuous)
                 .fill(secondaryFill)
                 .frame(width: 44, height: 9)
-                .frame(width: 118, alignment: .trailing)
+                .frame(width: DiskUsageColumnLayout.statusWidth, alignment: .trailing)
 
             RoundedRectangle(cornerRadius: 4, style: .continuous)
                 .fill(fill)
                 .frame(width: Self.sizeWidths[index], height: 10)
-                .frame(width: 75, alignment: .trailing)
+                .frame(width: DiskUsageColumnLayout.sizeWidth, alignment: .trailing)
 
             Color.clear
-                .frame(width: 26, height: 26)
+                .frame(width: DiskUsageColumnLayout.actionWidth, height: DiskUsageColumnLayout.actionWidth)
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, DiskUsageColumnLayout.horizontalPadding)
         .padding(.vertical, 6)
     }
 }

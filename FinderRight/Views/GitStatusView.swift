@@ -79,10 +79,21 @@ final class GitStatusModel: ObservableObject {
         actionEntries.filter(\.hasStaged)
     }
 
-    func open(at url: URL) {
-        guard !isPerforming else { return }
+    private func stopRepositoryScan() {
+        scanRevision += 1
+        scanOperation?.cancel()
+        scanOperation = nil
         statusScanOperation?.cancel()
         statusScanOperation = nil
+        clearRepoHighlightWork?.cancel()
+        clearRepoHighlightWork = nil
+        recentlyDiscoveredRepoPaths = []
+        isScanning = false
+    }
+
+    func open(at url: URL) {
+        guard !isPerforming else { return }
+        stopRepositoryScan()
         actionError = nil
         actionMessage = nil
         commitPreview = nil
@@ -100,8 +111,7 @@ final class GitStatusModel: ObservableObject {
         guard !isPerforming else { return }
         statusRevision += 1
         statusOperation?.cancel()
-        statusScanOperation?.cancel()
-        statusScanOperation = nil
+        stopRepositoryScan()
         clearComparison()
         sourceURL = nil
         snapshot = nil
@@ -115,14 +125,8 @@ final class GitStatusModel: ObservableObject {
 
     func scanRepositories() {
         guard !isPerforming else { return }
-        scanRevision += 1
+        stopRepositoryScan()
         let revision = scanRevision
-        scanOperation?.cancel()
-        statusScanOperation?.cancel()
-        statusScanOperation = nil
-        clearRepoHighlightWork?.cancel()
-        clearRepoHighlightWork = nil
-        recentlyDiscoveredRepoPaths = []
         isScanning = true
 
         let recentPaths = SharedConfig.shared.recentGitRepositories
@@ -319,12 +323,9 @@ final class GitStatusModel: ObservableObject {
         guard !isPerforming else { return }
         statusRevision += 1
         statusOperation?.cancel()
-        scanOperation?.cancel()
-        statusScanOperation?.cancel()
-        statusScanOperation = nil
+        stopRepositoryScan()
         clearComparison()
         isLoading = false
-        isScanning = false
     }
 
     var hasConflicts: Bool { snapshot?.entries.contains(where: \.isConflict) == true }
