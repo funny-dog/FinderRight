@@ -2017,6 +2017,83 @@ enum MiscTests {
             try assertEqual(ScreenshotSnapshotGeometry.translateStrokes([redDot], dx: 0, dy: 0), [redDot])
         }
 
+        runTest("ScreenshotOCR 文本行排版、涂抹马赛克烧录与开关默认值") {
+            // 同行左右两块 + 上下两行乱序输入
+            let blocks = [
+                ScreenshotOCRTextBlock(text: "第二行", boundingBox: CGRect(x: 0.1, y: 0.2, width: 0.3, height: 0.1)),
+                ScreenshotOCRTextBlock(text: "右侧", boundingBox: CGRect(x: 0.6, y: 0.72, width: 0.2, height: 0.1)),
+                ScreenshotOCRTextBlock(text: "左侧", boundingBox: CGRect(x: 0.1, y: 0.7, width: 0.2, height: 0.1)),
+            ]
+            try assertEqual(ScreenshotOCRTextLayout.joinLines(blocks), "左侧 右侧\n第二行")
+
+            // 涂抹马赛克笔触平移
+            let mosaicStroke = ScreenshotMosaicStroke(
+                points: [CGPoint(x: 12, y: 16), CGPoint(x: 28, y: 16)],
+                lineWidth: 10
+            )
+            let moved = ScreenshotSnapshotGeometry.translateMosaicStrokes([mosaicStroke], dx: 5, dy: -3)
+            try assertEqual(moved[0].points, [CGPoint(x: 17, y: 13), CGPoint(x: 33, y: 13)])
+            try assertEqual(moved[0].lineWidth, 10)
+            try assertEqual(ScreenshotSnapshotGeometry.translateMosaicStrokes([mosaicStroke], dx: 0, dy: 0), [mosaicStroke])
+
+            // 截图「复制文字」默认关闭，且支持持久化切换
+            let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("fr-ocr-config-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: tmpDir) }
+            let cfgURL = tmpDir.appendingPathComponent("config.json")
+            let cfg = SharedConfig(fileURL: cfgURL)
+            try assertEqual(cfg.screenshotOCREnabled, false, "复制文字开关应默认关闭")
+            cfg.screenshotOCREnabled = true
+            let reloaded = SharedConfig(fileURL: cfgURL)
+            try assertEqual(reloaded.screenshotOCREnabled, true)
+
+            // 涂抹马赛克烧录：造一张细红蓝竖条纹图，涂抹路径内经下采样贴图后混合成红蓝均非零色块，路径外保持原色
+            let space = CGColorSpaceCreateDeviceRGB()
+            let fullCtx = CGContext(
+                data: nil,
+                width: 80,
+                height: 80,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: space,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )!
+            for x in stride(from: 0, to: 80, by: 2) {
+                fullCtx.setFillColor(x % 4 == 0
+                    ? CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)
+                    : CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1))
+                fullCtx.fill(CGRect(x: x, y: 0, width: 2, height: 80))
+            }
+            let stripedImage = fullCtx.makeImage()!
+            let fullCrop = CGRect(x: 0, y: 0, width: 80, height: 80)
+            let rendered = ScreenshotSnapshotGeometry.renderCroppedImage(
+                stripedImage,
+                strokes: [],
+                mosaicStrokes: [mosaicStroke],
+                sourceImage: stripedImage,
+                viewSize: CGSize(width: 40, height: 40),
+                imageWidth: 80,
+                imageHeight: 80,
+                cropRect: fullCrop
+            )
+            // 涂抹笔触在视图坐标 (12..28, y=16, 宽10) -> 像素坐标 (x=24..56, y=38..58)
+            var data = [UInt8](repeating: 0, count: 4)
+            let probeCtx = CGContext(
+                data: &data,
+                width: 1,
+                height: 1,
+                bitsPerComponent: 8,
+                bytesPerRow: 4,
+                space: space,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )!
+            probeCtx.draw(rendered.cropping(to: CGRect(x: 40, y: 48, width: 1, height: 1))!, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            try assertTrue(data[0] > 40 && data[2] > 40, "涂抹路径内应为混合色块，实际 RGB=(\(data[0]),\(data[1]),\(data[2]))")
+            // 未涂抹区（x=0, y=0）保持纯红
+            probeCtx.draw(rendered.cropping(to: CGRect(x: 0, y: 0, width: 1, height: 1))!, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            try assertTrue(data[0] >= 240 && data[2] <= 15, "未涂抹区域像素不应被破坏")
+        }
+
         runTest("OperationHistoryPresentation 类型标题、图标与路径展示") {
             for kind in OperationHistoryFilter.kinds {
                 try assertTrue(!OperationHistoryPresentation.actionTitle(kind).isEmpty, "\(kind.rawValue) 标题不应为空")

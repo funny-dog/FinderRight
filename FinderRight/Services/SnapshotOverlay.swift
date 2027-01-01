@@ -61,12 +61,27 @@ final class SnapshotOverlayWindow: NSPanel {
 // MARK: - 选区画布与工具条
 
 final class SnapshotOverlayView: NSView {
+    private enum ActiveTool {
+        case none
+        case brush
+        case mosaic
+    }
+
+    private enum AnnotationUndoEntry {
+        case stroke
+        case mosaic
+    }
+
     private enum DragMode {
         case none
         case create(origin: NSPoint)
-        case move(startMouse: NSPoint, startRect: NSRect, startStrokes: [ScreenshotBrushStroke])
+        case move(startMouse: NSPoint,
+                  startRect: NSRect,
+                  startStrokes: [ScreenshotBrushStroke],
+                  startMosaicStrokes: [ScreenshotMosaicStroke])
         case resize(handle: ResizeHandle, oppositeCorner: NSPoint, originalRect: NSRect)
         case draw
+        case mosaicDraw
     }
 
     private enum ResizeHandle: CaseIterable {
@@ -89,11 +104,20 @@ final class SnapshotOverlayView: NSView {
     private var toolbar: SnapshotToolbarView?
     private var annotationBar: SnapshotAnnotationBarView?
     private var colorPalette: SnapshotColorPaletteView?
+    private var mosaicWidthPalette: SnapshotMosaicWidthPaletteView?
     private var trackingAreaRef: NSTrackingArea?
     private var favoriteMenuDelegate: AnyObject?
     private var strokes: [ScreenshotBrushStroke] = []
-    private var isBrushActive = false
+    private var mosaicStrokes: [ScreenshotMosaicStroke] = []
+    private var cachedMosaicImage: CGImage?
+    private var mosaicCursors: [Int: NSCursor] = [:]
+    private var undoEntries: [AnnotationUndoEntry] = []
+    private var ocrRequestID: UUID?
+    private var statusMessage: String?
+    private var statusDismissWorkItem: DispatchWorkItem?
+    private var activeTool: ActiveTool = .none
     private var selectedBrushColor: ScreenshotRGBA = SnapshotColorPaletteView.presetColors[0]
+    private var selectedMosaicWidth: CGFloat = SnapshotMosaicWidthPaletteView.presetWidths[1]
 
     private static let brushLineWidth: CGFloat = 3.5
     private static let handleHitRadius: CGFloat = 7
@@ -118,14 +142,22 @@ final class SnapshotOverlayView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     func clearResources() {
+        cancelPendingOCR()
+        clearStatusMessage(redraw: false)
         toolbar?.removeFromSuperview()
         toolbar = nil
         annotationBar?.removeFromSuperview()
         annotationBar = nil
         colorPalette?.removeFromSuperview()
         colorPalette = nil
+        mosaicWidthPalette?.removeFromSuperview()
+        mosaicWidthPalette = nil
         favoriteMenuDelegate = nil
         strokes.removeAll()
+        mosaicStrokes.removeAll()
+        cachedMosaicImage = nil
+        mosaicCursors.removeAll()
+        undoEntries.removeAll()
         image = nil
     }
 
@@ -160,7 +192,7 @@ final class SnapshotOverlayView: NSView {
     }
 
     private func isPointInVisibleToolbar(_ point: NSPoint) -> Bool {
-        let bars: [NSView?] = [toolbar, annotationBar, colorPalette]
+        let bars: [NSView?] = [toolbar, annotationBar, colorPalette, mosaicWidthPalette]
         return bars.contains { view in
             guard let view, !view.isHidden else { return false }
             return view.frame.contains(point)
@@ -168,20 +200,59 @@ final class SnapshotOverlayView: NSView {
     }
 
     private func targetCursor(at point: NSPoint) -> NSCursor {
+        if case .mosaicDraw = dragMode {
+            return mosaicCursor(for: selectedMosaicWidth)
+        }
         if isPointInVisibleToolbar(point) {
             return .arrow
         }
         if let rect = selectionRect, toolbar?.isHidden == false {
-            if isBrushActive {
+            switch activeTool {
+            case .brush:
                 if rect.contains(point) { return .crosshair }
                 if let handle = hitHandle(at: point, in: rect) { return handle.cursor }
                 return .arrow
-            } else {
+            case .mosaic:
+                if rect.contains(point) { return mosaicCursor(for: selectedMosaicWidth) }
+                if let handle = hitHandle(at: point, in: rect) { return handle.cursor }
+                return .arrow
+            case .none:
                 if let handle = hitHandle(at: point, in: rect) { return handle.cursor }
                 if rect.contains(point) { return .openHand }
             }
         }
         return .crosshair
+    }
+
+    private func mosaicCursor(for diameter: CGFloat) -> NSCursor {
+        let key = Int(round(diameter))
+        if let cached = mosaicCursors[key] { return cached }
+        let d = max(8, CGFloat(key))
+        let canvasSize = ceil(d + 4)
+        let cursorImage = NSImage(size: NSSize(width: canvasSize, height: canvasSize), flipped: false) { _ in
+            let ringRect = NSRect(x: (canvasSize - d) / 2, y: (canvasSize - d) / 2, width: d, height: d)
+            let outer = NSBezierPath(ovalIn: ringRect)
+            outer.lineWidth = 2.0
+            NSColor.black.withAlphaComponent(0.65).setStroke()
+            outer.stroke()
+
+            let inner = NSBezierPath(ovalIn: ringRect.insetBy(dx: 0.75, dy: 0.75))
+            inner.lineWidth = 1.0
+            NSColor.white.withAlphaComponent(0.92).setStroke()
+            inner.stroke()
+            return true
+        }
+        let cursor = NSCursor(image: cursorImage, hotSpot: NSPoint(x: canvasSize / 2, y: canvasSize / 2))
+        mosaicCursors[key] = cursor
+        return cursor
+    }
+
+    private func resolvedMosaicImage() -> CGImage? {
+        if let cachedMosaicImage { return cachedMosaicImage }
+        guard let image else { return nil }
+        let generated = ScreenshotSnapshotGeometry.makeMosaicSourceImage(from: image)
+        cachedMosaicImage = generated
+        return generated
     }
 
     private func updateCursor(at point: NSPoint, force: Bool = false) {
@@ -208,10 +279,20 @@ final class SnapshotOverlayView: NSView {
 
         guard let rect = selectionRect, rect.width >= 1, rect.height >= 1 else { return }
 
-        if !strokes.isEmpty {
+        if !mosaicStrokes.isEmpty || !strokes.isEmpty {
             ctx.saveGState()
             ctx.clip(to: rect)
-            ScreenshotSnapshotGeometry.drawStrokes(strokes, in: ctx)
+            if !mosaicStrokes.isEmpty, let mosaicImage = resolvedMosaicImage() {
+                ScreenshotSnapshotGeometry.drawMosaicStrokes(
+                    mosaicStrokes,
+                    mosaicImage: mosaicImage,
+                    inBounds: bounds,
+                    in: ctx
+                )
+            }
+            if !strokes.isEmpty {
+                ScreenshotSnapshotGeometry.drawStrokes(strokes, in: ctx)
+            }
             ctx.restoreGState()
         }
 
@@ -240,10 +321,30 @@ final class SnapshotOverlayView: NSView {
         }
         ctx.restoreGState()
 
-        drawSizeBadge(for: rect, image: image)
+        let sizeBadgeRect = drawSizeBadge(for: rect, image: image)
+        if let statusMessage, !statusMessage.isEmpty {
+            drawStatusBadge(statusMessage, nextTo: sizeBadgeRect)
+        }
     }
 
-    private func drawSizeBadge(for rect: NSRect, image: CGImage) {
+    private func drawBadge(_ text: NSString,
+                           attributes: [NSAttributedString.Key: Any],
+                           in rect: NSRect,
+                           backgroundAlpha: CGFloat) {
+        let bgPath = NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5)
+        NSColor(calibratedWhite: 0.1, alpha: backgroundAlpha).setFill()
+        bgPath.fill()
+
+        let textSize = text.size(withAttributes: attributes)
+        let textPoint = NSPoint(
+            x: rect.minX + (rect.width - textSize.width) / 2,
+            y: rect.minY + (rect.height - textSize.height) / 2
+        )
+        text.draw(at: textPoint, withAttributes: attributes)
+    }
+
+    @discardableResult
+    private func drawSizeBadge(for rect: NSRect, image: CGImage) -> NSRect {
         let pixelRect = ScreenshotSnapshotGeometry.pixelCropRect(
             selectionInView: rect,
             viewSize: bounds.size,
@@ -264,16 +365,34 @@ final class SnapshotOverlayView: NSView {
             containerBounds: bounds,
             badgeSize: badgeSize
         )
+        drawBadge(text, attributes: attrs, in: badgeRect, backgroundAlpha: 0.82)
+        return badgeRect
+    }
 
-        let bgPath = NSBezierPath(roundedRect: badgeRect, xRadius: 5, yRadius: 5)
-        NSColor(calibratedWhite: 0.1, alpha: 0.82).setFill()
-        bgPath.fill()
+    private func drawStatusBadge(_ message: String, nextTo sizeBadgeRect: NSRect) {
+        let text = message as NSString
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 11, weight: .medium),
+            .foregroundColor: NSColor.white,
+        ]
+        let textSize = text.size(withAttributes: attrs)
+        let badgeSize = NSSize(width: textSize.width + 16, height: 22)
+        let margin: CGFloat = 6
+        let gap: CGFloat = 6
 
-        let textPoint = NSPoint(
-            x: badgeRect.minX + (badgeSize.width - textSize.width) / 2,
-            y: badgeRect.minY + (badgeSize.height - textSize.height) / 2
-        )
-        text.draw(at: textPoint, withAttributes: attrs)
+        let x: CGFloat
+        let y: CGFloat
+        if sizeBadgeRect.maxX + gap + badgeSize.width <= bounds.maxX - margin {
+            x = sizeBadgeRect.maxX + gap
+            y = sizeBadgeRect.minY
+        } else {
+            x = min(max(bounds.minX + margin, sizeBadgeRect.minX), bounds.maxX - badgeSize.width - margin)
+            let belowY = sizeBadgeRect.minY - gap - badgeSize.height
+            let aboveY = sizeBadgeRect.maxY + gap
+            y = (belowY >= bounds.minY + margin) ? belowY : min(bounds.maxY - badgeSize.height - margin, aboveY)
+        }
+        let badgeRect = NSRect(x: round(x), y: round(y), width: ceil(badgeSize.width), height: badgeSize.height)
+        drawBadge(text, attributes: attrs, in: badgeRect, backgroundAlpha: 0.88)
     }
 
     // MARK: 鼠标事件
@@ -282,22 +401,40 @@ final class SnapshotOverlayView: NSView {
         let point = clampedToBounds(convert(event.locationInWindow, from: nil))
 
         if let rect = selectionRect {
-            if isBrushActive {
+            if activeTool != .none {
                 if rect.contains(point) {
                     hideToolbar()
-                    dragMode = .draw
-                    strokes.append(
-                        ScreenshotBrushStroke(
-                            points: [point],
-                            color: selectedBrushColor,
-                            lineWidth: Self.brushLineWidth
+                    cancelPendingOCR()
+                    switch activeTool {
+                    case .brush:
+                        dragMode = .draw
+                        strokes.append(
+                            ScreenshotBrushStroke(
+                                points: [point],
+                                color: selectedBrushColor,
+                                lineWidth: Self.brushLineWidth
+                            )
                         )
-                    )
+                        undoEntries.append(.stroke)
+                    case .mosaic:
+                        dragMode = .mosaicDraw
+                        _ = resolvedMosaicImage()
+                        mosaicStrokes.append(
+                            ScreenshotMosaicStroke(
+                                points: [point],
+                                lineWidth: selectedMosaicWidth
+                            )
+                        )
+                        undoEntries.append(.mosaic)
+                    case .none:
+                        break
+                    }
                     needsDisplay = true
                     return
                 }
                 if let handle = hitHandle(at: point, in: rect) {
                     hideToolbar()
+                    cancelPendingOCR()
                     let opposite = oppositeAnchor(for: handle, in: rect)
                     dragMode = .resize(handle: handle, oppositeCorner: opposite, originalRect: rect)
                     needsDisplay = true
@@ -308,6 +445,7 @@ final class SnapshotOverlayView: NSView {
 
             hideToolbar()
             if let handle = hitHandle(at: point, in: rect) {
+                cancelPendingOCR()
                 let opposite = oppositeAnchor(for: handle, in: rect)
                 dragMode = .resize(handle: handle, oppositeCorner: opposite, originalRect: rect)
                 needsDisplay = true
@@ -318,7 +456,8 @@ final class SnapshotOverlayView: NSView {
                     performCopy()
                     return
                 }
-                dragMode = .move(startMouse: point, startRect: rect, startStrokes: strokes)
+                cancelPendingOCR()
+                dragMode = .move(startMouse: point, startRect: rect, startStrokes: strokes, startMosaicStrokes: mosaicStrokes)
                 SnapshotCaptureController.applyCursor(.closedHand)
                 needsDisplay = true
                 return
@@ -327,7 +466,7 @@ final class SnapshotOverlayView: NSView {
             hideToolbar()
         }
 
-        strokes.removeAll()
+        clearAnnotations()
         dragMode = .create(origin: point)
         selectionRect = NSRect(origin: point, size: .zero)
         needsDisplay = true
@@ -343,16 +482,23 @@ final class SnapshotOverlayView: NSView {
                 width: abs(point.x - origin.x),
                 height: abs(point.y - origin.y)
             )
-        case .move(let startMouse, let startRect, let startStrokes):
+        case .move(let startMouse, let startRect, let startStrokes, let startMosaicStrokes):
             let dx = point.x - startMouse.x
             let dy = point.y - startMouse.y
             let clampedX = min(max(bounds.minX, startRect.minX + dx), bounds.maxX - startRect.width)
             let clampedY = min(max(bounds.minY, startRect.minY + dy), bounds.maxY - startRect.height)
+            let deltaX = clampedX - startRect.minX
+            let deltaY = clampedY - startRect.minY
             selectionRect = NSRect(x: clampedX, y: clampedY, width: startRect.width, height: startRect.height)
             strokes = ScreenshotSnapshotGeometry.translateStrokes(
                 startStrokes,
-                dx: clampedX - startRect.minX,
-                dy: clampedY - startRect.minY
+                dx: deltaX,
+                dy: deltaY
+            )
+            mosaicStrokes = ScreenshotSnapshotGeometry.translateMosaicStrokes(
+                startMosaicStrokes,
+                dx: deltaX,
+                dy: deltaY
             )
         case .resize(let handle, let opposite, let original):
             selectionRect = resizedRect(handle: handle, point: point, opposite: opposite, original: original)
@@ -363,6 +509,15 @@ final class SnapshotOverlayView: NSView {
                     break
                 }
                 strokes[lastIndex].points.append(point)
+            }
+        case .mosaicDraw:
+            if let rect = selectionRect, let lastIndex = mosaicStrokes.indices.last {
+                let clamped = clampedPoint(point, to: rect)
+                if let prev = mosaicStrokes[lastIndex].points.last,
+                   hypot(clamped.x - prev.x, clamped.y - prev.y) < 0.5 {
+                    break
+                }
+                mosaicStrokes[lastIndex].points.append(clamped)
             }
         case .none:
             break
@@ -378,7 +533,7 @@ final class SnapshotOverlayView: NSView {
                 showToolbar(below: rect)
             } else {
                 selectionRect = nil
-                strokes.removeAll()
+                clearAnnotations()
                 hideToolbar()
             }
             needsDisplay = true
@@ -391,9 +546,10 @@ final class SnapshotOverlayView: NSView {
         if selectionRect != nil {
             selectionRect = nil
             dragMode = .none
-            strokes.removeAll()
-            isBrushActive = false
+            clearAnnotations()
+            activeTool = .none
             annotationBar?.setBrushActive(false)
+            annotationBar?.setMosaicActive(false)
             annotationBar?.setUndoEnabled(false)
             hideToolbar()
             needsDisplay = true
@@ -428,7 +584,7 @@ final class SnapshotOverlayView: NSView {
                 performSaveWithPanel()
                 return true
             }
-            if key == "z", !strokes.isEmpty {
+            if key == "z", !undoEntries.isEmpty {
                 performUndo()
                 return true
             }
@@ -463,6 +619,9 @@ final class SnapshotOverlayView: NSView {
         return ScreenshotSnapshotGeometry.renderCroppedImage(
             cropped,
             strokes: strokes,
+            mosaicStrokes: mosaicStrokes,
+            mosaicImage: cachedMosaicImage,
+            sourceImage: image,
             viewSize: bounds.size,
             imageWidth: image.width,
             imageHeight: image.height,
@@ -511,10 +670,14 @@ final class SnapshotOverlayView: NSView {
 
     private func performScrollCapture() {
         guard let rect = selectionRect else { return }
-        if isBrushActive {
-            isBrushActive = false
+        cancelPendingOCR()
+        clearStatusMessage(redraw: false)
+        if activeTool != .none {
+            activeTool = .none
             annotationBar?.setBrushActive(false)
+            annotationBar?.setMosaicActive(false)
             colorPalette?.isHidden = true
+            mosaicWidthPalette?.isHidden = true
         }
         if let screen = window?.screen,
            let normalizedScreen = ScrollCaptureGeometry.normalizedSelectionInScreen(rect, screenFrame: screen.frame) {
@@ -530,31 +693,144 @@ final class SnapshotOverlayView: NSView {
     func restoreFromScrollCapture(image: CGImage? = nil) {
         if let image {
             self.image = image
-            strokes.removeAll()
-            isBrushActive = false
+            cachedMosaicImage = nil
+            clearAnnotations()
+            activeTool = .none
         }
-        annotationBar?.setScrollActive(false)
-        annotationBar?.setUndoEnabled(!strokes.isEmpty)
         if let rect = selectionRect {
             showToolbar(below: rect)
+        } else {
+            annotationBar?.setBrushActive(activeTool == .brush)
+            annotationBar?.setMosaicActive(activeTool == .mosaic)
+            annotationBar?.setUndoEnabled(!undoEntries.isEmpty)
         }
         refreshCursor(force: true)
         needsDisplay = true
     }
 
+    private func clearAnnotations() {
+        cancelPendingOCR()
+        clearStatusMessage(redraw: false)
+        strokes.removeAll()
+        mosaicStrokes.removeAll()
+        undoEntries.removeAll()
+    }
+
+    private func cancelPendingOCR() {
+        guard ocrRequestID != nil else { return }
+        ocrRequestID = nil
+        annotationBar?.setOCRBusy(false)
+        clearStatusMessage(redraw: false)
+    }
+
+    private func showStatusMessage(_ message: String, autoDismiss: Bool = true) {
+        statusDismissWorkItem?.cancel()
+        statusDismissWorkItem = nil
+        statusMessage = message
+        needsDisplay = true
+        guard autoDismiss else { return }
+        let work = DispatchWorkItem { [weak self] in
+            self?.clearStatusMessage(redraw: true)
+        }
+        statusDismissWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.4, execute: work)
+    }
+
+    private func clearStatusMessage(redraw: Bool) {
+        statusDismissWorkItem?.cancel()
+        statusDismissWorkItem = nil
+        guard statusMessage != nil else { return }
+        statusMessage = nil
+        if redraw { needsDisplay = true }
+    }
+
     private func toggleBrush() {
-        isBrushActive.toggle()
-        annotationBar?.setBrushActive(isBrushActive)
+        activeTool = (activeTool == .brush) ? .none : .brush
+        annotationBar?.setBrushActive(activeTool == .brush)
+        annotationBar?.setMosaicActive(activeTool == .mosaic)
         if let rect = selectionRect {
             showToolbar(below: rect)
         }
         refreshCursor()
     }
 
+    private func toggleMosaic() {
+        activeTool = (activeTool == .mosaic) ? .none : .mosaic
+        if activeTool == .mosaic {
+            _ = resolvedMosaicImage()
+        }
+        annotationBar?.setBrushActive(activeTool == .brush)
+        annotationBar?.setMosaicActive(activeTool == .mosaic)
+        if let rect = selectionRect {
+            showToolbar(below: rect)
+        }
+        refreshCursor(force: true)
+    }
+
+    private func selectMosaicWidth(_ width: CGFloat) {
+        selectedMosaicWidth = width
+        mosaicWidthPalette?.setSelectedWidth(width)
+        refreshCursor(force: true)
+    }
+
+    private func performOCRCopy() {
+        guard ocrRequestID == nil,
+              let rect = selectionRect,
+              let cropped = cropSelectedCGImage() else {
+            NSSound.beep()
+            return
+        }
+
+        let requestID = UUID()
+        ocrRequestID = requestID
+        annotationBar?.setOCRBusy(true)
+        showStatusMessage(NSLocalizedString("正在识别文字…", comment: ""), autoDismiss: false)
+
+        SnapshotOCRService.recognizeText(in: cropped) { [weak self] result in
+            guard let self, self.ocrRequestID == requestID else { return }
+            self.ocrRequestID = nil
+            self.annotationBar?.setOCRBusy(false)
+            guard self.selectionRect == rect else {
+                self.clearStatusMessage(redraw: true)
+                return
+            }
+
+            switch result {
+            case .success(let text):
+                guard !text.isEmpty else {
+                    self.showStatusMessage(NSLocalizedString("未在选区中识别到文字", comment: ""))
+                    return
+                }
+                let pasteboard = NSPasteboard.general
+                pasteboard.clearContents()
+                let ok = pasteboard.setString(text, forType: .string)
+                self.onDismiss()
+                if ok {
+                    ClipboardToast.showCopied(
+                        message: String(format: NSLocalizedString("已复制识别文字（%d 字）", comment: ""), text.count)
+                    )
+                } else {
+                    NSSound.beep()
+                    ClipboardToast.showCopied(message: NSLocalizedString("无法写入剪贴板", comment: "notification"), isWarning: true)
+                }
+            case .failure(let error):
+                NSLog("[SnapshotOverlay] OCR 识别失败: \(error.localizedDescription)")
+                NSSound.beep()
+                self.showStatusMessage(NSLocalizedString("文字识别失败", comment: ""))
+            }
+        }
+    }
+
     private func performUndo() {
-        guard !strokes.isEmpty else { return }
-        strokes.removeLast()
-        annotationBar?.setUndoEnabled(!strokes.isEmpty)
+        guard let last = undoEntries.popLast() else { return }
+        cancelPendingOCR()
+        switch last {
+        case .stroke:
+            if !strokes.isEmpty { strokes.removeLast() }
+        case .mosaic:
+            if !mosaicStrokes.isEmpty { mosaicStrokes.removeLast() }
+        }
+        annotationBar?.setUndoEnabled(!undoEntries.isEmpty)
         needsDisplay = true
     }
 
@@ -586,20 +862,26 @@ final class SnapshotOverlayView: NSView {
         if let existing = annotationBar {
             leftBar = existing
         } else {
+            SharedConfig.shared.reload()
             let created = SnapshotAnnotationBarView(
                 onBrushToggle: { [weak self] in self?.toggleBrush() },
+                onMosaicToggle: { [weak self] in self?.toggleMosaic() },
                 onUndo: { [weak self] in self?.performUndo() },
-                onScrollCapture: { [weak self] in self?.performScrollCapture() }
+                onCopyText: { [weak self] in self?.performOCRCopy() },
+                onScrollCapture: { [weak self] in self?.performScrollCapture() },
+                showsOCR: SharedConfig.shared.screenshotOCREnabled,
+                showsScroll: SharedConfig.shared.screenshotScrollEnabled
             )
             addSubview(created)
             annotationBar = created
             leftBar = created
         }
 
-        leftBar.setScrollActive(false)
-        leftBar.setBrushActive(isBrushActive)
+        leftBar.setBrushActive(activeTool == .brush)
+        leftBar.setMosaicActive(activeTool == .mosaic)
         leftBar.setBrushColor(selectedBrushColor)
-        leftBar.setUndoEnabled(!strokes.isEmpty)
+        leftBar.setUndoEnabled(!undoEntries.isEmpty)
+        leftBar.setOCRBusy(ocrRequestID != nil)
 
         let rightSize = bar.fittingSize
         let leftSize = leftBar.fittingSize
@@ -616,7 +898,8 @@ final class SnapshotOverlayView: NSView {
         leftBar.frame = frames.left
         leftBar.isHidden = false
 
-        if isBrushActive {
+        if activeTool == .brush {
+            mosaicWidthPalette?.isHidden = true
             let palette: SnapshotColorPaletteView
             if let existing = colorPalette {
                 palette = existing
@@ -630,23 +913,45 @@ final class SnapshotOverlayView: NSView {
                 palette = created
             }
             palette.setSelectedColor(selectedBrushColor)
-            let paletteSize = palette.fittingSize
-            let px = min(max(bounds.minX + margin, leftBar.frame.minX), bounds.maxX - paletteSize.width - margin)
-            let gap: CGFloat = 6
-            let py: CGFloat = (leftBar.frame.minY - gap - paletteSize.height >= bounds.minY + margin)
-                ? leftBar.frame.minY - gap - paletteSize.height
-                : min(bounds.maxY - paletteSize.height - margin, leftBar.frame.maxY + gap)
-            palette.frame = NSRect(origin: NSPoint(x: px, y: py), size: paletteSize)
-            palette.isHidden = false
+            positionSubPalette(palette, anchoredTo: leftBar, margin: margin)
+        } else if activeTool == .mosaic {
+            colorPalette?.isHidden = true
+            let palette: SnapshotMosaicWidthPaletteView
+            if let existing = mosaicWidthPalette {
+                palette = existing
+            } else {
+                let created = SnapshotMosaicWidthPaletteView(
+                    initialWidth: selectedMosaicWidth,
+                    onSelectWidth: { [weak self] width in self?.selectMosaicWidth(width) }
+                )
+                addSubview(created)
+                mosaicWidthPalette = created
+                palette = created
+            }
+            palette.setSelectedWidth(selectedMosaicWidth)
+            positionSubPalette(palette, anchoredTo: leftBar, margin: margin)
         } else {
             colorPalette?.isHidden = true
+            mosaicWidthPalette?.isHidden = true
         }
+    }
+
+    private func positionSubPalette(_ palette: NSView, anchoredTo leftBar: NSView, margin: CGFloat) {
+        let paletteSize = palette.fittingSize
+        let px = min(max(bounds.minX + margin, leftBar.frame.minX), bounds.maxX - paletteSize.width - margin)
+        let gap: CGFloat = 6
+        let py: CGFloat = (leftBar.frame.minY - gap - paletteSize.height >= bounds.minY + margin)
+            ? leftBar.frame.minY - gap - paletteSize.height
+            : min(bounds.maxY - paletteSize.height - margin, leftBar.frame.maxY + gap)
+        palette.frame = NSRect(origin: NSPoint(x: px, y: py), size: paletteSize)
+        palette.isHidden = false
     }
 
     private func hideToolbar() {
         toolbar?.isHidden = true
         annotationBar?.isHidden = true
         colorPalette?.isHidden = true
+        mosaicWidthPalette?.isHidden = true
     }
 
     private func showFavoriteSaveMenu(anchoredTo button: NSView) {
@@ -667,9 +972,13 @@ final class SnapshotOverlayView: NSView {
     // MARK: 几何辅助
 
     private func clampedToBounds(_ point: NSPoint) -> NSPoint {
+        clampedPoint(point, to: bounds)
+    }
+
+    private func clampedPoint(_ point: NSPoint, to rect: NSRect) -> NSPoint {
         NSPoint(
-            x: min(max(bounds.minX, point.x), bounds.maxX),
-            y: min(max(bounds.minY, point.y), bounds.maxY)
+            x: min(max(rect.minX, point.x), rect.maxX),
+            y: min(max(rect.minY, point.y), rect.maxY)
         )
     }
 

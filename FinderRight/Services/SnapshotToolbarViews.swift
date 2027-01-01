@@ -53,46 +53,73 @@ func makeSnapshotBarDivider(alpha: CGFloat) -> NSView {
 
 final class SnapshotAnnotationBarView: NSView {
     private let onBrushToggle: () -> Void
+    private let onMosaicToggle: () -> Void
     private let onUndo: () -> Void
+    private let onCopyText: () -> Void
     private let onScrollCapture: () -> Void
 
     private let stack = NSStackView()
-    private let brushButton: SnapshotBarButton
     private let undoButton: SnapshotBarButton
+    private let brushButton: SnapshotBarButton
+    private let mosaicButton: SnapshotBarButton
+    private let ocrButton: SnapshotBarButton
     private let scrollButton: SnapshotBarButton
 
     init(onBrushToggle: @escaping () -> Void,
+         onMosaicToggle: @escaping () -> Void,
          onUndo: @escaping () -> Void,
+         onCopyText: @escaping () -> Void,
          onScrollCapture: @escaping () -> Void,
+         showsOCR: Bool = SharedConfig.shared.screenshotOCREnabled,
          showsScroll: Bool = SharedConfig.shared.screenshotScrollEnabled) {
         self.onBrushToggle = onBrushToggle
+        self.onMosaicToggle = onMosaicToggle
         self.onUndo = onUndo
+        self.onCopyText = onCopyText
         self.onScrollCapture = onScrollCapture
-        self.brushButton = SnapshotBarButton(symbol: "paintbrush.pointed", title: nil, minWidth: 32, showsColorDot: true)
         self.undoButton = SnapshotBarButton(symbol: "arrow.uturn.backward", title: nil, minWidth: 28)
+        self.brushButton = SnapshotBarButton(symbol: "paintbrush.pointed", title: nil, minWidth: 32, showsColorDot: true)
+        self.mosaicButton = SnapshotBarButton(symbol: "checkerboard.rectangle", title: nil, minWidth: 30)
+        self.ocrButton = SnapshotBarButton(symbol: "text.viewfinder", title: NSLocalizedString("复制文字", comment: ""))
         self.scrollButton = SnapshotBarButton(symbol: "arrow.down.to.line", title: NSLocalizedString("长截图", comment: ""))
 
         super.init(frame: .zero)
         configureSnapshotCapsuleStyle(on: self, stack: stack)
-
-        brushButton.target = self
-        brushButton.action = #selector(brushClicked)
-        brushButton.toolTip = NSLocalizedString("画笔", comment: "")
 
         undoButton.target = self
         undoButton.action = #selector(undoClicked)
         undoButton.toolTip = NSLocalizedString("撤销", comment: "")
         undoButton.isActionEnabled = false
 
+        brushButton.target = self
+        brushButton.action = #selector(brushClicked)
+        brushButton.toolTip = NSLocalizedString("画笔", comment: "")
+
+        mosaicButton.target = self
+        mosaicButton.action = #selector(mosaicClicked)
+        mosaicButton.toolTip = NSLocalizedString("马赛克打码", comment: "")
+
+        ocrButton.target = self
+        ocrButton.action = #selector(ocrClicked)
+        ocrButton.toolTip = NSLocalizedString("识别选区文字并复制", comment: "")
+
         scrollButton.target = self
         scrollButton.action = #selector(scrollClicked)
         scrollButton.toolTip = NSLocalizedString("滚动长截图", comment: "")
 
-        stack.addArrangedSubview(brushButton)
+        // 撤销固定在最左端，不夹在功能按钮之间
         stack.addArrangedSubview(undoButton)
-        if showsScroll {
+        stack.addArrangedSubview(makeSnapshotBarDivider(alpha: 0.18))
+        stack.addArrangedSubview(brushButton)
+        stack.addArrangedSubview(mosaicButton)
+        if showsOCR || showsScroll {
             stack.addArrangedSubview(makeSnapshotBarDivider(alpha: 0.18))
-            stack.addArrangedSubview(scrollButton)
+            if showsOCR {
+                stack.addArrangedSubview(ocrButton)
+            }
+            if showsScroll {
+                stack.addArrangedSubview(scrollButton)
+            }
         }
     }
 
@@ -107,6 +134,10 @@ final class SnapshotAnnotationBarView: NSView {
         brushButton.isSelectedState = active
     }
 
+    func setMosaicActive(_ active: Bool) {
+        mosaicButton.isSelectedState = active
+    }
+
     func setBrushColor(_ color: ScreenshotRGBA) {
         brushButton.setColorDot(color.cgColor)
     }
@@ -115,24 +146,15 @@ final class SnapshotAnnotationBarView: NSView {
         undoButton.isActionEnabled = enabled
     }
 
-    func setScrollActive(_ active: Bool) {
-        scrollButton.isSelectedState = active
-        scrollButton.toolTip = active
-            ? NSLocalizedString("退出滚动长截图", comment: "")
-            : NSLocalizedString("滚动长截图", comment: "")
-        brushButton.isActionEnabled = !active
-        if active {
-            brushButton.isSelectedState = false
-            undoButton.isActionEnabled = false
-        }
-    }
-
-    func setScrollEnabled(_ enabled: Bool) {
-        scrollButton.isActionEnabled = enabled
+    func setOCRBusy(_ busy: Bool) {
+        ocrButton.isActionEnabled = !busy
+        scrollButton.isActionEnabled = !busy
     }
 
     @objc private func brushClicked() { onBrushToggle() }
+    @objc private func mosaicClicked() { onMosaicToggle() }
     @objc private func undoClicked() { onUndo() }
+    @objc private func ocrClicked() { onCopyText() }
     @objc private func scrollClicked() { onScrollCapture() }
 }
 
@@ -494,8 +516,8 @@ final class SnapshotColorPaletteView: NSView {
         super.init(frame: .zero)
         configureSnapshotCapsuleStyle(on: self, stack: stack)
 
-        for (index, color) in Self.presetColors.enumerated() {
-            let button = SnapshotSwatchButton(color: color, tagIndex: index)
+        for color in Self.presetColors {
+            let button = SnapshotSwatchButton(color: color)
             button.target = self
             button.action = #selector(swatchClicked(_:))
             swatchButtons.append(button)
@@ -522,6 +544,105 @@ final class SnapshotColorPaletteView: NSView {
     }
 }
 
+final class SnapshotMosaicWidthPaletteView: NSView {
+    static let presetWidths: [CGFloat] = [12, 20, 32, 46]
+    private static let dotDiameters: [CGFloat] = [6, 9, 12, 15]
+
+    private let onSelectWidth: (CGFloat) -> Void
+    private let stack = NSStackView()
+    private var widthButtons: [SnapshotWidthDotButton] = []
+
+    init(initialWidth: CGFloat, onSelectWidth: @escaping (CGFloat) -> Void) {
+        self.onSelectWidth = onSelectWidth
+        super.init(frame: .zero)
+        configureSnapshotCapsuleStyle(on: self, stack: stack)
+
+        for (index, width) in Self.presetWidths.enumerated() {
+            let button = SnapshotWidthDotButton(
+                strokeWidth: width,
+                dotDiameter: Self.dotDiameters[index]
+            )
+            button.target = self
+            button.action = #selector(widthClicked(_:))
+            widthButtons.append(button)
+            stack.addArrangedSubview(button)
+        }
+        setSelectedWidth(initialWidth)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override var fittingSize: NSSize {
+        stack.fittingSize
+    }
+
+    func setSelectedWidth(_ width: CGFloat) {
+        for button in widthButtons {
+            button.isSelectedOption = abs(button.strokeWidth - width) < 0.1
+        }
+    }
+
+    @objc private func widthClicked(_ sender: SnapshotWidthDotButton) {
+        onSelectWidth(sender.strokeWidth)
+    }
+}
+
+private final class SnapshotWidthDotButton: NSButton {
+    let strokeWidth: CGFloat
+    private let dotDiameter: CGFloat
+    private let dotLayer = CALayer()
+    var isSelectedOption = false {
+        didSet { updateAppearance() }
+    }
+
+    init(strokeWidth: CGFloat, dotDiameter: CGFloat) {
+        self.strokeWidth = strokeWidth
+        self.dotDiameter = dotDiameter
+        super.init(frame: .zero)
+        title = ""
+        isBordered = false
+        setButtonType(.momentaryChange)
+        wantsLayer = true
+        layer?.cornerRadius = 11
+        toolTip = "\(Int(strokeWidth)) pt"
+
+        dotLayer.backgroundColor = NSColor.white.withAlphaComponent(0.9).cgColor
+        dotLayer.cornerRadius = dotDiameter / 2
+        layer?.addSublayer(dotLayer)
+
+        translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: 24),
+            heightAnchor.constraint(equalToConstant: 22),
+        ])
+        updateAppearance()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override func layout() {
+        super.layout()
+        dotLayer.frame = NSRect(
+            x: (bounds.width - dotDiameter) / 2,
+            y: (bounds.height - dotDiameter) / 2,
+            width: dotDiameter,
+            height: dotDiameter
+        )
+    }
+
+    private func updateAppearance() {
+        layer?.backgroundColor = isSelectedOption
+            ? NSColor.white.withAlphaComponent(0.24).cgColor
+            : NSColor.clear.cgColor
+        layer?.borderWidth = isSelectedOption ? 1 : 0
+        layer?.borderColor = isSelectedOption
+            ? NSColor.white.withAlphaComponent(0.45).cgColor
+            : nil
+    }
+}
+
 final class SnapshotSwatchButton: NSButton {
     let swatchColor: ScreenshotRGBA
     private let dotLayer = CALayer()
@@ -529,10 +650,9 @@ final class SnapshotSwatchButton: NSButton {
         didSet { updateAppearance() }
     }
 
-    init(color: ScreenshotRGBA, tagIndex: Int) {
+    init(color: ScreenshotRGBA) {
         self.swatchColor = color
         super.init(frame: .zero)
-        tag = tagIndex
         title = ""
         isBordered = false
         setButtonType(.momentaryChange)

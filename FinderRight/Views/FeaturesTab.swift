@@ -7,6 +7,7 @@ import FinderRightKit
 struct FeaturesTab: View {
     @FRState private var badgeOwnershipReclaim: Bool = SharedConfig.shared.badgeOwnershipReclaim
     @FRState private var screenshotScroll: Bool = SharedConfig.shared.screenshotScrollEnabled
+    @FRState private var screenshotOCR: Bool = SharedConfig.shared.screenshotOCREnabled
     @FRState private var expanded: String?
     @FRState private var showIndexScopeSheet = false
     @FRState private var showHiddenFilesSheet = false
@@ -305,6 +306,13 @@ struct FeaturesTab: View {
                         FRSwitch(label: "滚动长截图", isOn: Binding(
                             get: { screenshotScroll },
                             set: { screenshotScroll = $0; SharedConfig.shared.screenshotScrollEnabled = $0 }))
+                    }
+                    FRDivider()
+                    FRRow(title: Text("复制文字"),
+                          subtitle: Text("本地识别选区文字并复制")) {
+                        FRSwitch(label: "复制文字", isOn: Binding(
+                            get: { screenshotOCR },
+                            set: { screenshotOCR = $0; SharedConfig.shared.screenshotOCREnabled = $0 }))
                     }
                 }
 

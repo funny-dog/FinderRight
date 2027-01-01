@@ -87,6 +87,7 @@ public final class SharedConfig {
         static let screenshotEnabled = "screenshotEnabled"
         static let screenshotMode = "screenshotMode"
         static let screenshotScrollEnabled = "screenshotScrollEnabled"
+        static let screenshotOCREnabled = "screenshotOCREnabled"
         static let printMode = "printMode"
         static let hasAvailablePrinters = "hasAvailablePrinters"
         static let lastPrintOptions = "lastPrintOptions"
@@ -293,6 +294,21 @@ public final class SharedConfig {
             lock.lock()
             defer { lock.unlock() }
             store[Keys.screenshotScrollEnabled] = newValue
+            save()
+        }
+    }
+
+    /// 快照截图是否显示「复制文字」入口（默认关闭）
+    public var screenshotOCREnabled: Bool {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return store[Keys.screenshotOCREnabled] as? Bool ?? false
+        }
+        set {
+            lock.lock()
+            defer { lock.unlock() }
+            store[Keys.screenshotOCREnabled] = newValue
             save()
         }
     }
